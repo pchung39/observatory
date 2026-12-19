@@ -99,6 +99,32 @@ class SetupStats:
         return self._median("total_ms")
 
     @property
+    def per_case(self) -> dict[str, tuple[int, int]]:
+        """case_id -> (passed, attempts) across repeats."""
+        out: dict[str, tuple[int, int]] = {}
+        for a in self.attempts:
+            p, n = out.get(a.case_id, (0, 0))
+            out[a.case_id] = (p + bool(a.passed), n + 1)
+        return out
+
+    @property
+    def unstable_cases(self) -> list[str]:
+        """Cases that passed on some repeats and failed on others."""
+        return [c for c, (p, n) in self.per_case.items() if 0 < p < n]
+
+    @property
+    def pass_rate_by_repeat(self) -> dict[int, float]:
+        tally: dict[int, list[int]] = {}
+        for a in self.attempts:
+            tally.setdefault(a.repeat, []).append(bool(a.passed))
+        return {r: sum(v) / len(v) for r, v in sorted(tally.items())}
+
+    @property
+    def pass_rate_range(self) -> tuple[float, float] | None:
+        rates = list(self.pass_rate_by_repeat.values())
+        return (min(rates), max(rates)) if rates else None
+
+    @property
     def cost_total(self) -> float | None:
         known = [a.cost_usd for a in self.attempts if a.cost_usd is not None]
         return sum(known) if known else None
@@ -132,6 +158,9 @@ class RunSummary:
     setups: dict[str, SetupStats]
     decisions: dict[str, Decision]
     n_cases: int
+    case_ids: list[str]
+    repeats: int
+    settings: dict[str, Any]
     headline: str
     incomplete: bool
 
@@ -209,7 +238,12 @@ def summarize(store: Store, run_id: str) -> RunSummary:
 
     baseline_id = run["baseline"] or next(iter(setups))
     base = setups[baseline_id]
-    n_cases = len({a.case_id for s in setups.values() for a in s.attempts})
+    case_ids = list(dict.fromkeys(sorted(a.case_id for s in setups.values()
+                                         for a in s.attempts)))
+    n_cases = len(case_ids)
+    settings = json.loads(run["settings"]) if run["settings"] else {}
+    repeats = int(settings.get("repeats") or max(
+        (a.repeat for s in setups.values() for a in s.attempts), default=1))
 
     decisions: dict[str, Decision] = {baseline_id: Decision("baseline", "your current setup")}
     incomplete = base.errors > 0
@@ -227,12 +261,12 @@ def summarize(store: Store, run_id: str) -> RunSummary:
             c.time_ratio = c.median_total_ms / base.median_total_ms
         decisions[sid] = _decide(c, base, bar)
 
-    sample = f"on these {n_cases} cases"
+    sample = f"on these {n_cases} cases" + (f" x {repeats} repeats" if repeats > 1 else "")
     if incomplete:
         headline = (f"Incomplete: the baseline ({baseline_id}) had {base.errors} errored "
                     f"attempt(s), so no shortlist yet. Fix that and rerun.")
     elif len(setups) == 1:
-        headline = "Only the baseline ran. Add a candidate setup to compare."
+        headline = f"Only the baseline ran ({sample}). Add a candidate setup to compare."
     else:
         short = [sid for sid, d in decisions.items() if d.status == "shortlisted"]
         headline = (f"Shortlist for a parity test: {', '.join(short)} ({sample})." if short
@@ -244,4 +278,5 @@ def summarize(store: Store, run_id: str) -> RunSummary:
     return RunSummary(run_id=run_id, name=run["name"], created_at=run["created_at"],
                       git_commit=run["git_commit"], bar=bar, baseline_id=baseline_id,
                       setups=setups, decisions=decisions, n_cases=n_cases,
+                      case_ids=case_ids, repeats=repeats, settings=settings,
                       headline=headline, incomplete=incomplete)

@@ -33,9 +33,9 @@ class Run:
         self.prices = {s.id: s.price for s in setups}
 
     def add(self, setup_id: str, case_id: str, evs: list[Event], expect: str = "yes",
-            warmup: bool = False) -> None:
+            warmup: bool = False, repeat: int = 1) -> None:
         self.store.record_attempt(run_id=self.run_id, setup_id=setup_id, case_id=case_id,
-                                  repeat=1, warmup=warmup, events=evs, raw_request={},
+                                  repeat=repeat, warmup=warmup, events=evs, raw_request={},
                                   raw_response="", expect=expect, price=self.prices[setup_id])
 
 
@@ -178,3 +178,19 @@ def test_cheap_but_over_time_ceiling_is_kept_and_says_so(tmp_path: Path) -> None
     d = summarize(run.store, run.run_id).decisions["cand"]
     assert d.status == "shortlisted"
     assert "misses the 1.5x time ceiling" in d.reason
+
+
+def test_spread_across_repeats(tmp_path: Path) -> None:
+    run = Run(tmp_path, [setup("base")])
+    for r in (1, 2, 3):
+        run.add("base", "c1", events("yes", 100, 1), repeat=r)
+        run.add("base", "c2", events("yes" if r != 2 else "no", 100, 1), repeat=r)
+    s = summarize(run.store, run.run_id)
+    b = s.setups["base"]
+    assert b.per_case == {"c1": (3, 3), "c2": (2, 3)}
+    assert b.unstable_cases == ["c2"]
+    assert b.pass_rate_by_repeat == {1: 1.0, 2: 0.5, 3: 1.0}
+    assert b.pass_rate_range == (0.5, 1.0)
+    assert s.repeats == 3
+    assert s.case_ids == ["c1", "c2"]
+    assert "2 cases x 3 repeats" in s.headline

@@ -142,3 +142,31 @@ def test_summary_prints_headline_and_decisions(trial_path: Path, tmp_path: Path,
     assert "Incomplete: flaky" in out
     assert "good: baseline" in out
     assert "flaky: incomplete" in out
+
+
+class Alternating(FakeAdapter):
+    """Answers 'ok' then 'nope' then 'ok'... so a case passes on some repeats only."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.n = 0
+
+    def stream(self, request):  # type: ignore[no-untyped-def]
+        self.n += 1
+        for e in super().stream(request):
+            if e.kind == "done" and self.n % 2 == 0:
+                e = type(e)("done", e.t_ns, {"text": "nope", "finish_reason": "stop"})
+            yield e
+
+
+def test_cli_names_unstable_cases(trial_path: Path, tmp_path: Path,
+                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    (trial_path.parent / "cases.jsonl").write_text(
+        '{"id": "c1", "prompt": "one", "expect": "ok"}\n')
+    trial_path.write_text(TRIAL.replace("settings: {warmups: 1}",
+                                        "settings: {warmups: 0, repeats: 2, seed: 1}"))
+    monkeypatch.setattr(cli, "make_adapter", lambda s, settings: Alternating())
+    result = CliRunner().invoke(cli.app, ["run", str(trial_path),
+                                          "--runs-dir", str(tmp_path / "runs")])
+    assert result.exit_code == 0, result.output
+    assert "unstable: c1 (1/2)" in result.output

@@ -91,6 +91,11 @@ def _summary(store: Store, run_id: str) -> None:
     typer.echo(f"\n{summ.headline}")
     for sid, d in summ.decisions.items():
         typer.echo(f"  {sid}: {d.status} - {d.reason}")
+        st = summ.setups[sid]
+        if st.unstable_cases:
+            cases = ", ".join(f"{c} ({st.per_case[c][0]}/{st.per_case[c][1]})"
+                              for c in st.unstable_cases)
+            typer.echo(f"    unstable: {cases}")
 
 
 @app.command()

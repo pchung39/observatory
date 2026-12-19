@@ -99,7 +99,10 @@ dl.method dd { margin: 0; font-family: var(--mono); font-size: 13px; word-break:
     <td><b>{{ st.id }}</b><div class="sub">{{ st.model }}</div></td>
     <td><span class="badge {{ d.status }}">{{ d.status }}</span></td>
     <td class="num"><a href="{{ link }}">{{ st.pass_rate | pct }}</a>
-      <div class="sub">{{ st.passed }}/{{ st.n }}</div></td>
+      <div class="sub">{{ st.passed }}/{{ st.n }}</div>
+      {% if s.repeats > 1 and st.pass_rate_range %}
+      <div class="sub">repeats {{ st.pass_rate_range[0] | pct }}–{{ st.pass_rate_range[1] | pct }}</div>
+      {% endif %}</td>
     <td class="num">{{ st.pass_gap | pts if st.id != s.baseline_id else "—" }}</td>
     <td class="num"><a href="{{ link }}">{{ st.answered }}/{{ st.n }}</a></td>
     <td class="num"><a href="{{ link }}">{{ st.errors }}</a></td>
@@ -114,9 +117,37 @@ dl.method dd { margin: 0; font-family: var(--mono); font-size: 13px; word-break:
   </tbody>
 </table>
 </div>
-<p class="sub">On these {{ s.n_cases }} cases only; small samples are noisy, so this is a screen, not
+<p class="sub">On these {{ s.n_cases }} cases{% if s.repeats > 1 %} x {{ s.repeats }} repeats{% endif %}
+  only; small samples are noisy, so this is a screen, not
   a ranking. Medians use answered attempts. Time and cost ratios compare to the baseline;
   "-" means unknown (no price set, or nothing passed), never zero.</p>
+
+<h2 id="per-case">Per case</h2>
+<div class="scroll">
+<table>
+  <thead><tr><th>Case</th>
+    {% for st in s.setups.values() %}<th class="num">{{ st.id }}</th>{% endfor %}
+  </tr></thead>
+  <tbody>
+  {% for cid in s.case_ids %}
+  <tr><td>{{ cid }}</td>
+    {% for st in s.setups.values() %}
+    {% set pc = st.per_case.get(cid) %}
+    <td class="num">
+      {% if pc %}
+      {% set cls = "pass" if pc[0] == pc[1] else ("fail" if pc[0] == 0 else "error") %}
+      <a href="#attempts-{{ st.id }}"><span class="badge {{ cls }}">{{ pc[0] }}/{{ pc[1] }}</span></a>
+      {% if 0 < pc[0] < pc[1] %}<div class="sub">unstable</div>{% endif %}
+      {% else %}-{% endif %}
+    </td>
+    {% endfor %}
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="sub">Passed / attempts across repeats. "Unstable" means the same case passed on some
+  repeats and failed on others: one run of it would have been luck.</p>
 
 <h2>Why each setup was kept or cut</h2>
 <ul class="decisions">
@@ -192,8 +223,11 @@ dl.method dd { margin: 0; font-family: var(--mono); font-size: 13px; word-break:
 <dl class="method">
   <dt>Run</dt><dd>{{ s.run_id }} ({{ s.created_at }})</dd>
   <dt>Observatory commit</dt><dd>{{ s.git_commit or "unknown" }}</dd>
-  <dt>Cases</dt><dd>{{ s.n_cases }}; warm-ups ran first and are excluded</dd>
-  <dt>Order</dt><dd>sequential, setup by setup (no shuffling yet)</dd>
+  <dt>Cases</dt><dd>{{ s.n_cases }} x {{ s.repeats }} repeat(s); warm-ups ran first and are
+    excluded</dd>
+  <dt>Order</dt><dd>sequential; setup-case pairs shuffled per repeat{% if s.settings.seed is defined %}
+    (seed {{ s.settings.seed }}){% endif %}</dd>
+  {% if s.settings %}<dt>Settings</dt><dd>{{ s.settings | tojson_pretty }}</dd>{% endif %}
   <dt>Grading</dt><dd>fixed rules: abstain phrases, JSON compared as data, otherwise
     whole-word contains; reasoning stripped first</dd>
   <dt>Timing</dt><dd>client perf_counter_ns; server timings stored separately, never added</dd>
