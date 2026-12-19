@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import statistics
 import subprocess
 from pathlib import Path
@@ -67,9 +68,15 @@ def _print_attempt(a: AttemptInfo) -> None:
         typer.echo(f"  {a.setup_id:<12} {a.case_id:<8} {tag:<7} ERROR  {a.error}{_verdict(a)}")
 
 
+def _total_cost(costs: list[float | None]) -> str:
+    known = [c for c in costs if c is not None]
+    return f"${sum(known):.4f}" if known else "-"
+
+
 def _summary(store: Store, run_id: str) -> None:
     rows = store.conn.execute(
-        "select a.setup_id, a.status, m.text, m.first_content_ms, m.total_ms, g.passed"
+        "select a.setup_id, a.status, m.text, m.first_content_ms, m.total_ms, m.cost_usd,"
+        " g.passed"
         " from attempt a join metrics m on m.attempt_id = a.id"
         " left join grade g on g.attempt_id = a.id where a.run_id = ? and a.warmup = 0"
         " order by a.id", (run_id,)).fetchall()
@@ -85,7 +92,7 @@ def _summary(store: Store, run_id: str) -> None:
         return _fmt_ms(statistics.median(clean)) if clean else "-"
 
     typer.echo(f"\n{'setup':<12} {'ok':>6} {'answered':>9} {'passed':>7} {'errors':>7} "
-               f"{'median first':>13} {'median total':>13}")
+               f"{'median first':>13} {'median total':>13} {'cost':>9}")
     for sid in order:
         rs = by_setup[sid]
         n = len(rs)
@@ -96,11 +103,13 @@ def _summary(store: Store, run_id: str) -> None:
                    f"{f'{passed}/{n}':>7} "
                    f"{n - len(ok):>7} "
                    f"{med([r['first_content_ms'] for r in answered]):>13} "
-                   f"{med([r['total_ms'] for r in answered]):>13}")
+                   f"{med([r['total_ms'] for r in answered]):>13} "
+                   f"{_total_cost([r['cost_usd'] for r in rs]):>9}")
     typer.echo("\nok = request finished; answered = it also produced visible content;\n"
                "passed = the answer met the case's expect (fixed rules, see grading.py).\n"
                "Medians use answered attempts only; errors and non-answers are counted, "
-               "never dropped.")
+               "never dropped.\n"
+               "cost = total for measured attempts (warm-ups excluded); - = no price set.")
 
 
 @app.command()
@@ -116,6 +125,11 @@ def run(
     except (TrialError, NotImplementedError) as e:
         typer.echo(f"error: {e}", err=True)
         raise typer.Exit(2) from e
+
+    for s in trial.setups:
+        if s.api_key_env and not os.environ.get(s.api_key_env):
+            typer.echo(f"warning: {s.api_key_env} is not set; setup {s.id!r} will likely fail "
+                       "(its attempts are still recorded)", err=True)
 
     store = Store(runs_dir, trial.name)
     typer.echo(f"trial {trial.name}: {len(trial.setups)} setups x {len(trial.cases)} cases x "

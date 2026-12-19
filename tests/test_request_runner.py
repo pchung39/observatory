@@ -38,6 +38,7 @@ class FakeAdapter:
             yield Event("done", 3, {"text": "", "finish_reason": "length"})
             return
         yield Event("first_content", 2)
+        yield Event("usage", 3, {"prompt_tokens": 500_000, "completion_tokens": 250_000})
         yield Event("done", 3, {"text": "ok", "finish_reason": "stop"})
 
 

@@ -97,3 +97,35 @@ def test_pass_fail_shown_per_attempt_and_in_summary(trial_path: Path, tmp_path: 
     assert "FAIL" in c2 and "does not contain 'x'" in c2
     good_line = next(line for line in lines if line.startswith("good "))
     assert good_line.split()[1:4] == ["2/2", "2/2", "1/2"]  # ok, answered, passed
+
+
+def test_summary_shows_total_cost_or_dash(trial_path: Path, tmp_path: Path,
+                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    trial_path.write_text(TRIAL.replace(
+        "{id: good, api: openai, base_url: http://x/v1, model: m}",
+        "{id: good, api: openai, base_url: http://x/v1, model: m,"
+        " price: {input_per_mtok: 1, output_per_mtok: 2}}"))
+    monkeypatch.setattr(cli, "make_adapter", lambda s, settings: FakeAdapter())
+    result = CliRunner().invoke(cli.app, ["run", str(trial_path),
+                                          "--runs-dir", str(tmp_path / "runs")])
+    assert result.exit_code == 0, result.output
+    lines = result.output.splitlines()
+    good_line = next(line for line in lines if line.startswith("good "))
+    flaky_line = next(line for line in lines if line.startswith("flaky "))
+    # 2 measured attempts x (0.5M in x $1 + 0.25M out x $2) = $2.00; warm-up excluded
+    assert good_line.split()[-1] == "$2.0000"
+    assert flaky_line.split()[-1] == "-"  # no price: unknown, not $0
+
+
+def test_warns_when_api_key_env_missing(trial_path: Path, tmp_path: Path,
+                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OBS_TEST_MISSING_KEY", raising=False)
+    trial_path.write_text(TRIAL.replace(
+        "{id: flaky, api: openai, base_url: http://x/v1, model: m}",
+        "{id: flaky, api: openai, base_url: http://x/v1, model: m,"
+        " api_key_env: OBS_TEST_MISSING_KEY}"))
+    monkeypatch.setattr(cli, "make_adapter", lambda s, settings: FakeAdapter())
+    result = CliRunner().invoke(cli.app, ["run", str(trial_path),
+                                          "--runs-dir", str(tmp_path / "runs")])
+    assert result.exit_code == 0
+    assert "OBS_TEST_MISSING_KEY is not set" in result.output
