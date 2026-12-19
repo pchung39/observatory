@@ -55,12 +55,16 @@ def test_invalid_trial_exits_nonzero_with_line_numbers(trial_path: Path, tmp_pat
     assert "line 1" in result.output
 
 
-def test_anthropic_setup_not_supported_yet(trial_path: Path, tmp_path: Path) -> None:
-    trial_path.write_text(TRIAL.replace("id: flaky, api: openai", "id: flaky, api: anthropic"))
-    result = CliRunner().invoke(cli.app, ["run", str(trial_path),
-                                          "--runs-dir", str(tmp_path / "runs")])
-    assert result.exit_code == 2
-    assert "anthropic" in result.output
+def test_make_adapter_picks_by_api() -> None:
+    from observatory.adapters.anthropic_compat import AnthropicCompatAdapter
+    from observatory.adapters.openai_compat import OpenAICompatAdapter
+    from observatory.trial import Settings, Setup
+
+    def setup(api: str) -> Setup:
+        return Setup(id="s", api=api, base_url="http://x", model="m")  # type: ignore[arg-type]
+
+    assert isinstance(cli.make_adapter(setup("openai"), Settings()), OpenAICompatAdapter)
+    assert isinstance(cli.make_adapter(setup("anthropic"), Settings()), AnthropicCompatAdapter)
 
 
 def test_no_answer_is_flagged_not_counted_as_answered(trial_path: Path, tmp_path: Path,

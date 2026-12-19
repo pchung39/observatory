@@ -9,6 +9,7 @@ from typing import Annotated
 
 import typer
 
+from observatory.adapters.anthropic_compat import AnthropicCompatAdapter
 from observatory.adapters.base import Adapter
 from observatory.adapters.openai_compat import OpenAICompatAdapter
 from observatory.runners.request import AttemptInfo, run_request_trial
@@ -27,6 +28,9 @@ def make_adapter(setup: Setup, settings: Settings) -> Adapter:
     if setup.api == "openai":
         return OpenAICompatAdapter(setup.base_url, api_key_env=setup.api_key_env,
                                    timeout_s=settings.timeout_s)
+    if setup.api == "anthropic":
+        return AnthropicCompatAdapter(setup.base_url, api_key_env=setup.api_key_env,
+                                      timeout_s=settings.timeout_s)
     raise NotImplementedError(f"setup {setup.id!r}: api {setup.api!r} is not supported yet")
 
 
