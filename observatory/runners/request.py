@@ -24,6 +24,8 @@ class AttemptInfo:
     total_ms: float | None
     first_content_ms: float | None
     finish_reason: str | None
+    passed: bool | None = None
+    grade_reason: str | None = None
 
     @property
     def answered(self) -> bool:
@@ -77,16 +79,20 @@ def run_request_trial(
         attempt_id = store.record_attempt(
             run_id=run_id, setup_id=setup.id, case_id=case.id, repeat=repeat, warmup=warmup,
             events=events, raw_request=adapter.raw_request, raw_response=adapter.raw_response,
-            started_at=started,
+            started_at=started, expect=case.expect,
         )
         if on_attempt:
             row = store.conn.execute(
                 "select a.status, a.error, m.text, m.total_ms, m.first_content_ms,"
-                " m.finish_reason"
-                " from attempt a join metrics m on m.attempt_id = a.id where a.id = ?",
+                " m.finish_reason, g.passed, g.reason"
+                " from attempt a join metrics m on m.attempt_id = a.id"
+                " left join grade g on g.attempt_id = a.id where a.id = ?",
                 (attempt_id,),
             ).fetchone()
-            on_attempt(AttemptInfo(setup.id, case.id, repeat, warmup, *tuple(row)))
+            status, error, text, total, first, finish, passed, reason = tuple(row)
+            on_attempt(AttemptInfo(setup.id, case.id, repeat, warmup, status, error, text,
+                                   total, first, finish,
+                                   None if passed is None else bool(passed), reason))
 
     # Warm-ups: stored as evidence (cold starts stay visible), excluded from results.
     for setup in trial.setups:
