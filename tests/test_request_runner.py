@@ -116,3 +116,49 @@ def test_multiple_warmups_keep_separate_raw_logs(tmp_path: Path) -> None:
     paths = [r[0] for r in store.conn.execute("select raw_path from attempt where warmup = 1")]
     assert len(paths) == 4
     assert len(set(paths)) == 4
+
+
+def _order(store: Store, run_id: str) -> list[tuple]:
+    return [tuple(r) for r in store.conn.execute(
+        "select repeat, setup_id, case_id from attempt where run_id = ? and warmup = 0"
+        " order by id", (run_id,))]
+
+
+def big_trial(seed: int | None, repeats: int = 2) -> Trial:
+    trial = make_trial(warmups=0, repeats=repeats)
+    trial.settings = Settings(warmups=0, repeats=repeats, seed=seed)
+    trial._cases = [Case(id=f"c{i}", prompt=f"p{i}", expect="x") for i in range(6)]
+    return trial
+
+
+def test_order_is_shuffled_and_interleaves_setups(tmp_path: Path) -> None:
+    store = Store(tmp_path, "t")
+    run_id = run_request_trial(big_trial(seed=7), store, lambda s: FakeAdapter())
+    order = _order(store, run_id)
+    r1 = [o for o in order if o[0] == 1]
+    naive = [(1, s, f"c{i}") for s in ("a", "b") for i in range(6)]
+    assert sorted(r1) == sorted(naive)  # every pair exactly once per repeat
+    assert r1 != naive  # but not in the naive order
+    setups_seq = [o[1] for o in r1]
+    assert setups_seq != sorted(setups_seq)  # setups interleaved, not one block each
+
+
+def test_same_seed_same_order_and_repeats_differ(tmp_path: Path) -> None:
+    s1, s2 = Store(tmp_path / "1", "t"), Store(tmp_path / "2", "t")
+    o1 = _order(s1, run_request_trial(big_trial(seed=7), s1, lambda s: FakeAdapter()))
+    o2 = _order(s2, run_request_trial(big_trial(seed=7), s2, lambda s: FakeAdapter()))
+    assert o1 == o2
+    rep1 = [o[1:] for o in o1 if o[0] == 1]
+    rep2 = [o[1:] for o in o1 if o[0] == 2]
+    assert rep1 != rep2
+
+
+def test_seed_and_settings_recorded_even_when_not_given(tmp_path: Path) -> None:
+    import json
+
+    store = Store(tmp_path, "t")
+    run_id = run_request_trial(big_trial(seed=None), store, lambda s: FakeAdapter())
+    (raw,) = store.conn.execute("select settings from trial_run where run_id = ?", (run_id,))
+    settings = json.loads(raw[0])
+    assert isinstance(settings["seed"], int)
+    assert settings["repeats"] == 2

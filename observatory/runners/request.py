@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -66,9 +67,16 @@ def run_request_trial(
     git_commit: str | None = None,
     on_attempt: Callable[[AttemptInfo], None] | None = None,
 ) -> str:
+    # Shuffle (setup, case) pairs per repeat (SPEC §8) so drift over time (server
+    # warm-up, other load) spreads across setups instead of landing on one.
+    seed = trial.settings.seed
+    if seed is None:
+        seed = random.SystemRandom().randrange(2**31)
+    rng = random.Random(seed)
+    settings = {**trial.settings.model_dump(), "seed": seed}
     run_id = store.start_run(name=trial.name, kind=trial.kind, bar=trial.bar,
                              setups=trial.setups, git_commit=git_commit,
-                             baseline=trial.baseline_id)
+                             baseline=trial.baseline_id, settings=settings)
     adapters = {s.id: make_adapter(s) for s in trial.setups}
 
     def attempt(setup: Setup, case: Case, repeat: int, warmup: bool) -> None:
@@ -101,9 +109,9 @@ def run_request_trial(
         for i in range(1, trial.settings.warmups + 1):
             attempt(setup, trial.cases[0], repeat=i, warmup=True)
 
-    # TODO(v0.1): shuffle setup and case order per repeat (SPEC §8).
     for repeat in range(1, trial.settings.repeats + 1):
-        for setup in trial.setups:
-            for case in trial.cases:
-                attempt(setup, case, repeat, warmup=False)
+        pairs = [(setup, case) for setup in trial.setups for case in trial.cases]
+        rng.shuffle(pairs)
+        for setup, case in pairs:
+            attempt(setup, case, repeat, warmup=False)
     return run_id

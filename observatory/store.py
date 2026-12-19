@@ -29,7 +29,8 @@ create table if not exists trial_run (
     bar         text not null,          -- JSON, saved with the run
     created_at  text not null,
     git_commit  text,
-    baseline    text                    -- setup id the others are compared against
+    baseline    text,                   -- setup id the others are compared against
+    settings    text                    -- JSON, incl. the shuffle seed actually used
 );
 create table if not exists setup (
     run_id    text not null references trial_run(run_id),
@@ -158,14 +159,16 @@ class Store:
         _migrate(self.conn)
 
     def start_run(self, *, name: str, kind: str, bar: Bar, setups: list[Setup],
-                  git_commit: str | None, baseline: str | None = None) -> str:
+                  git_commit: str | None, baseline: str | None = None,
+                  settings: dict[str, Any] | None = None) -> str:
         run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
         with self.conn:
             self.conn.execute(
                 "insert into trial_run (run_id, name, kind, bar, created_at, git_commit,"
-                " baseline) values (?, ?, ?, ?, ?, ?, ?)",
+                " baseline, settings) values (?, ?, ?, ?, ?, ?, ?, ?)",
                 (run_id, name, kind, bar.model_dump_json(), now_iso(), git_commit,
-                 baseline or (setups[0].id if setups else None)),
+                 baseline or (setups[0].id if setups else None),
+                 json.dumps(settings) if settings is not None else None),
             )
             self.conn.executemany(
                 "insert into setup (run_id, id, api, base_url, model, params, price)"

@@ -68,6 +68,7 @@ class Settings(BaseModel):
     repeats: int = Field(default=1, ge=1)
     max_tokens: int = Field(default=512, ge=1)
     timeout_s: float = Field(default=120.0, gt=0)
+    seed: int | None = None  # order shuffle seed; picked and recorded when not given
 
 
 class Case(BaseModel):
