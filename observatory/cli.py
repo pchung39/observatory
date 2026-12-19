@@ -12,6 +12,7 @@ import typer
 from observatory.adapters.anthropic_compat import AnthropicCompatAdapter
 from observatory.adapters.base import Adapter
 from observatory.adapters.openai_compat import OpenAICompatAdapter
+from observatory.report import latest_run_id, render_report
 from observatory.runners.request import AttemptInfo, run_request_trial
 from observatory.store import Store
 from observatory.summary import summarize
@@ -117,5 +118,31 @@ def run(
     run_id = run_request_trial(trial, store, lambda s: adapters[s.id],
                                git_commit=_git_commit(), on_attempt=_print_attempt)
     _summary(store, run_id)
-    typer.echo(f"run {run_id}\nraw logs: {store.dir / 'raw' / run_id}\n"
-               f"database: {store.dir / 'observatory.db'}")
+    report = render_report(store, run_id)
+    typer.echo(f"\nrun {run_id}\nraw logs: {store.dir / 'raw' / run_id}\n"
+               f"database: {store.dir / 'observatory.db'}\nreport: {report}")
+
+
+@app.command()
+def report(
+    trial_path: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="trial.yaml")],
+    runs_dir: Annotated[Path, typer.Option(help="Where raw logs and the DB go.")] = Path("runs"),
+    run_id: Annotated[str | None, typer.Option(help="Run to report (default: latest).")] = None,
+) -> None:
+    """Write the offline HTML report for a run (default: the latest)."""
+    try:
+        trial = load_trial(trial_path)
+    except TrialError as e:
+        typer.echo(f"error: {e}", err=True)
+        raise typer.Exit(2) from e
+    store = Store(runs_dir, trial.name)
+    rid = run_id or latest_run_id(store)
+    if rid is None:
+        typer.echo(f"error: no runs for trial {trial.name!r} in {runs_dir}", err=True)
+        raise typer.Exit(2)
+    try:
+        path = render_report(store, rid)
+    except KeyError as e:
+        typer.echo(f"error: {e.args[0]}", err=True)
+        raise typer.Exit(2) from e
+    typer.echo(f"report: {path}")

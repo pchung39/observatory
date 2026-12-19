@@ -8,6 +8,7 @@ dependencies = [
     "pydantic",
     "pyyaml",
     "httpx",
+    "jinja2>=3.1.6",
 ]
 
 [project.scripts]
