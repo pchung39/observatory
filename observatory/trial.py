@@ -7,7 +7,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    ValidationError,
+    field_validator,
+)
 
 
 class TrialError(ValueError):
@@ -21,6 +28,10 @@ class Bar(BaseModel):
     wall_clock_max: float = Field(gt=0)
 
 
+RESERVED_PARAMS = {"model", "messages", "system", "stream", "stream_options", "max_tokens",
+                   "tools"}
+
+
 class Setup(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str
@@ -28,6 +39,16 @@ class Setup(BaseModel):
     base_url: str
     model: str
     api_key_env: str | None = None  # name of the env var holding the key, never the key
+    # Extra request-body fields sent as-is, e.g. {output_config: {effort: low}}.
+    params: dict[str, Any] = {}
+
+    @field_validator("params")
+    @classmethod
+    def _no_core_overrides(cls, v: dict[str, Any]) -> dict[str, Any]:
+        clash = sorted(set(v) & RESERVED_PARAMS)
+        if clash:
+            raise ValueError(f"params may not set {', '.join(clash)}; Observatory controls them")
+        return v
 
 
 class Settings(BaseModel):

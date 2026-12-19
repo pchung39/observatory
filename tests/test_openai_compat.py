@@ -123,3 +123,17 @@ def test_bad_json_chunk_is_an_error() -> None:
     body = b"data: {not json\n\n"
     events = list(adapter(lambda r: httpx.Response(200, content=body)).stream(REQ))
     assert events[-1].kind == "error"
+
+
+def test_extra_params_merged_into_body() -> None:
+    seen: dict = {}
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        seen.update(json.loads(r.content))
+        return httpx.Response(200, content=sse(delta(content="x"), finish(), "[DONE]"))
+
+    req = ChatRequest(model="m", messages=[{"role": "user", "content": "hi"}],
+                      extra={"reasoning_effort": "low"})
+    list(adapter(handler).stream(req))
+    assert seen["reasoning_effort"] == "low"
+    assert seen["stream"] is True

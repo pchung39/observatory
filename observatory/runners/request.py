@@ -73,7 +73,8 @@ def run_request_trial(
     def attempt(setup: Setup, case: Case, repeat: int, warmup: bool) -> None:
         adapter = adapters[setup.id]
         req = ChatRequest(model=setup.model, messages=build_messages(case),
-                          max_tokens=trial.settings.max_tokens, tools=case.tools)
+                          max_tokens=trial.settings.max_tokens, tools=case.tools,
+                          extra=setup.params)
         started = now_iso()
         events = _collect(adapter, req)
         attempt_id = store.record_attempt(

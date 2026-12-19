@@ -74,3 +74,20 @@ def test_invalid_trial_yaml_rejected(tmp_path: Path) -> None:
     bad = TRIAL_YAML.replace("api: openai", "api: carrier-pigeon")
     with pytest.raises(TrialError, match="api"):
         load_trial(write(tmp_path, GOOD_CASES, bad))
+
+
+def test_setup_params_passthrough(tmp_path: Path) -> None:
+    trial_yaml = TRIAL_YAML.replace(
+        "    model: qwen3:4b\n",
+        "    model: qwen3:4b\n    params: {output_config: {effort: low}}\n",
+    )
+    trial = load_trial(write(tmp_path, GOOD_CASES, trial_yaml))
+    assert trial.setups[0].params == {"output_config": {"effort": "low"}}
+
+
+def test_params_cannot_override_core_fields(tmp_path: Path) -> None:
+    trial_yaml = TRIAL_YAML.replace(
+        "    model: qwen3:4b\n", "    model: qwen3:4b\n    params: {stream: false}\n"
+    )
+    with pytest.raises(TrialError, match="stream"):
+        load_trial(write(tmp_path, GOOD_CASES, trial_yaml))

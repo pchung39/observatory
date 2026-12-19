@@ -31,6 +31,7 @@ class ChatRequest:
     messages: list[dict[str, Any]]
     max_tokens: int = 512
     tools: list[dict[str, Any]] | None = None
+    extra: dict[str, Any] = field(default_factory=dict)  # setup params, merged into the body
 
 
 class Adapter(Protocol):

@@ -48,6 +48,7 @@ class OpenAICompatAdapter:
 
     def _body(self, req: ChatRequest) -> dict[str, Any]:
         body: dict[str, Any] = {
+            **req.extra,
             "model": req.model,
             "messages": req.messages,
             "max_tokens": req.max_tokens,
