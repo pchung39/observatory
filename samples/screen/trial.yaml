@@ -1,0 +1,21 @@
+# Sample request trial: one local model on Ollama.
+# Prereq: `ollama pull qwen3:4b` and Ollama running on :11434.
+name: screen-sample
+kind: request
+cases: cases.jsonl
+bar:
+  parity_margin: 0.05      # within 5 points of the baseline's pass rate
+  cost_per_task_max: 0.5   # at most half the baseline's cost
+  wall_clock_max: 1.5      # at most 1.5x the baseline's time
+setups:
+  - id: laptop
+    api: openai
+    base_url: http://localhost:11434/v1
+    model: qwen3:4b
+settings:
+  warmups: 1
+  repeats: 1
+  # qwen3:4b always thinks (no working off switch on this build), so leave room
+  # for reasoning plus the answer.
+  max_tokens: 2048
+  timeout_s: 180
