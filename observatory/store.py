@@ -1,7 +1,8 @@
 """SQLite store and raw logs.
 
-Order matters: the raw log is written first, then metrics are computed by
-reading that file back. So every stored metric can be recomputed from raw.
+Order matters: the raw log is written first, then metrics and grades are
+computed by reading that file back. So every stored number can be recomputed
+from raw.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from observatory.adapters.base import Event
+from observatory.grading import Grade, grade_answer
 from observatory.timing import from_events
 from observatory.trial import Bar, Setup
 
@@ -59,6 +61,13 @@ create table if not exists metrics (
     text               text,
     server_timing      text           -- JSON; never added to client times
 );
+create table if not exists grade (
+    attempt_id        integer primary key references attempt(id),
+    passed            integer not null,
+    method            text not null,   -- contains | abstain | json | no_answer
+    reason            text not null,
+    leaked_reasoning  integer not null -- <think> found in visible content
+);
 """
 
 
@@ -100,6 +109,13 @@ def metrics_from_raw(raw_path: Path) -> dict[str, Any]:
     return out
 
 
+def grade_from_raw(raw_path: Path) -> Grade:
+    """Grade an attempt from its raw log alone (expect and answer text are both in it)."""
+    raw = json.loads(raw_path.read_text())
+    text = next((e["data"].get("text") for e in raw["events"] if e["kind"] == "done"), None)
+    return grade_answer(raw["expect"], text)
+
+
 def _status(events: list[Event]) -> tuple[str, str | None]:
     last = events[-1] if events else None
     if last is not None and last.kind == "done":
@@ -133,7 +149,8 @@ class Store:
 
     def record_attempt(self, *, run_id: str, setup_id: str, case_id: str, repeat: int,
                        warmup: bool, events: list[Event], raw_request: dict[str, Any],
-                       raw_response: str, started_at: str | None = None) -> int:
+                       raw_response: str, started_at: str | None = None,
+                       expect: str | None = None) -> int:
         # 1. Raw log first.
         tag = f"warmup{repeat}" if warmup else f"r{repeat}"
         raw_dir = self.dir / "raw" / run_id
@@ -141,13 +158,14 @@ class Store:
         raw_path = raw_dir / f"{_safe(setup_id)}__{_safe(case_id)}__{tag}.json"
         raw_path.write_text(json.dumps({
             "run_id": run_id, "setup_id": setup_id, "case_id": case_id, "repeat": repeat,
-            "warmup": warmup, "request": raw_request, "response": raw_response,
+            "warmup": warmup, "expect": expect, "request": raw_request, "response": raw_response,
             "events": [asdict(e) for e in events],
         }, indent=2))
 
-        # 2. Metrics from the raw file, not from memory.
+        # 2. Metrics and grade from the raw file, not from memory.
         status, error = _status(events)
         m = metrics_from_raw(raw_path)
+        g = grade_from_raw(raw_path) if expect is not None else None
         with self.conn:
             cur = self.conn.execute(
                 "insert into attempt (run_id, setup_id, case_id, repeat, warmup, status, error,"
@@ -163,4 +181,9 @@ class Store:
                  m["total_ms"], m["prompt_tokens"], m["completion_tokens"], m["finish_reason"],
                  m["text"], m["server_timing"]),
             )
+            if g is not None:
+                self.conn.execute(
+                    "insert into grade values (?, ?, ?, ?, ?)",
+                    (attempt_id, int(g.passed), g.method, g.reason, int(g.leaked_reasoning)),
+                )
         return attempt_id

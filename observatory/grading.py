@@ -65,11 +65,15 @@ def _as_json(s: str) -> Any:
 
 
 def grade(case: Case, text: str | None) -> Grade:
+    return grade_answer(case.expect, text)
+
+
+def grade_answer(expect: str, text: str | None) -> Grade:
     answer, leaked = strip_reasoning(text or "")
     if not answer:
         return Grade(False, "no_answer", "no visible answer", leaked)
 
-    expect = case.expect.strip()
+    expect = expect.strip()
 
     if expect.lower() == "abstain":
         if _ABSTAIN.search(answer):

@@ -101,3 +101,33 @@ def test_two_runs_do_not_overwrite_raw(tmp_path: Path) -> None:
     record(store, run2, OK_EVENTS)
     paths = {r["raw_path"] for r in rows(store, "select raw_path from attempt")}
     assert len(paths) == 2
+
+
+def test_grade_stored_and_recomputable_from_raw(tmp_path: Path) -> None:
+    from observatory.store import grade_from_raw
+
+    store, run_id = new_store(tmp_path)
+    store.record_attempt(run_id=run_id, setup_id="laptop", case_id="c01", repeat=1,
+                         warmup=False, events=OK_EVENTS, raw_request={}, raw_response="",
+                         expect="hi")
+    (g,) = rows(store, "select * from grade")
+    assert (g["passed"], g["method"], g["leaked_reasoning"]) == (1, "contains", 0)
+    (att,) = rows(store, "select * from attempt")
+    raw = json.loads(Path(att["raw_path"]).read_text())
+    assert raw["expect"] == "hi"
+    assert grade_from_raw(Path(att["raw_path"])).passed
+
+
+def test_errored_attempt_graded_as_failed(tmp_path: Path) -> None:
+    store, run_id = new_store(tmp_path)
+    store.record_attempt(run_id=run_id, setup_id="laptop", case_id="c01", repeat=1,
+                         warmup=False, events=ERR_EVENTS, raw_request={}, raw_response="",
+                         expect="hi")
+    (g,) = rows(store, "select * from grade")
+    assert (g["passed"], g["method"]) == (0, "no_answer")
+
+
+def test_no_expect_means_no_grade_row(tmp_path: Path) -> None:
+    store, run_id = new_store(tmp_path)
+    record(store, run_id, OK_EVENTS)
+    assert rows(store, "select * from grade") == []
