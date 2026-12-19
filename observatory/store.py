@@ -1,0 +1,166 @@
+"""SQLite store and raw logs.
+
+Order matters: the raw log is written first, then metrics are computed by
+reading that file back. So every stored metric can be recomputed from raw.
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+import sqlite3
+from dataclasses import asdict
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from observatory.adapters.base import Event
+from observatory.timing import from_events
+from observatory.trial import Bar, Setup
+
+SCHEMA = """
+create table if not exists trial_run (
+    run_id      text primary key,
+    name        text not null,
+    kind        text not null,
+    bar         text not null,          -- JSON, saved with the run
+    created_at  text not null,
+    git_commit  text
+);
+create table if not exists setup (
+    run_id    text not null references trial_run(run_id),
+    id        text not null,
+    api       text not null,
+    base_url  text not null,
+    model     text not null,
+    primary key (run_id, id)
+);
+create table if not exists attempt (
+    id          integer primary key,
+    run_id      text not null references trial_run(run_id),
+    setup_id    text not null,
+    case_id     text not null,
+    repeat      integer not null,
+    warmup      integer not null,       -- 1 = excluded from results
+    status      text not null,          -- ok | error
+    error       text,
+    started_at  text not null,
+    raw_path    text not null
+);
+create table if not exists metrics (
+    attempt_id         integer primary key references attempt(id),
+    first_byte_ms      real,
+    first_content_ms   real,
+    generation_ms      real,
+    total_ms           real,
+    prompt_tokens      integer,
+    completion_tokens  integer,
+    finish_reason      text,
+    text               text,
+    server_timing      text           -- JSON; never added to client times
+);
+"""
+
+
+def _now_iso() -> str:
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
+
+
+def _safe(name: str) -> str:
+    return "".join(c if c.isalnum() or c in "-_." else "_" for c in name)
+
+
+def metrics_from_raw(raw_path: Path) -> dict[str, Any]:
+    """Compute every stored metric from a raw log file alone."""
+    raw = json.loads(raw_path.read_text())
+    events = [Event(e["kind"], e["t_ns"], e["data"]) for e in raw["events"]]
+    out: dict[str, Any] = {
+        "first_byte_ms": None, "first_content_ms": None, "generation_ms": None,
+        "total_ms": None, "prompt_tokens": None, "completion_tokens": None,
+        "finish_reason": None, "text": None, "server_timing": None,
+    }
+    try:
+        t = from_events(events)
+    except ValueError:
+        pass
+    else:
+        out.update(first_byte_ms=t.first_byte_ms, first_content_ms=t.first_content_ms,
+                   generation_ms=t.generation_ms, total_ms=t.total_ms)
+    server: dict[str, Any] = {}
+    for e in events:
+        if e.kind == "usage":
+            out["prompt_tokens"] = e.data.get("prompt_tokens")
+            out["completion_tokens"] = e.data.get("completion_tokens")
+        elif e.kind == "server_timing":
+            server.update(e.data)
+        elif e.kind == "done":
+            out["finish_reason"] = e.data.get("finish_reason")
+            out["text"] = e.data.get("text")
+    out["server_timing"] = json.dumps(server) if server else None
+    return out
+
+
+def _status(events: list[Event]) -> tuple[str, str | None]:
+    last = events[-1] if events else None
+    if last is not None and last.kind == "done":
+        return "ok", None
+    if last is not None and last.kind == "error":
+        return "error", str(last.data.get("message", "unknown error"))
+    return "error", "attempt ended without done or error event"
+
+
+class Store:
+    def __init__(self, runs_root: Path, trial_name: str) -> None:
+        self.dir = Path(runs_root) / _safe(trial_name)
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(self.dir / "observatory.db")
+        self.conn.row_factory = sqlite3.Row
+        self.conn.executescript(SCHEMA)
+
+    def start_run(self, *, name: str, kind: str, bar: Bar, setups: list[Setup],
+                  git_commit: str | None) -> str:
+        run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
+        with self.conn:
+            self.conn.execute(
+                "insert into trial_run values (?, ?, ?, ?, ?, ?)",
+                (run_id, name, kind, bar.model_dump_json(), _now_iso(), git_commit),
+            )
+            self.conn.executemany(
+                "insert into setup values (?, ?, ?, ?, ?)",
+                [(run_id, s.id, s.api, s.base_url, s.model) for s in setups],
+            )
+        return run_id
+
+    def record_attempt(self, *, run_id: str, setup_id: str, case_id: str, repeat: int,
+                       warmup: bool, events: list[Event], raw_request: dict[str, Any],
+                       raw_response: str, started_at: str | None = None) -> int:
+        # 1. Raw log first.
+        tag = "warmup" if warmup else f"r{repeat}"
+        raw_dir = self.dir / "raw" / run_id
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        raw_path = raw_dir / f"{_safe(setup_id)}__{_safe(case_id)}__{tag}.json"
+        raw_path.write_text(json.dumps({
+            "run_id": run_id, "setup_id": setup_id, "case_id": case_id, "repeat": repeat,
+            "warmup": warmup, "request": raw_request, "response": raw_response,
+            "events": [asdict(e) for e in events],
+        }, indent=2))
+
+        # 2. Metrics from the raw file, not from memory.
+        status, error = _status(events)
+        m = metrics_from_raw(raw_path)
+        with self.conn:
+            cur = self.conn.execute(
+                "insert into attempt (run_id, setup_id, case_id, repeat, warmup, status, error,"
+                " started_at, raw_path) values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (run_id, setup_id, case_id, repeat, int(warmup), status, error,
+                 started_at or _now_iso(), str(raw_path)),
+            )
+            attempt_id = cur.lastrowid
+            assert attempt_id is not None
+            self.conn.execute(
+                "insert into metrics values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (attempt_id, m["first_byte_ms"], m["first_content_ms"], m["generation_ms"],
+                 m["total_ms"], m["prompt_tokens"], m["completion_tokens"], m["finish_reason"],
+                 m["text"], m["server_timing"]),
+            )
+        return attempt_id
