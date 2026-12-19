@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Observatory Screen Report</title>
+<title>Observatory · {{ s.name }}</title>
 <style>
 :root {
   --bg: #fbfaf8; --surface: #ffffff; --text: #1d1c1a; --muted: #6b6860; --line: #e4e1da;
@@ -105,10 +105,10 @@ dl.method dd { margin: 0; font-family: var(--mono); font-size: 13px; word-break:
     <td class="num"><a href="{{ link }}">{{ st.errors }}</a></td>
     <td class="num">{{ st.median_first_ms | ms }}</td>
     <td class="num">{{ st.median_total_ms | ms }}</td>
-    <td class="num">{{ st.time_ratio | ratio if st.id != s.baseline_id else "1.00x" }}</td>
+    <td class="num">{% if st.id != s.baseline_id %}{{ st.time_ratio | ratio }}{% elif st.median_total_ms is not none %}1.00x{% else %}-{% endif %}</td>
     <td class="num">{{ st.cost_total | money }}</td>
     <td class="num">{{ st.cost_per_pass | money }}</td>
-    <td class="num">{{ st.cost_ratio | ratio if st.id != s.baseline_id else "1.00x" }}</td>
+    <td class="num">{% if st.id != s.baseline_id %}{{ st.cost_ratio | ratio }}{% elif st.cost_per_pass is not none %}1.00x{% else %}-{% endif %}</td>
   </tr>
   {% endfor %}
   </tbody>

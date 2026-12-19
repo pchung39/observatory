@@ -139,3 +139,11 @@ def test_headline_names_shortlist_and_sample_size(tmp_path: Path) -> None:
     s = summarize(run.store, run.run_id)
     assert "cand" in s.headline
     assert "2 cases" in s.headline
+
+
+def test_no_comparisons_against_an_incomplete_baseline(tmp_path: Path) -> None:
+    run = Run(tmp_path, [setup("base"), setup("cand")])
+    run.add("base", "c1", ERROR)
+    run.add("cand", "c1", events("yes", 100, 1))
+    c = summarize(run.store, run.run_id).setups["cand"]
+    assert (c.pass_gap, c.cost_ratio, c.time_ratio) == (None, None, None)

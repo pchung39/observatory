@@ -130,3 +130,16 @@ setups:
                                           "--runs-dir", str(tmp_path / "runs")])
     assert result.exit_code == 2
     assert "no runs" in result.output
+
+
+def test_baseline_row_without_data_shows_dash_not_one(tmp_path: Path) -> None:
+    store = Store(tmp_path / "runs", "demo")
+    setups = [Setup(id="base", api="openai", base_url="u", model="m")]
+    run_id = store.start_run(name="demo", kind="request", bar=BAR, setups=setups,
+                             git_commit=None, baseline="base")
+    store.record_attempt(run_id=run_id, setup_id="base", case_id="c1", repeat=1, warmup=False,
+                         events=[Event("sent", 0), Event("error", MS, {"message": "401"})],
+                         raw_request={}, raw_response="", expect="yes")
+    html = render_report(store, run_id).read_text()
+    assert "1.00x" not in html
+    assert "<title>Observatory · demo</title>" in html

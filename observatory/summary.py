@@ -210,16 +210,16 @@ def summarize(store: Store, run_id: str) -> RunSummary:
     for sid, c in setups.items():
         if sid == baseline_id:
             continue
+        if incomplete:  # no ratios against a baseline that didn't finish
+            decisions[sid] = Decision("incomplete", "baseline incomplete; nothing to compare to")
+            continue
         if c.pass_rate is not None and base.pass_rate is not None:
             c.pass_gap = c.pass_rate - base.pass_rate
         if c.cost_per_pass is not None and base.cost_per_pass:
             c.cost_ratio = c.cost_per_pass / base.cost_per_pass
         if c.median_total_ms is not None and base.median_total_ms:
             c.time_ratio = c.median_total_ms / base.median_total_ms
-        if incomplete:
-            decisions[sid] = Decision("incomplete", "baseline incomplete; nothing to compare to")
-        else:
-            decisions[sid] = _decide(c, base, bar)
+        decisions[sid] = _decide(c, base, bar)
 
     sample = f"on these {n_cases} cases"
     if incomplete:
