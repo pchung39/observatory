@@ -131,3 +131,39 @@ def test_no_expect_means_no_grade_row(tmp_path: Path) -> None:
     store, run_id = new_store(tmp_path)
     record(store, run_id, OK_EVENTS)
     assert rows(store, "select * from grade") == []
+
+
+def test_cost_stored_and_price_in_raw(tmp_path: Path) -> None:
+    from observatory.trial import Price
+
+    store, run_id = new_store(tmp_path)
+    store.record_attempt(run_id=run_id, setup_id="laptop", case_id="c01", repeat=1,
+                         warmup=False, events=OK_EVENTS, raw_request={}, raw_response="",
+                         price=Price(input_per_mtok=1_000_000, output_per_mtok=1_000_000))
+    (m,) = rows(store, "select cost_usd from metrics")
+    assert m["cost_usd"] == 10  # 7 prompt + 3 completion tokens at $1 each
+    (att,) = rows(store, "select raw_path from attempt")
+    raw = json.loads(Path(att["raw_path"]).read_text())
+    assert raw["price"]["input_per_mtok"] == 1_000_000
+    assert metrics_from_raw(Path(att["raw_path"]))["cost_usd"] == 10
+
+
+def test_no_price_means_null_cost(tmp_path: Path) -> None:
+    store, run_id = new_store(tmp_path)
+    record(store, run_id, OK_EVENTS)
+    (m,) = rows(store, "select cost_usd from metrics")
+    assert m["cost_usd"] is None
+
+
+def test_old_database_gets_new_columns(tmp_path: Path) -> None:
+    import sqlite3 as sq
+
+    d = tmp_path / "runs" / "demo"
+    d.mkdir(parents=True)
+    conn = sq.connect(d / "observatory.db")
+    conn.execute("create table metrics (attempt_id integer primary key, total_ms real)")
+    conn.commit()
+    conn.close()
+    store = Store(tmp_path / "runs", "demo")
+    cols = {r[1] for r in store.conn.execute("pragma table_info(metrics)")}
+    assert "cost_usd" in cols

@@ -80,7 +80,7 @@ def run_request_trial(
         attempt_id = store.record_attempt(
             run_id=run_id, setup_id=setup.id, case_id=case.id, repeat=repeat, warmup=warmup,
             events=events, raw_request=adapter.raw_request, raw_response=adapter.raw_response,
-            started_at=started, expect=case.expect,
+            started_at=started, expect=case.expect, price=setup.price,
         )
         if on_attempt:
             row = store.conn.execute(

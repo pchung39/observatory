@@ -28,6 +28,16 @@ class Bar(BaseModel):
     wall_clock_max: float = Field(gt=0)
 
 
+class Price(BaseModel):
+    """USD per million tokens. Missing cache rates fall back to the input rate."""
+
+    model_config = ConfigDict(extra="forbid")
+    input_per_mtok: float = Field(ge=0)
+    output_per_mtok: float = Field(ge=0)
+    cache_read_per_mtok: float | None = Field(default=None, ge=0)
+    cache_write_per_mtok: float | None = Field(default=None, ge=0)
+
+
 RESERVED_PARAMS = {"model", "messages", "system", "stream", "stream_options", "max_tokens",
                    "tools"}
 
@@ -41,6 +51,7 @@ class Setup(BaseModel):
     api_key_env: str | None = None  # name of the env var holding the key, never the key
     # Extra request-body fields sent as-is, e.g. {output_config: {effort: low}}.
     params: dict[str, Any] = {}
+    price: Price | None = None  # None = cost unknown (shown as "-"), not free
 
     @field_validator("params")
     @classmethod
