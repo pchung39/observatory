@@ -1,8 +1,10 @@
 """Summarize one run: per-setup stats and the screen shortlist.
 
 Shortlist rule (screen stage): a candidate makes it when its pass rate is
-within `parity_margin` of the baseline's AND it meets the cost bar or the
-time bar. Errored attempts make a setup incomplete rather than cut; errors
+within `parity_margin` of the baseline's AND it saves something real: it meets
+the cost bar, or its median time is faster than the baseline's. The time bar
+(wall_clock_max) is a ceiling, not a saving, so it is reported but never by
+itself earns a place. Errored attempts make a setup incomplete rather than cut; errors
 on the baseline withhold the shortlist entirely (SPEC §5, "Incomplete").
 
 The CLI summary and the HTML report both read from here, so they can't disagree.
@@ -155,14 +157,18 @@ def _decide(c: SetupStats, b: SetupStats, bar: Bar) -> Decision:
         return Decision("cut", f"below parity: pass rate {_pct(c.pass_rate)} vs baseline "
                                f"{_pct(b.pass_rate)} (margin {bar.parity_margin * 100:.0f} pts)")
     cost_ok = c.cost_ratio is not None and c.cost_ratio <= bar.cost_per_task_max
-    time_ok = c.time_ratio is not None and c.time_ratio <= bar.wall_clock_max
+    faster = c.time_ratio is not None and c.time_ratio < 1.0
+    within_ceiling = c.time_ratio is not None and c.time_ratio <= bar.wall_clock_max
     cost_txt = ("cost unknown (no price set)" if c.cost_ratio is None and c.price is None
-                else f"cost {_ratio(c.cost_ratio)} (bar <= {bar.cost_per_task_max}x)")
-    time_txt = f"time {_ratio(c.time_ratio)} (bar <= {bar.wall_clock_max}x)"
+                else f"cost {_ratio(c.cost_ratio)} "
+                     f"{'meets' if cost_ok else 'misses'} the {bar.cost_per_task_max}x bar")
+    time_txt = (f"time {_ratio(c.time_ratio)} "
+                f"{'(faster) ' if faster else ''}"
+                f"{'within' if within_ceiling else 'misses'} the {bar.wall_clock_max}x "
+                "time ceiling")
     detail = (f"pass rate {_pct(c.pass_rate)} vs baseline {_pct(b.pass_rate)}; "
-              f"{cost_txt} {'meets' if cost_ok else 'misses'}; "
-              f"{time_txt} {'meets' if time_ok else 'misses'}")
-    if cost_ok or time_ok:
+              f"{cost_txt}; {time_txt}")
+    if cost_ok or faster:
         return Decision("shortlisted", detail)
     return Decision("cut", f"comparable quality but no saving: {detail}")
 

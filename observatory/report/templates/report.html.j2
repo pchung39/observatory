@@ -77,8 +77,8 @@ dl.method dd { margin: 0; font-family: var(--mono); font-size: 13px; word-break:
   <span>Bar, set before the run:</span>
   <span>parity margin <b>{{ (s.bar.parity_margin * 100) | round | int }} pts</b></span>
   <span>cost per passed case <b>≤ {{ s.bar.cost_per_task_max }}x</b> baseline</span>
-  <span>median time <b>≤ {{ s.bar.wall_clock_max }}x</b> baseline</span>
-  <span>shortlist = parity and (cost bar or time bar)</span>
+  <span>median time ceiling <b>≤ {{ s.bar.wall_clock_max }}x</b> baseline</span>
+  <span>shortlist = parity and a real saving (meets the cost bar, or faster than baseline)</span>
 </div>
 
 <h2>Setups against the bar</h2>

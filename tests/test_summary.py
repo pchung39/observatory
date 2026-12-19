@@ -147,3 +147,34 @@ def test_no_comparisons_against_an_incomplete_baseline(tmp_path: Path) -> None:
     run.add("cand", "c1", events("yes", 100, 1))
     c = summarize(run.store, run.run_id).setups["cand"]
     assert (c.pass_gap, c.cost_ratio, c.time_ratio) == (None, None, None)
+
+
+def test_time_ceiling_alone_is_not_a_saving(tmp_path: Path) -> None:
+    # Same cost, 1.4x slower: within the 1.5x ceiling, but saves nothing.
+    run = Run(tmp_path, [setup("base"), setup("cand")])
+    two_case_baseline(run)
+    run.add("cand", "c1", events("yes", 1400, 10))
+    run.add("cand", "c2", events("yes", 1400, 10))
+    d = summarize(run.store, run.run_id).decisions["cand"]
+    assert d.status == "cut"
+    assert "no saving" in d.reason
+
+
+def test_faster_at_same_cost_is_shortlisted(tmp_path: Path) -> None:
+    run = Run(tmp_path, [setup("base"), setup("cand")])
+    two_case_baseline(run)
+    run.add("cand", "c1", events("yes", 500, 10))
+    run.add("cand", "c2", events("yes", 500, 10))
+    d = summarize(run.store, run.run_id).decisions["cand"]
+    assert d.status == "shortlisted"
+    assert "faster" in d.reason
+
+
+def test_cheap_but_over_time_ceiling_is_kept_and_says_so(tmp_path: Path) -> None:
+    run = Run(tmp_path, [setup("base"), setup("cand")])
+    two_case_baseline(run)
+    run.add("cand", "c1", events("yes", 3000, 2))
+    run.add("cand", "c2", events("yes", 3000, 2))
+    d = summarize(run.store, run.run_id).decisions["cand"]
+    assert d.status == "shortlisted"
+    assert "misses the 1.5x time ceiling" in d.reason
