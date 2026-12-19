@@ -28,7 +28,7 @@ setups:
     price: {input_per_mtok: 0, output_per_mtok: 0}   # local: no per-token bill
 settings:
   warmups: 1
-  repeats: 1
+  repeats: 3               # one run per case is luck; see the per-case grid
   # qwen3:4b always thinks (no working off switch on this build), so leave room
   # for reasoning plus the answer.
   max_tokens: 2048
