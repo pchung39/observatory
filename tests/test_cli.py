@@ -129,3 +129,16 @@ def test_warns_when_api_key_env_missing(trial_path: Path, tmp_path: Path,
                                           "--runs-dir", str(tmp_path / "runs")])
     assert result.exit_code == 0
     assert "OBS_TEST_MISSING_KEY is not set" in result.output
+
+
+def test_summary_prints_headline_and_decisions(trial_path: Path, tmp_path: Path,
+                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    # good is the baseline (first setup); flaky errors on c2 -> incomplete.
+    monkeypatch.setattr(cli, "make_adapter",
+                        lambda s, settings: FakeAdapter(fail_on="two" if s.id == "flaky" else ""))
+    result = CliRunner().invoke(cli.app, ["run", str(trial_path),
+                                          "--runs-dir", str(tmp_path / "runs")])
+    out = result.output
+    assert "Incomplete: flaky" in out
+    assert "good: baseline" in out
+    assert "flaky: incomplete" in out

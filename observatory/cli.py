@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import statistics
 import subprocess
 from pathlib import Path
 from typing import Annotated
@@ -15,6 +14,7 @@ from observatory.adapters.base import Adapter
 from observatory.adapters.openai_compat import OpenAICompatAdapter
 from observatory.runners.request import AttemptInfo, run_request_trial
 from observatory.store import Store
+from observatory.summary import summarize
 from observatory.trial import Settings, Setup, TrialError, load_trial
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
@@ -68,48 +68,28 @@ def _print_attempt(a: AttemptInfo) -> None:
         typer.echo(f"  {a.setup_id:<12} {a.case_id:<8} {tag:<7} ERROR  {a.error}{_verdict(a)}")
 
 
-def _total_cost(costs: list[float | None]) -> str:
-    known = [c for c in costs if c is not None]
-    return f"${sum(known):.4f}" if known else "-"
+def _money(v: float | None) -> str:
+    return "-" if v is None else f"${v:.4f}"
 
 
 def _summary(store: Store, run_id: str) -> None:
-    rows = store.conn.execute(
-        "select a.setup_id, a.status, m.text, m.first_content_ms, m.total_ms, m.cost_usd,"
-        " g.passed"
-        " from attempt a join metrics m on m.attempt_id = a.id"
-        " left join grade g on g.attempt_id = a.id where a.run_id = ? and a.warmup = 0"
-        " order by a.id", (run_id,)).fetchall()
-    order: list[str] = []
-    by_setup: dict[str, list] = {}
-    for r in rows:
-        if r["setup_id"] not in by_setup:
-            order.append(r["setup_id"])
-        by_setup.setdefault(r["setup_id"], []).append(r)
-
-    def med(vals: list[float | None]) -> str:
-        clean = [v for v in vals if v is not None]
-        return _fmt_ms(statistics.median(clean)) if clean else "-"
-
+    summ = summarize(store, run_id)
     typer.echo(f"\n{'setup':<12} {'ok':>6} {'answered':>9} {'passed':>7} {'errors':>7} "
                f"{'median first':>13} {'median total':>13} {'cost':>9}")
-    for sid in order:
-        rs = by_setup[sid]
-        n = len(rs)
-        ok = [r for r in rs if r["status"] == "ok"]
-        answered = [r for r in ok if (r["text"] or "").strip()]
-        passed = sum(1 for r in rs if r["passed"])
-        typer.echo(f"{sid:<12} {f'{len(ok)}/{n}':>6} {f'{len(answered)}/{n}':>9} "
-                   f"{f'{passed}/{n}':>7} "
-                   f"{n - len(ok):>7} "
-                   f"{med([r['first_content_ms'] for r in answered]):>13} "
-                   f"{med([r['total_ms'] for r in answered]):>13} "
-                   f"{_total_cost([r['cost_usd'] for r in rs]):>9}")
+    for st in summ.setups.values():
+        n = st.n
+        typer.echo(f"{st.id:<12} {f'{st.ok}/{n}':>6} {f'{st.answered}/{n}':>9} "
+                   f"{f'{st.passed}/{n}':>7} {st.errors:>7} "
+                   f"{_fmt_ms(st.median_first_ms):>13} {_fmt_ms(st.median_total_ms):>13} "
+                   f"{_money(st.cost_total):>9}")
     typer.echo("\nok = request finished; answered = it also produced visible content;\n"
                "passed = the answer met the case's expect (fixed rules, see grading.py).\n"
                "Medians use answered attempts only; errors and non-answers are counted, "
                "never dropped.\n"
                "cost = total for measured attempts (warm-ups excluded); - = no price set.")
+    typer.echo(f"\n{summ.headline}")
+    for sid, d in summ.decisions.items():
+        typer.echo(f"  {sid}: {d.status} - {d.reason}")
 
 
 @app.command()
