@@ -62,7 +62,7 @@ create table if not exists metrics (
 """
 
 
-def _now_iso() -> str:
+def now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds")
 
 
@@ -123,7 +123,7 @@ class Store:
         with self.conn:
             self.conn.execute(
                 "insert into trial_run values (?, ?, ?, ?, ?, ?)",
-                (run_id, name, kind, bar.model_dump_json(), _now_iso(), git_commit),
+                (run_id, name, kind, bar.model_dump_json(), now_iso(), git_commit),
             )
             self.conn.executemany(
                 "insert into setup values (?, ?, ?, ?, ?)",
@@ -135,7 +135,7 @@ class Store:
                        warmup: bool, events: list[Event], raw_request: dict[str, Any],
                        raw_response: str, started_at: str | None = None) -> int:
         # 1. Raw log first.
-        tag = "warmup" if warmup else f"r{repeat}"
+        tag = f"warmup{repeat}" if warmup else f"r{repeat}"
         raw_dir = self.dir / "raw" / run_id
         raw_dir.mkdir(parents=True, exist_ok=True)
         raw_path = raw_dir / f"{_safe(setup_id)}__{_safe(case_id)}__{tag}.json"
@@ -153,7 +153,7 @@ class Store:
                 "insert into attempt (run_id, setup_id, case_id, repeat, warmup, status, error,"
                 " started_at, raw_path) values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (run_id, setup_id, case_id, repeat, int(warmup), status, error,
-                 started_at or _now_iso(), str(raw_path)),
+                 started_at or now_iso(), str(raw_path)),
             )
             attempt_id = cur.lastrowid
             assert attempt_id is not None
