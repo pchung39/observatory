@@ -91,3 +91,11 @@ def test_params_cannot_override_core_fields(tmp_path: Path) -> None:
     )
     with pytest.raises(TrialError, match="stream"):
         load_trial(write(tmp_path, GOOD_CASES, trial_yaml))
+
+
+def test_baseline_defaults_and_validation(tmp_path: Path) -> None:
+    trial = load_trial(write(tmp_path, GOOD_CASES))
+    assert trial.baseline_id == "laptop"  # no 'baseline' setup: first setup
+    explicit = TRIAL_YAML + "baseline: nope\n"
+    with pytest.raises(TrialError, match="baseline"):
+        load_trial(write(tmp_path, GOOD_CASES, explicit))

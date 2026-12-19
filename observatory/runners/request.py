@@ -67,7 +67,8 @@ def run_request_trial(
     on_attempt: Callable[[AttemptInfo], None] | None = None,
 ) -> str:
     run_id = store.start_run(name=trial.name, kind=trial.kind, bar=trial.bar,
-                             setups=trial.setups, git_commit=git_commit)
+                             setups=trial.setups, git_commit=git_commit,
+                             baseline=trial.baseline_id)
     adapters = {s.id: make_adapter(s) for s in trial.setups}
 
     def attempt(setup: Setup, case: Case, repeat: int, warmup: bool) -> None:

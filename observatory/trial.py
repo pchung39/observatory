@@ -87,6 +87,7 @@ class Trial(BaseModel):
     cases_file: str = Field(alias="cases")
     bar: Bar
     setups: list[Setup] = Field(min_length=1)
+    baseline: str | None = None  # setup id of your current setup; see baseline_id
     settings: Settings = Settings()
     source_dir: Path = Path(".")
     _cases: list[Case] = PrivateAttr(default_factory=list)
@@ -94,6 +95,14 @@ class Trial(BaseModel):
     @property
     def cases(self) -> list[Case]:
         return self._cases
+
+    @property
+    def baseline_id(self) -> str:
+        """Explicit `baseline:`, else a setup named 'baseline', else the first setup."""
+        if self.baseline:
+            return self.baseline
+        ids = [s.id for s in self.setups]
+        return "baseline" if "baseline" in ids else ids[0]
 
 
 def load_cases(path: Path) -> list[Case]:
@@ -139,5 +148,7 @@ def load_trial(path: str | Path) -> Trial:
     ids = [s.id for s in trial.setups]
     if len(ids) != len(set(ids)):
         raise TrialError(f"{path}: setup ids must be unique, got {ids}")
+    if trial.baseline and trial.baseline not in ids:
+        raise TrialError(f"{path}: baseline {trial.baseline!r} is not a setup id ({ids})")
     trial._cases = load_cases(path.parent / trial.cases_file)
     return trial
