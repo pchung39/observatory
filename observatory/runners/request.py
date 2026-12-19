@@ -23,6 +23,12 @@ class AttemptInfo:
     text: str | None
     total_ms: float | None
     first_content_ms: float | None
+    finish_reason: str | None
+
+    @property
+    def answered(self) -> bool:
+        """Finished and produced visible content. Reasoning alone does not count."""
+        return self.status == "ok" and bool((self.text or "").strip())
 
 
 def build_messages(case: Case) -> list[dict[str, Any]]:
@@ -75,7 +81,8 @@ def run_request_trial(
         )
         if on_attempt:
             row = store.conn.execute(
-                "select a.status, a.error, m.text, m.total_ms, m.first_content_ms"
+                "select a.status, a.error, m.text, m.total_ms, m.first_content_ms,"
+                " m.finish_reason"
                 " from attempt a join metrics m on m.attempt_id = a.id where a.id = ?",
                 (attempt_id,),
             ).fetchone()

@@ -11,8 +11,8 @@ from observatory.trial import Bar, Case, Settings, Setup, Trial
 class FakeAdapter:
     """Answers 'ok'; fails with an error event or an exception for chosen prompts."""
 
-    def __init__(self, fail_on: str = "", raise_on: str = "") -> None:
-        self.fail_on, self.raise_on = fail_on, raise_on
+    def __init__(self, fail_on: str = "", raise_on: str = "", silent_on: str = "") -> None:
+        self.fail_on, self.raise_on, self.silent_on = fail_on, raise_on, silent_on
         self.calls: list[ChatRequest] = []
         self._req: dict[str, Any] = {}
 
@@ -33,6 +33,9 @@ class FakeAdapter:
             raise RuntimeError("adapter bug")
         if prompt == self.fail_on:
             yield Event("error", 2, {"message": "HTTP 500"})
+            return
+        if prompt == self.silent_on:  # spends the whole budget, never answers
+            yield Event("done", 3, {"text": "", "finish_reason": "length"})
             return
         yield Event("first_content", 2)
         yield Event("done", 3, {"text": "ok", "finish_reason": "stop"})

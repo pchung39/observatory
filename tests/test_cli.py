@@ -61,3 +61,15 @@ def test_anthropic_setup_not_supported_yet(trial_path: Path, tmp_path: Path) -> 
                                           "--runs-dir", str(tmp_path / "runs")])
     assert result.exit_code == 2
     assert "anthropic" in result.output
+
+
+def test_no_answer_is_flagged_not_counted_as_answered(trial_path: Path, tmp_path: Path,
+                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli, "make_adapter",
+                        lambda s, settings: FakeAdapter(silent_on="two"))
+    result = CliRunner().invoke(cli.app, ["run", str(trial_path),
+                                          "--runs-dir", str(tmp_path / "runs")])
+    assert result.exit_code == 0, result.output
+    assert "no answer (length)" in result.output
+    good_line = next(line for line in result.output.splitlines() if line.startswith("good "))
+    assert good_line.split()[1:3] == ["2/2", "1/2"]  # ok, answered

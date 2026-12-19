@@ -45,7 +45,10 @@ def _fmt_ms(v: float | None) -> str:
 
 def _print_attempt(a: AttemptInfo) -> None:
     tag = "warmup" if a.warmup else f"r{a.repeat}"
-    if a.status == "ok":
+    if a.status == "ok" and not a.answered:
+        typer.echo(f"  {a.setup_id:<12} {a.case_id:<8} {tag:<7} no answer ({a.finish_reason}) "
+                   f"total={_fmt_ms(a.total_ms):>9}")
+    elif a.status == "ok":
         preview = (a.text or "").strip().replace("\n", " ")[:60]
         typer.echo(f"  {a.setup_id:<12} {a.case_id:<8} {tag:<7} ok     "
                    f"first={_fmt_ms(a.first_content_ms):>9} total={_fmt_ms(a.total_ms):>9}  "
@@ -56,7 +59,7 @@ def _print_attempt(a: AttemptInfo) -> None:
 
 def _summary(store: Store, run_id: str) -> None:
     rows = store.conn.execute(
-        "select a.setup_id, a.status, m.first_content_ms, m.total_ms from attempt a"
+        "select a.setup_id, a.status, m.text, m.first_content_ms, m.total_ms from attempt a"
         " join metrics m on m.attempt_id = a.id where a.run_id = ? and a.warmup = 0"
         " order by a.id", (run_id,)).fetchall()
     order: list[str] = []
@@ -70,15 +73,20 @@ def _summary(store: Store, run_id: str) -> None:
         clean = [v for v in vals if v is not None]
         return _fmt_ms(statistics.median(clean)) if clean else "-"
 
-    typer.echo(f"\n{'setup':<12} {'ok':>6} {'errors':>7} {'median first':>13} "
+    typer.echo(f"\n{'setup':<12} {'ok':>6} {'answered':>9} {'errors':>7} {'median first':>13} "
                f"{'median total':>13}")
     for sid in order:
         rs = by_setup[sid]
+        n = len(rs)
         ok = [r for r in rs if r["status"] == "ok"]
-        typer.echo(f"{sid:<12} {f'{len(ok)}/{len(rs)}':>6} {len(rs) - len(ok):>7} "
-                   f"{med([r['first_content_ms'] for r in ok]):>13} "
-                   f"{med([r['total_ms'] for r in ok]):>13}")
-    typer.echo("\nMedians use finished attempts only; errors are counted, never dropped.")
+        answered = [r for r in ok if (r["text"] or "").strip()]
+        typer.echo(f"{sid:<12} {f'{len(ok)}/{n}':>6} {f'{len(answered)}/{n}':>9} "
+                   f"{n - len(ok):>7} "
+                   f"{med([r['first_content_ms'] for r in answered]):>13} "
+                   f"{med([r['total_ms'] for r in answered]):>13}")
+    typer.echo("\nok = request finished; answered = it also produced visible content.\n"
+               "Medians use answered attempts only; errors and non-answers are counted, "
+               "never dropped.")
 
 
 @app.command()
