@@ -1,0 +1,33 @@
+Observatory · deployment-lookup · run golden-holdout
+holdout split · 8 confirmed cases
+Offline example: answers and timings are scripted, not measured.
+
+Screen
+  deployment   status       passed  errors  p50 first text  p50 total  cost/case  cost/pass
+  incumbent    baseline        7/8       0          668 ms     977 ms   $0.00074   $0.00084
+  cand-a       advance         6/8       0          158 ms     297 ms   $0.00005   $0.00006
+  cand-b       advance         8/8       0          238 ms     437 ms   $0.00012   $0.00012
+
+Paired with the incumbent (same cases)
+  cand-a vs incumbent: fixed 1 · broken 2 · net -1 · 8 comparable · 0 incomplete
+    critical: billing-lookalike, shipping-missing
+  cand-b vs incumbent: fixed 1 · broken 0 · net +1 · 8 comparable · 0 incomplete
+
+What went wrong
+  incumbent
+    answered_ambiguous ×1
+      edge-ambiguous: answered 'dep-cdn218', expected null
+  cand-a
+    wrong_environment ×2
+      billing-lookalike: answered 'dep-b7710b', expected 'dep-b7710d'
+      shipping-missing: answered 'dep-sh2p90', expected null
+  cand-b: every case passed
+
+Next tests
+  cand-a: distractor: replace the lookalike records with unrelated ones, holding length, position and question fixed. If accuracy recovers, the lookalikes cause the errors.
+  cand-b: no failures on these 8 cases.
+
+Evidence limits
+  Holdout results support a decision only for a finalist frozen before this run,
+  judged against quality and latency limits agreed in advance.
+  8 cases cannot bound a quality difference; treat counts as signals.

@@ -1,0 +1,39 @@
+Observatory · deployment-lookup · run golden-dev
+dev split · 9 confirmed cases
+Offline example: answers and timings are scripted, not measured.
+
+Screen
+  deployment   status       passed  errors  p50 first text  p50 total  cost/case  cost/pass
+  incumbent    baseline        9/9       0          668 ms     976 ms   $0.00080   $0.00080
+  cand-a       advance         6/9       0          158 ms     296 ms   $0.00005   $0.00007
+  cand-b       incomplete      5/9       2          229 ms     418 ms   $0.00013   $0.00018
+
+Paired with the incumbent (same cases)
+  cand-a vs incumbent: fixed 0 · broken 3 · net -3 · 9 comparable · 0 incomplete
+    critical: checkout-lookalike, notifications-lookalike, search-missing
+  cand-b vs incumbent: fixed 0 · broken 2 · net -2 · 7 comparable · 2 incomplete
+
+What went wrong
+  incumbent: every case passed
+  cand-a
+    wrong_environment ×3
+      checkout-lookalike: answered 'dep-7f3a27', expected 'dep-7f3a21'
+      notifications-lookalike: answered 'dep-n0t4e3', expected 'dep-n0t4e8'
+      search-missing: answered 'dep-q8r7t1', expected null
+  cand-b
+    bad_format ×2
+      payments-alias: right value in the wrong format: 'The live payments deployment is dep-p9x210.'
+      auth-alias: right value in the wrong format: '```json\n{"deployment_id": "dep-a0b1c8"}\n```'
+    infrastructure_failure ×2 (not graded)
+      notifications-lookalike: offline script: rate_limit
+      platform-match: offline script: timeout
+
+Next tests
+  cand-a: distractor: replace the lookalike records with unrelated ones, holding length, position and question fixed. If accuracy recovers, the lookalikes cause the errors.
+  cand-b: schema_mode: compare prompt-only JSON with native schema enforcement. If the format failures disappear, the model knows the answer and only the output contract fails.
+  cand-b: rerun: rerun the errored cases. If errors persist, try another provider route.
+
+Evidence limits
+  This is the dev split: use it to rank and investigate, not to decide.
+  A switch needs a frozen finalist run against the incumbent on the holdout.
+  9 cases cannot bound a quality difference; treat counts as signals.

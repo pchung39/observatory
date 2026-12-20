@@ -1,14 +1,14 @@
 [project]
 name = "observatory"
-version = "0.1.0"
-description = "Can you move AI work from a frontier model to an open-weight model?"
+version = "0.2.0.dev0"
+description = "An open-weight inference engineer inside your coding agent."
 requires-python = ">=3.11"
 dependencies = [
     "typer",
     "pydantic",
     "pyyaml",
     "httpx",
-    "jinja2>=3.1.6",
+    "jsonschema>=4.26.0",
 ]
 
 [project.scripts]
@@ -16,6 +16,9 @@ observatory = "observatory.cli:app"
 
 [dependency-groups]
 dev = ["pytest", "ruff"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/observatory"]
 
 [build-system]
 requires = ["hatchling"]

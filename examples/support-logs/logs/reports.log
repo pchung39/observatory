@@ -1,0 +1,3 @@
+2026-12-18T01:30:45Z level=info service=reports env=prod deploy=dep-r4p2t7 version=1.15.0 status=healthy
+2026-12-18T03:00:00Z level=info service=reports msg="nightly export done" rows=2210394
+2026-12-18T10:41:16Z level=info service=reports env=stg deploy=dep-r9w3z5 version=1.16.0-rc1 status=healthy

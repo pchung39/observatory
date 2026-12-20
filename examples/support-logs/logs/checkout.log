@@ -1,0 +1,5 @@
+2026-12-18T07:55:20Z level=info service=checkout env=production deploy=dep-7f3a21 version=4.12.0 status=healthy
+2026-12-18T08:20:01Z level=info service=checkout msg="cart merged" carts=2
+2026-12-18T08:45:37Z level=info service=cart msg="cache warm" keys=88213
+2026-12-18T10:02:49Z level=info service=checkout env=staging deploy=dep-7f3a27 version=4.13.0-rc1 status=healthy
+2026-12-18T10:03:15Z level=info service=checkout msg="health check ok" latency_ms=37

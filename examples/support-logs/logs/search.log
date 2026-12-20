@@ -1,0 +1,4 @@
+2026-12-18T04:22:51Z level=info service=search msg="index rebuilt" docs=1029331
+2026-12-18T08:58:06Z level=info service=search env=staging deploy=dep-q8r7t1 version=5.0.0-rc3 status=healthy
+2026-12-18T09:04:44Z level=warn service=search msg="slow query" latency_ms=1890
+2026-12-18T09:05:10Z level=info service=indexer env=production deploy=dep-i2x9k4 version=1.8.0 status=healthy

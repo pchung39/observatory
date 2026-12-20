@@ -1,0 +1,4 @@
+2026-12-17T22:14:09Z level=info service=notifications env=production deploy=dep-n0t4e8 version=2.9.4 status=healthy
+2026-12-18T06:30:44Z level=info service=notifications msg="digest sent" recipients=5531
+2026-12-18T11:12:31Z level=info service=notifications env=staging deploy=dep-n0t4e3 version=3.0.0-beta1 status=healthy
+2026-12-18T11:12:59Z level=error service=notifications msg="template missing" template=weekly

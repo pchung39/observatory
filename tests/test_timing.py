@@ -1,7 +1,7 @@
 import pytest
 
-from observatory.adapters.base import Event
-from observatory.timing import ClientTimings, from_events
+from observatory.runner.events import Event
+from observatory.runner.timing import ClientTimings, from_events
 
 MS = 1_000_000  # ns per ms
 

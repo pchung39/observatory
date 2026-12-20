@@ -1,0 +1,4 @@
+2026-12-18T03:48:30Z level=info service=billing env=production deploy=dep-b7710d version=6.0.5 status=healthy
+2026-12-18T04:00:00Z level=info service=billing msg="invoice run started" accounts=8120
+2026-12-18T08:37:22Z level=info service=billing env=staging deploy=dep-b7710b version=6.1.0-rc1 status=healthy
+2026-12-18T08:38:47Z level=info service=tax msg="rates refreshed" regions=41

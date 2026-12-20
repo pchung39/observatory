@@ -1,0 +1,172 @@
+"""Grade one trial against its case.
+
+Rules:
+- A failed attempt is not graded: outcome "error", category infrastructure_failure.
+- Checks run in order. After the first failure the rest are "not_run".
+- A format failure (json_object, json_schema) is bad_format.
+- A wrong value takes the category of a matching known_wrong entry, else wrong_value.
+- Reasoning (<think>...</think>) is removed before grading and flagged.
+- JSON is parsed strictly: a markdown code fence is a format failure, because the
+  developer's app would fail on it too.
+"""
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from jsonschema import Draft202012Validator
+
+from observatory.contracts import (
+    Case,
+    Check,
+    Contains,
+    ExactText,
+    FieldEquals,
+    FieldIn,
+    JsonObject,
+    JsonSchemaCheck,
+    MaxOutputTokens,
+    Regex,
+    Trial,
+)
+
+GRADER_VERSION = "1"
+
+_THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_STRAY_CLOSE = re.compile(r"^.*?</think>", re.DOTALL | re.IGNORECASE)
+_MISSING = object()
+
+Status = Literal["pass", "fail", "not_run", "unknown"]
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    index: int
+    type: str
+    status: Status
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class Grade:
+    case_id: str
+    deployment_id: str
+    outcome: Literal["pass", "fail", "error"]
+    category: str | None  # None when passed
+    detail: str
+    checks: list[CheckResult] = field(default_factory=list)
+    answer: Any = None  # the parsed JSON answer, when there is one
+    reasoning_stripped: bool = False
+    grader_version: str = GRADER_VERSION
+
+
+def strip_reasoning(text: str) -> tuple[str, bool]:
+    """Remove <think> blocks and anything before a stray </think>. Return (answer, stripped)."""
+    cleaned = _THINK_BLOCK.sub("", text)
+    if "</think>" in cleaned.lower():
+        cleaned = _STRAY_CLOSE.sub("", cleaned, count=1)
+    return cleaned.strip(), cleaned != text
+
+
+def _parse(text: str) -> Any:
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return _MISSING
+
+
+def _field(answer: Any, path: str) -> Any:
+    for part in path.split("."):
+        if not isinstance(answer, dict) or part not in answer:
+            return _MISSING
+        answer = answer[part]
+    return answer
+
+
+def _run_check(check: Check, text: str, answer: Any, trial: Trial) -> tuple[Status, str]:
+    match check:
+        case JsonObject():
+            ok = isinstance(answer, dict)
+            return ("pass", "") if ok else ("fail", "the answer is not a JSON object")
+        case JsonSchemaCheck():
+            if answer is _MISSING:
+                return "fail", "the answer is not JSON"
+            errors = sorted(Draft202012Validator(check.json_schema).iter_errors(answer),
+                            key=lambda e: list(e.path))
+            return ("pass", "") if not errors else ("fail", errors[0].message)
+        case FieldEquals():
+            got = _field(answer, check.field)
+            if got is _MISSING:
+                return "fail", f"no field {check.field}"
+            ok = got == check.value
+            return ("pass", "") if ok else ("fail", f"{check.field} = {got!r}, "
+                                                    f"expected {check.value!r}")
+        case FieldIn():
+            got = _field(answer, check.field)
+            if got is _MISSING:
+                return "fail", f"no field {check.field}"
+            ok = got in check.values
+            return ("pass", "") if ok else ("fail", f"{check.field} = {got!r}, "
+                                                    f"expected one of {check.values!r}")
+        case ExactText():
+            ok = text == check.value
+            return ("pass", "") if ok else ("fail", f"expected exactly {check.value!r}")
+        case Contains():
+            ok = check.value in text
+            return ("pass", "") if ok else ("fail", f"does not contain {check.value!r}")
+        case Regex():
+            ok = re.search(check.pattern, text) is not None
+            return ("pass", "") if ok else ("fail", f"does not match /{check.pattern}/")
+        case MaxOutputTokens():
+            if trial.output_tokens is None:
+                return "unknown", "output tokens were not reported"
+            ok = trial.output_tokens <= check.max
+            return ("pass", "") if ok else ("fail", f"{trial.output_tokens} output tokens > "
+                                                    f"{check.max}")
+    raise TypeError(f"unhandled check {check!r}")
+
+
+def _expected_values(case: Case) -> list[Any]:
+    return [c.value for c in case.expect if isinstance(c, FieldEquals) and c.value is not None]
+
+
+def _category(case: Case, check: Check, status: Status, text: str, answer: Any) -> tuple[str, str]:
+    """Return (category, extra detail) for the first failing check."""
+    if status == "unknown":
+        return "unmeasured", ""
+    if isinstance(check, (JsonObject, JsonSchemaCheck)):
+        hits = [v for v in _expected_values(case) if isinstance(v, str) and v in text]
+        extra = "; the expected value appears in the text" if hits else ""
+        return "bad_format", extra
+    for kw in case.known_wrong:
+        if _field(answer, kw.field) is not _MISSING and _field(answer, kw.field) == kw.value:
+            return kw.category, ""
+    return "wrong_value", ""
+
+
+def grade(case: Case, trial: Trial) -> Grade:
+    base = {"case_id": case.id, "deployment_id": trial.deployment_id}
+    if trial.status == "error" or trial.output_text is None:
+        return Grade(**base, outcome="error", category="infrastructure_failure",
+                     detail=trial.error or "no answer text")
+    text, stripped = strip_reasoning(trial.output_text)
+    answer = _parse(text)
+    results: list[CheckResult] = []
+    failed: tuple[Check, Status, str] | None = None
+    for i, check in enumerate(case.expect):
+        if failed is not None:
+            results.append(CheckResult(i, check.type, "not_run"))
+            continue
+        status, detail = _run_check(check, text, answer, trial)
+        results.append(CheckResult(i, check.type, status, detail))
+        if status != "pass":
+            failed = (check, status, detail)
+    parsed = None if answer is _MISSING else answer
+    if failed is None:
+        return Grade(**base, outcome="pass", category=None, detail="all checks passed",
+                     checks=results, answer=parsed, reasoning_stripped=stripped)
+    check, status, detail = failed
+    category, extra = _category(case, check, status, text, answer)
+    return Grade(**base, outcome="fail", category=category, detail=detail + extra,
+                 checks=results, answer=parsed, reasoning_stripped=stripped)

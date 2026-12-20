@@ -1,0 +1,121 @@
+# Right answers in the wrong shape (prose, a code fence), plus a timeout
+# and a rate limit.
+# Scripted for the offline golden example. Timings are not measurements.
+version: 1
+responses:
+  payments-match:
+    text: '{"deployment_id": "dep-p9x210"}'
+    input_tokens: 237
+    output_tokens: 8
+    first_byte_ms: 90
+    first_content_ms: 210
+    total_ms: 380
+  payments-alias:
+    text: The live payments deployment is dep-p9x210.
+    input_tokens: 237
+    output_tokens: 10
+    first_byte_ms: 102
+    first_content_ms: 247
+    total_ms: 454
+  checkout-lookalike:
+    text: '{"deployment_id": "dep-7f3a21"}'
+    input_tokens: 234
+    output_tokens: 8
+    first_byte_ms: 94
+    first_content_ms: 224
+    total_ms: 408
+  checkout-staging:
+    text: '{"deployment_id": "dep-7f3a27"}'
+    input_tokens: 234
+    output_tokens: 8
+    first_byte_ms: 107
+    first_content_ms: 261
+    total_ms: 482
+  notifications-lookalike:
+    error: rate_limit
+    first_byte_ms: 90
+    total_ms: 95
+  auth-alias:
+    text: '```json
+
+      {"deployment_id": "dep-a0b1c8"}
+
+      ```'
+    input_tokens: 210
+    output_tokens: 10
+    first_byte_ms: 91
+    first_content_ms: 215
+    total_ms: 390
+  search-missing:
+    text: '{"deployment_id": null}'
+    input_tokens: 215
+    output_tokens: 8
+    first_byte_ms: 104
+    first_content_ms: 252
+    total_ms: 464
+  platform-ambiguous:
+    text: '{"deployment_id": null}'
+    input_tokens: 221
+    output_tokens: 8
+    first_byte_ms: 96
+    first_content_ms: 229
+    total_ms: 418
+  platform-match:
+    error: timeout
+    total_ms: 30000
+  billing-lookalike:
+    text: '{"deployment_id": "dep-b7710d"}'
+    input_tokens: 216
+    output_tokens: 8
+    first_byte_ms: 101
+    first_content_ms: 243
+    total_ms: 446
+  billing-alias:
+    text: '{"deployment_id": "dep-b7710d"}'
+    input_tokens: 216
+    output_tokens: 8
+    first_byte_ms: 93
+    first_content_ms: 220
+    total_ms: 400
+  inventory-match:
+    text: '{"deployment_id": "dep-v3m5q0"}'
+    input_tokens: 195
+    output_tokens: 8
+    first_byte_ms: 105
+    first_content_ms: 257
+    total_ms: 474
+  inventory-staging:
+    text: '{"deployment_id": "dep-g1h6w2"}'
+    input_tokens: 195
+    output_tokens: 8
+    first_byte_ms: 98
+    first_content_ms: 234
+    total_ms: 428
+  shipping-missing:
+    text: '{"deployment_id": null}'
+    input_tokens: 196
+    output_tokens: 8
+    first_byte_ms: 90
+    first_content_ms: 211
+    total_ms: 382
+  reports-alias:
+    text: '{"deployment_id": "dep-r4p2t7"}'
+    input_tokens: 195
+    output_tokens: 8
+    first_byte_ms: 102
+    first_content_ms: 248
+    total_ms: 456
+  edge-ambiguous:
+    text: '{"deployment_id": null}'
+    input_tokens: 219
+    output_tokens: 8
+    first_byte_ms: 95
+    first_content_ms: 225
+    total_ms: 410
+  edge-match:
+    text: '{"deployment_id": "dep-rtr650"}'
+    input_tokens: 219
+    output_tokens: 8
+    first_byte_ms: 107
+    first_content_ms: 262
+    total_ms: 484

@@ -1,0 +1,123 @@
+# The current frontier model: right except one ambiguous holdout case.
+# Scripted for the offline golden example. Timings are not measurements.
+version: 1
+responses:
+  payments-match:
+    text: '{"deployment_id": "dep-p9x210"}'
+    input_tokens: 237
+    output_tokens: 8
+    first_byte_ms: 180
+    first_content_ms: 640
+    total_ms: 920
+  payments-alias:
+    text: '{"deployment_id": "dep-p9x210"}'
+    input_tokens: 237
+    output_tokens: 8
+    first_byte_ms: 192
+    first_content_ms: 677
+    total_ms: 994
+  checkout-lookalike:
+    text: '{"deployment_id": "dep-7f3a21"}'
+    input_tokens: 234
+    output_tokens: 8
+    first_byte_ms: 184
+    first_content_ms: 654
+    total_ms: 948
+  checkout-staging:
+    text: '{"deployment_id": "dep-7f3a27"}'
+    input_tokens: 234
+    output_tokens: 8
+    first_byte_ms: 197
+    first_content_ms: 691
+    total_ms: 1022
+  notifications-lookalike:
+    text: '{"deployment_id": "dep-n0t4e8"}'
+    input_tokens: 224
+    output_tokens: 8
+    first_byte_ms: 189
+    first_content_ms: 668
+    total_ms: 976
+  auth-alias:
+    text: '{"deployment_id": "dep-a0b1c8"}'
+    input_tokens: 210
+    output_tokens: 8
+    first_byte_ms: 181
+    first_content_ms: 645
+    total_ms: 930
+  search-missing:
+    text: '{"deployment_id": null}'
+    input_tokens: 215
+    output_tokens: 8
+    first_byte_ms: 194
+    first_content_ms: 682
+    total_ms: 1004
+  platform-ambiguous:
+    text: '{"deployment_id": null}'
+    input_tokens: 221
+    output_tokens: 8
+    first_byte_ms: 186
+    first_content_ms: 659
+    total_ms: 958
+  platform-match:
+    text: '{"deployment_id": "dep-wkr302"}'
+    input_tokens: 221
+    output_tokens: 8
+    first_byte_ms: 198
+    first_content_ms: 696
+    total_ms: 1032
+  billing-lookalike:
+    text: '{"deployment_id": "dep-b7710d"}'
+    input_tokens: 216
+    output_tokens: 8
+    first_byte_ms: 191
+    first_content_ms: 673
+    total_ms: 986
+  billing-alias:
+    text: '{"deployment_id": "dep-b7710d"}'
+    input_tokens: 216
+    output_tokens: 8
+    first_byte_ms: 183
+    first_content_ms: 650
+    total_ms: 940
+  inventory-match:
+    text: '{"deployment_id": "dep-v3m5q0"}'
+    input_tokens: 195
+    output_tokens: 8
+    first_byte_ms: 195
+    first_content_ms: 687
+    total_ms: 1014
+  inventory-staging:
+    text: '{"deployment_id": "dep-g1h6w2"}'
+    input_tokens: 195
+    output_tokens: 8
+    first_byte_ms: 188
+    first_content_ms: 664
+    total_ms: 968
+  shipping-missing:
+    text: '{"deployment_id": null}'
+    input_tokens: 196
+    output_tokens: 8
+    first_byte_ms: 180
+    first_content_ms: 641
+    total_ms: 922
+  reports-alias:
+    text: '{"deployment_id": "dep-r4p2t7"}'
+    input_tokens: 195
+    output_tokens: 8
+    first_byte_ms: 192
+    first_content_ms: 678
+    total_ms: 996
+  edge-ambiguous:
+    text: '{"deployment_id": "dep-cdn218"}'
+    input_tokens: 219
+    output_tokens: 8
+    first_byte_ms: 185
+    first_content_ms: 655
+    total_ms: 950
+  edge-match:
+    text: '{"deployment_id": "dep-rtr650"}'
+    input_tokens: 219
+    output_tokens: 8
+    first_byte_ms: 197
+    first_content_ms: 692
+    total_ms: 1024

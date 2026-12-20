@@ -1,0 +1,4 @@
+2026-12-18T04:05:27Z level=info service=cdn env=production deploy=dep-cdn218 version=4.0.9 status=healthy
+2026-12-18T04:06:11Z level=info service=router env=production deploy=dep-rtr650 version=12.1.3 status=healthy
+2026-12-18T09:59:40Z level=info service=cdn msg="purge complete" paths=311
+2026-12-18T10:30:07Z level=info service=cdn env=staging deploy=dep-cdn281 version=4.1.0-rc1 status=healthy

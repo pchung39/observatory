@@ -1,0 +1,4 @@
+2026-12-18T05:01:12Z level=info service=auth env=prd deploy=dep-a0b1c8 version=11.0.2 status=healthy
+2026-12-18T05:40:00Z level=info service=auth msg="token rotation complete" keys=3
+2026-12-18T09:15:27Z level=info service=auth env=stg deploy=dep-a0b1c3 version=11.1.0-rc1 status=healthy
+2026-12-18T09:16:02Z level=info service=sessions msg="gc run" removed=1840
