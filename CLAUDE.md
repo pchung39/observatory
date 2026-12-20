@@ -1,7 +1,7 @@
 Observatory
 Observatory tells a developer whether they can move AI work from a frontier
 model to an open-weight model: screen, parity test, diagnose, verdict.
-The brief is in docs/brief.md. Read it before planning.
+The spec is in SPEC.md. Read it before planning.
 
 How we work
 I am learning this domain. Explain your reasoning before you edit.
