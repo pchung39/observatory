@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import typer
+import yaml
 from rich.console import Console
 
 from observatory.catalog.sync import catalog_client, diff, load_snapshot, sync, write_snapshot
@@ -206,6 +207,95 @@ def plan(
     path = write_plan(p, made)
     typer.echo(describe(made, p), nl=False)
     typer.echo(f"\nSaved: {path}\nTo approve and run: observatory run --plan {path}")
+
+
+@app.command()
+def candidates(
+    workload: Annotated[str, typer.Option(help="Workload id from workloads.yaml.")],
+    project: ProjectOpt = Path("."),
+    add: Annotated[bool, typer.Option(
+        "--add", help="Add the picks to deployments.yaml, pinned to their host.")] = False,
+    yes: Annotated[bool, typer.Option("--yes", help="Add without asking.")] = False,
+) -> None:
+    """Pick three open-weight candidates for a workload from the catalog snapshot.
+
+    Uses the workload's cases, earlier runs and constraints. Sends nothing anywhere.
+    """
+    from datetime import UTC, datetime
+
+    from observatory.catalog.merge import (
+        MergeError,
+        load_licenses,
+        load_patches,
+        resolve,
+        staleness,
+    )
+    from observatory.selection.deploy import deployment_for
+    from observatory.selection.eligibility import eligible
+    from observatory.selection.picks import choose
+    from observatory.selection.probes import case_schema
+    from observatory.selection.profile import profile
+    from observatory.selection.view import describe_selection
+
+    p = _project(project)
+    snapshot = p.root / "catalog" / "snapshot.json"
+    cat = load_snapshot(snapshot)
+    if cat is None:
+        typer.echo(f"error: no catalog snapshot at {snapshot}. "
+                   f"Run: observatory catalog sync --project {p.repo}", err=True)
+        raise typer.Exit(2)
+    now = datetime.now(UTC)
+    try:
+        prof = profile(p, workload)
+        licenses = load_licenses()
+        resolved = resolve(cat, load_patches(p.root / "catalog"))
+    except (ContractError, MergeError, KeyError) as e:
+        typer.echo(f"error: {e}", err=True)
+        raise typer.Exit(2) from e
+    elig = eligible(resolved, prof, p.workload(workload).constraints, licenses, now=now)
+    sel = choose(elig, prof, licenses=licenses)
+    typer.echo(describe_selection(prof, elig, sel, staleness(cat, now)), nl=False)
+    if not add or not sel.picks:
+        return
+
+    path = p.root / "deployments.yaml"
+    known = {d.id for d in p.deployments} | {(d.model, d.host) for d in p.deployments}
+    schema = case_schema(p, workload)
+    new = []
+    for pick in sel.picks:
+        d = deployment_for(pick, prof, schema=schema)
+        if d.id in known or (d.model, d.host) in known:
+            typer.echo(f"{d.id} is already in deployments.yaml; not added again.")
+            continue
+        new.append((pick, d))
+    if not new:
+        return
+    if not yes and not typer.confirm(
+            f"Add {len(new)} pinned deployment{'s' if len(new) != 1 else ''} "
+            f"({', '.join(d.id for _, d in new)}) to {path}?", default=False):
+        typer.echo("Nothing was written.")
+        raise typer.Exit(1)
+    before = path.read_text()
+    block = [f"  # Added by `observatory candidates` on {now.date()} for {workload}."]
+    for pick, d in new:
+        block.append(f"  # {pick.role}: {pick.reasons[0]}")
+        item = yaml.safe_dump([d.model_dump(mode="json", exclude_none=True,
+                                            exclude_defaults=True) | {"role": d.role}],
+                              sort_keys=False, width=100)
+        block += ["  " + line for line in item.splitlines()]
+    path.write_text(before.rstrip("\n") + "\n" + "\n".join(block) + "\n")
+    try:
+        load_project(p.root)
+    except ContractError as e:
+        path.write_text(before)
+        typer.echo(f"error: could not add the deployments ({e}); the file is unchanged.",
+                   err=True)
+        raise typer.Exit(2) from e
+    typer.echo(f"Added {len(new)} to {path}.")
+    ids = " ".join(f"--deployment {d.id}" for _, d in new)
+    typer.echo(f"Next, check each host does what it says (a few cents): "
+               f"observatory probe --workload {workload} {ids} --budget-usd 0.05 "
+               f"--project {p.repo}")
 
 
 catalog_app = typer.Typer(help="The open-weight model catalog: sync it, inspect it.",

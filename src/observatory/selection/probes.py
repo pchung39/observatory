@@ -57,7 +57,7 @@ def probe_plan(project: Project, workload_id: str, deployment_ids: list[str], *,
                       case_ids=probe_cases(project, workload_id), kind="probe")
 
 
-def _schema(project: Project, workload_id: str) -> dict | None:
+def case_schema(project: Project, workload_id: str) -> dict | None:
     for c in project.cases[workload_id].cases:
         for check in c.expect:
             if isinstance(check, JsonSchemaCheck):
@@ -97,7 +97,7 @@ def probe_results(project: Project, run_id: str) -> dict[str, ProbeResult]:
     finally:
         store.close()
     w = project.workload(run.workload_id)
-    schema = _schema(project, run.workload_id)
+    schema = case_schema(project, run.workload_id)
     needs_json = w.required.json_output or schema is not None
     deployments = {d.id: d for d in project.deployments}
     out: dict[str, ProbeResult] = {}
