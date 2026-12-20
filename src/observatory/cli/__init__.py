@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 import typer
 from rich.console import Console
 
+from observatory.catalog.sync import catalog_client, diff, load_snapshot, sync, write_snapshot
 from observatory.contracts import ContractError, Project, load_project
 from observatory.plan import (
     Plan,
@@ -205,3 +206,58 @@ def plan(
     path = write_plan(p, made)
     typer.echo(describe(made, p), nl=False)
     typer.echo(f"\nSaved: {path}\nTo approve and run: observatory run --plan {path}")
+
+
+catalog_app = typer.Typer(help="The open-weight model catalog: sync it, inspect it.",
+                          no_args_is_help=True)
+app.add_typer(catalog_app, name="catalog")
+
+
+def _observatory_dir(path: Path) -> Path:
+    root = path if path.name == ".observatory" else path / ".observatory"
+    if not root.is_dir():
+        typer.echo(f"error: no .observatory directory at {path}", err=True)
+        raise typer.Exit(2)
+    return root
+
+
+@catalog_app.command("sync")
+def catalog_sync(
+    project: ProjectOpt = Path("."),
+    yes: Annotated[bool, typer.Option("--yes", help="Write without asking.")] = False,
+) -> None:
+    """Fetch open-weight models and their hosts from OpenRouter and Hugging Face.
+
+    Public data only: nothing from your project is sent. Shows what changed since the last
+    snapshot and writes the new one after you approve.
+    """
+    from datetime import UTC, datetime
+
+    path = _observatory_dir(project) / "catalog" / "snapshot.json"
+    typer.echo("Fetching from openrouter.ai and huggingface.co (public data, no key) …")
+    try:
+        result = sync(catalog_client(), at=datetime.now(UTC))
+    except RuntimeError as e:
+        typer.echo(f"error: {e}", err=True)
+        raise typer.Exit(2) from e
+    cat = result.catalog
+    old = load_snapshot(path)
+    d = diff(old, cat)
+    typer.echo(f"{len(cat.models)} open-weight models · {len(cat.endpoints)} endpoints")
+    typer.echo(f"Since the last snapshot: {d.summary()}")
+    for line in (d.added_models[:20] + d.removed_models[:20]):
+        typer.echo(f"  {'+' if line in d.added_models else '-'} {line}")
+    for line in d.changes[:30]:
+        typer.echo(f"  ~ {line}")
+    if len(d.changes) > 30:
+        typer.echo(f"  … and {len(d.changes) - 30} more changes")
+    for w in result.warnings:
+        typer.echo(f"Warning: {w}")
+    if d.empty and old is not None:
+        typer.echo("Nothing changed.")
+        return
+    if not yes and not typer.confirm(f"Write the new snapshot to {path}?", default=False):
+        typer.echo("Nothing was written.")
+        raise typer.Exit(1)
+    write_snapshot(cat, path)
+    typer.echo(f"Saved: {path}")
