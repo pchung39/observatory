@@ -8,10 +8,12 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+import yaml
 
 from observatory.adapters.anthropic_compat import AnthropicCompatAdapter
 from observatory.adapters.base import Adapter
 from observatory.adapters.openai_compat import OpenAICompatAdapter
+from observatory.areas import AreasConfig, build_repo_map, suggestions_yaml
 from observatory.capture import CaptureStore
 from observatory.importers.claude_code import import_claude_code, parse_since
 from observatory.report import latest_run_id, render_report
@@ -201,3 +203,39 @@ def import_(
     typer.echo("turns are not replayable (transcripts lack the exact request); "
                "use `observatory record` for replayable turns")
     typer.echo(f"store: {store.root}")
+
+
+@app.command("map")
+def map_(
+    repo: Annotated[Path, typer.Argument(exists=True, file_okay=False, help="Repository to map.")],
+    config: Annotated[
+        Path | None, typer.Option(exists=True, dir_okay=False, help="trial.yaml with `areas:`.")
+    ] = None,
+    depth: Annotated[
+        int | None, typer.Option(min=1, help="Folder levels per auto area (2 for monorepos).")
+    ] = None,
+) -> None:
+    """Split a repo into code areas, with test coverage and suggested risk flags. Local only."""
+    try:
+        raw = (yaml.safe_load(config.read_text()) or {}).get("areas", {}) if config else {}
+        cfg = AreasConfig(**(raw or {}))
+    except (ValueError, yaml.YAMLError) as e:
+        typer.echo(f"error: bad `areas:` block in {config}: {e}", err=True)
+        raise typer.Exit(2) from e
+    if depth is not None:
+        cfg = cfg.model_copy(update={"depth": depth})
+    m = build_repo_map(repo, cfg)
+
+    typer.echo(f"{len(m.files)} files in {len(m.areas)} areas  ({m.root})\n")
+    typer.echo(f"{'area':<28} {'files':>6}  {'tests':<5}  {'risk':<5}  languages")
+    for a in sorted(m.areas.values(), key=lambda a: (-a.files, a.name)):
+        typer.echo(
+            f"{a.name:<28} {a.files:>6}  {'yes' if a.has_tests else 'no':<5}  "
+            f"{a.risk or '-':<5}  {', '.join(a.languages) or '-'}"
+            + ("  (defined)" if a.source == "defined" else "")
+        )
+    if m.suggestions:
+        typer.echo("\nsuggested risk flags (not applied; paste into trial.yaml to confirm):\n")
+        typer.echo(suggestions_yaml(m.suggestions))
+    else:
+        typer.echo("\nno risk flags suggested")
