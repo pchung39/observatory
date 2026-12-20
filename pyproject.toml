@@ -8,6 +8,7 @@ dependencies = [
     "pydantic",
     "pyyaml",
     "httpx",
+    "jsonschema>=4.26.0",
 ]
 
 [project.scripts]
