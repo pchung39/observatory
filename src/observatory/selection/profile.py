@@ -52,6 +52,14 @@ class Profile:
     incumbent_cost_source: str | None  # "measured" (from runs) or "estimated" (from price)
     critical_errors: list[str]
     findings: list[Finding] = field(default_factory=list)
+    input_tokens_mean: int = 0  # estimated
+    output_tokens_typical: int = 0  # measured from the current model's answers, when known
+
+    def call_cost(self, input_per_mtok: float, output_per_mtok: float) -> float:
+        """What one typical call would cost at these prices."""
+        tokens_in = self.input_tokens_mean or self.input_tokens_p95
+        tokens_out = self.output_tokens_typical or self.output_cap // 2
+        return (tokens_in * input_per_mtok + tokens_out * output_per_mtok) / 1e6
 
     @property
     def context_needed(self) -> int:
@@ -91,6 +99,7 @@ def profile(project: Project, workload_id: str) -> Profile:
     deployments = {d.id: d for d in project.deployments}
 
     runs, findings_by_model, inc_costs, output_cap = [], {}, None, DEFAULT_OUTPUT_CAP
+    inc_out: float | None = None
     db = project.root / "runs" / "observatory.db"
     if db.exists():
         store = Store(db)
@@ -107,6 +116,9 @@ def profile(project: Project, workload_id: str) -> Profile:
                 costs = [t.cost_usd for t in trials if t.cost_usd is not None]
                 if costs:
                     inc_costs = statistics.fmean(costs)
+                outs = [t.output_tokens for t in trials if t.output_tokens is not None]
+                if outs:
+                    inc_out = statistics.fmean(outs)
                 continue
             d = deployments.get(dep_id)
             if d is None:
@@ -146,4 +158,6 @@ def profile(project: Project, workload_id: str) -> Profile:
         incumbent_cost_per_call=cost, incumbent_cost_source=source,
         critical_errors=list(w.critical_errors),
         findings=sorted(findings_by_model.values(), key=lambda f: f.model),
+        input_tokens_mean=round(statistics.fmean(tokens)) if tokens else 0,
+        output_tokens_typical=round(inc_out) if inc_out is not None else 0,
     )

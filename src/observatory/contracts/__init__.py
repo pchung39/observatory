@@ -17,11 +17,12 @@ from .case import (
 from .deployment import Deployment, DeploymentsFile, Price
 from .project import ContractError, Project, load_project
 from .trial import Run, Trial
-from .workload import RequestTemplate, Required, Traffic, Workload, WorkloadsFile
+from .workload import Constraints, RequestTemplate, Required, Traffic, Workload, WorkloadsFile
 
 __all__ = [
     "Case", "CaseFile", "Check", "Contains", "ContractError", "Deployment", "DeploymentsFile",
     "ExactText", "FieldEquals", "FieldIn", "JsonObject", "JsonSchemaCheck", "KnownWrong",
-    "MaxOutputTokens", "Price", "Project", "Regex", "RequestTemplate", "Required", "Run", "Traffic",
+    "Constraints", "MaxOutputTokens", "Price", "Project", "Regex", "RequestTemplate", "Required",
+    "Run", "Traffic",
     "Trial", "Workload", "WorkloadsFile", "load_project",
 ]
