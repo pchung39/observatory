@@ -169,6 +169,13 @@ def build_report(project: Project, run_id: str) -> str:
         + (f" · {run.skipped_unconfirmed} unconfirmed skipped" if run.skipped_unconfirmed else ""))
     if offline:
         add("Offline example: answers and timings are scripted, not measured.")
+    planned = len(run.case_ids) * len(run.deployment_ids) * run.repeats
+    sent = len({(t.case_id, t.deployment_id, t.repetition)
+                for ts in view.trials.values() for t in ts})
+    if run.status == "paused_budget":
+        budget = run.budget_usd or 0.0
+        add(f"Paused: the budget (${budget:.4f}) could not cover the next call. "
+            f"{sent} of {planned} requests sent.")
     add("")
 
     add("Screen")
@@ -198,6 +205,9 @@ def build_report(project: Project, run_id: str) -> str:
     for d in view.trials:
         trials = {t.case_id: t for t in view.trials[d]}
         failing = [g for g in view.grades[d] if g.outcome != "pass"]
+        if not view.trials[d]:
+            add(f"  {d}: no results")
+            continue
         if not failing:
             add(f"  {d}: every case passed")
             continue
@@ -213,6 +223,9 @@ def build_report(project: Project, run_id: str) -> str:
 
     add("Next tests")
     for d in candidates:
+        if not view.trials[d]:
+            add(f"  {d}: no results yet")
+            continue
         cats = Counter(g.category for g in view.grades[d] if g.outcome == "fail")
         steps: list[tuple[str, str]] = []
         if cats:

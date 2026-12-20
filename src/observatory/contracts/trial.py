@@ -14,7 +14,7 @@ class Trial(BaseModel):
     intervention: str = "none"
     repetition: int = 0
     attempt: int = 1
-    status: Literal["ok", "error"]
+    status: Literal["sent", "ok", "error"]  # "sent": dispatched, no result recorded yet
     error: str | None = None
     output_text: str | None = None  # the full answer text; None when the attempt failed
     served_model: str | None = None  # what the server says it ran; None if not reported
@@ -28,7 +28,9 @@ class Trial(BaseModel):
     server_timing: dict | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
-    cost_usd: float | None = None
+    cost_usd: float | None = None  # reported tokens × price
+    reserved_usd: float | None = None  # the ceiling held against the budget before sending
+    charged_usd: float | None = None  # what the ledger counts once settled
     raw_request_path: str | None = None
     raw_response_path: str | None = None
 

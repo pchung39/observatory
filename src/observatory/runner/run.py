@@ -17,6 +17,7 @@ from observatory.plan import Plan, PlanError, build_plan, verify_plan
 
 from .anthropic_compat import AnthropicCompatAdapter
 from .cost import trial_cost
+from .estimate import estimate
 from .events import Adapter, Event, MissingKey
 from .offline import OfflineProvider, load_script
 from .openai_compat import OpenAICompatAdapter
@@ -81,6 +82,15 @@ def _trial_from_events(base: dict, events: list[Event], d: Deployment) -> Trial:
 ProviderFactory = Callable[[Deployment, Path], Adapter]
 
 
+def _charge(trial: Trial, events: list[Event], reserved: float) -> float:
+    """What the ledger counts for a finished call. Never less than could have been billed."""
+    if trial.cost_usd is not None:
+        return trial.cost_usd
+    if trial.status == "error" and not any(e.kind == "first_content" for e in events):
+        return 0.0  # refused, rate-limited or failed before any output
+    return reserved  # output was produced but usage is unknown: assume the worst
+
+
 def run_plan(project: Project, plan: Plan, *, run_id: str | None = None,
              provider_factory: ProviderFactory | None = None) -> str:
     """Run exactly what the plan froze. Refuses if anything changed since it was made."""
@@ -124,17 +134,31 @@ def run_plan(project: Project, plan: Plan, *, run_id: str | None = None,
                     req_path = _write(raw / f"{c.id}.request.json", json.dumps(
                         {"model": request.model, "messages": request.messages}, indent=2))
                     resp_path = _write(raw / f"{c.id}.response.txt", "")
-                    trial = Trial(**base, status="error", error=unavailable)
-                else:
-                    events = list(provider.stream(request))
-                    req_path = _write(raw / f"{c.id}.request.json",
-                                      json.dumps(provider.raw_request, indent=2))
-                    resp_path = _write(raw / f"{c.id}.response.txt", provider.raw_response)
-                    trial = _trial_from_events(base, events, d)
+                    trial = Trial(**base, status="error", error=unavailable,
+                                  reserved_usd=0.0, charged_usd=0.0)
+                    trial.raw_request_path = str(Path(req_path).relative_to(project.root))
+                    trial.raw_response_path = str(Path(resp_path).relative_to(project.root))
+                    store.add_trial(trial)
+                    continue
+                reserved = estimate(request, d).ceiling_usd or 0.0
+                if not store.reserve(Trial(**base, status="sent", reserved_usd=reserved),
+                                     plan.budget_usd):
+                    run.status = "paused_budget"
+                    break
+                events = list(provider.stream(request))
+                req_path = _write(raw / f"{c.id}.request.json",
+                                  json.dumps(provider.raw_request, indent=2))
+                resp_path = _write(raw / f"{c.id}.response.txt", provider.raw_response)
+                trial = _trial_from_events(base, events, d)
+                trial.reserved_usd = reserved
+                trial.charged_usd = _charge(trial, events, reserved)
                 trial.raw_request_path = str(Path(req_path).relative_to(project.root))
                 trial.raw_response_path = str(Path(resp_path).relative_to(project.root))
-                store.add_trial(trial)
-        run.status = "done"
+                store.finish_trial(trial)
+            if run.status == "paused_budget":
+                break
+        if run.status == "running":
+            run.status = "done"
         store.update_run(run)
     finally:
         store.close()
