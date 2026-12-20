@@ -18,7 +18,8 @@ class Price(Strict):
 
 
 class Deployment(Strict):
-    id: str
+    id: str  # short and stable: used in commands, files and plans
+    name: str | None = None  # how reports show it, e.g. "Mistral Small 3.2"; display only
     role: Literal["incumbent", "candidate"]
     provider: Provider
     model: str
@@ -30,6 +31,11 @@ class Deployment(Strict):
     params: dict = Field(default_factory=dict)  # decoding parameters, merged into the request
     price: Price | None = None
     script: str | None = None  # offline only: scripted responses, relative to .observatory/
+
+    @property
+    def display_name(self) -> str:
+        """The name people read: `name`, else the model without its "org/" prefix."""
+        return self.name or self.model.split("/")[-1]
 
     @model_validator(mode="after")
     def _provider_fields(self) -> "Deployment":

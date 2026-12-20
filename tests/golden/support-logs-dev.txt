@@ -1,26 +1,31 @@
 Observatory · deployment-lookup · run golden-dev
 dev split · 9 confirmed cases
+models: Frontier Model (current), Open Model A, Open Model B
 Offline example: answers and timings are scripted, not measured.
 
-Screen
-  deployment   status       passed  errors  p50 first text  p50 total  cost/case  cost/pass
-  incumbent    baseline        9/9       0          668 ms     976 ms   $0.00080   $0.00080
-  cand-a       investigate     6/9       0          158 ms     296 ms   $0.00005   $0.00007
-  cand-b       incomplete      5/9       2          229 ms     418 ms   $0.00013   $0.00018
+Bottom line
+  Open Model A: Gives wrong answers on 3 cases, 3 of them critical. Find out why before going further.
+  Open Model B: Too many calls failed to judge it. Rerun before reading anything into this.
 
-Paired with the incumbent (same cases)
-  cand-a vs incumbent: fixed 0 · broken 3 · net -3 · 9 comparable · 0 incomplete
+Screen
+  model           status       passed  errors  p50 first text  p50 total  cost/case  cost/pass
+  Frontier Model  current         9/9       0          668 ms     976 ms   $0.00080   $0.00080
+  Open Model A    investigate     6/9       0          158 ms     296 ms   $0.00005   $0.00007
+  Open Model B    incomplete      5/9       2          229 ms     418 ms   $0.00013   $0.00018
+
+Against the current model (Frontier Model, same cases)
+  Open Model A vs Frontier Model: fixed 0 · broken 3 · net -3 · 9 comparable · 0 incomplete
     critical: checkout-lookalike, notifications-lookalike, search-missing
-  cand-b vs incumbent: fixed 0 · broken 2 · net -2 · 7 comparable · 2 incomplete
+  Open Model B vs Frontier Model: fixed 0 · broken 2 (2 format only) · net -2 · 7 comparable · 2 incomplete
 
 What went wrong
-  incumbent: every case passed
-  cand-a
+  Frontier Model: every case passed
+  Open Model A
     wrong_environment ×3
       checkout-lookalike: answered 'dep-7f3a27', expected 'dep-7f3a21'
       notifications-lookalike: answered 'dep-n0t4e3', expected 'dep-n0t4e8'
       search-missing: answered 'dep-q8r7t1', expected null
-  cand-b
+  Open Model B
     bad_format ×2
       payments-alias: right value in the wrong format: 'The live payments deployment is dep-p9x210.'
       auth-alias: right value in the wrong format: '```json\n{"deployment_id": "dep-a0b1c8"}\n```'
@@ -29,11 +34,11 @@ What went wrong
       platform-match: offline script: timeout (3 attempts)
 
 Next tests
-  cand-a: distractor: replace the lookalike records with unrelated ones, holding length, position and question fixed. If accuracy recovers, the lookalikes cause the errors.
-  cand-b: schema_mode: compare prompt-only JSON with native schema enforcement. If the format failures disappear, the model knows the answer and only the output contract fails.
-  cand-b: rerun: rerun the errored cases. If errors persist, try another provider route.
+  Open Model A: distractor: replace the lookalike records with unrelated ones, holding length, position and question fixed. If accuracy recovers, the lookalikes cause the errors.
+  Open Model B: schema_mode: compare prompt-only JSON with native schema enforcement. If the format failures disappear, the model knows the answer and only the output contract fails.
+  Open Model B: rerun: rerun the errored cases. If errors persist, try another provider route.
 
 Evidence limits
   This is the dev split: use it to rank and investigate, not to decide.
-  A switch needs a frozen finalist run against the incumbent on the holdout.
+  A switch needs a frozen finalist run against the current model on the holdout.
   9 cases cannot bound a quality difference; treat counts as signals.

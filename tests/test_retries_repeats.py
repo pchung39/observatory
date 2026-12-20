@@ -151,7 +151,7 @@ def test_a_case_passes_only_if_it_passed_every_time(project) -> None:
     assert s["paid"].passed == 8
     text = build_report(project, "r")
     assert "checkout-lookalike: answered 'dep-wrong', expected 'dep-7f3a21' (passed 2/3)" in text
-    assert "Unstable: paid: checkout-lookalike" in text
+    assert "Unstable: y: checkout-lookalike" in text
 
 
 def test_steady_repeats_investigate(project) -> None:

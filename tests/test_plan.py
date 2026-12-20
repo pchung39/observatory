@@ -99,7 +99,7 @@ def test_cli_plan_prints_destinations_and_writes_the_file(repo: Path) -> None:
     assert len(list((repo / ".observatory" / "plans").glob("*.yaml"))) == 1
 
 
-def test_describe_keeps_columns_aligned_for_long_ids(repo: Path) -> None:
+def test_describe_keeps_columns_aligned_for_long_names(repo: Path) -> None:
     from observatory.plan import describe
     add_deployment(repo, {**OPENROUTER, "id": "mistral-small-3.2"})
     project = load_project(repo / ".observatory")
@@ -107,3 +107,20 @@ def test_describe_keeps_columns_aligned_for_long_ids(repo: Path) -> None:
                       deployment_ids=["incumbent", "mistral-small-3.2"], budget_usd=1.0)
     rows = [x for x in describe(plan, project).splitlines() if "requests   typical" in x]
     assert len(rows) == 2 and len({r.index(" requests") for r in rows}) == 1
+
+
+def test_renaming_a_deployment_does_not_invalidate_a_plan(repo: Path) -> None:
+    project = load_project(repo / ".observatory")
+    plan = build_plan(project, "deployment-lookup")
+    dpath = repo / ".observatory" / "deployments.yaml"
+    data = yaml.safe_load(dpath.read_text())
+    data["deployments"][1]["name"] = "Renamed Model"
+    dpath.write_text(yaml.safe_dump(data))
+    assert verify_plan(load_project(repo / ".observatory"), plan) == []
+
+
+def test_describe_shows_model_names(repo: Path) -> None:
+    from observatory.plan import describe
+    project = load_project(repo / ".observatory")
+    text = describe(build_plan(project, "deployment-lookup"), project)
+    assert "Frontier Model" in text and "Open Model A" in text

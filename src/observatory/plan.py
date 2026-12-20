@@ -33,6 +33,11 @@ def _hash(model: BaseModel) -> str:
     return hashlib.sha256(model.model_dump_json().encode()).hexdigest()
 
 
+def _settings_hash(d: Deployment) -> str:
+    """Everything that can change a result. The display name cannot, so it is left out."""
+    return hashlib.sha256(d.model_dump_json(exclude={"name"}).encode()).hexdigest()
+
+
 class PlanDeployment(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -127,7 +132,7 @@ def build_plan(project: Project, workload_id: str, *, split: Split = "dev",
         planned.append(PlanDeployment(
             id=d.id, provider=d.provider, model=d.model, destination=_destination(d),
             requests=len(cases) * repeats, typical_usd=typical, ceiling_usd=ceiling,
-            settings_hash=_hash(d)))
+            settings_hash=_settings_hash(d)))
 
     warnings = []
     total_ceiling = sum(p.ceiling_usd for p in planned)
@@ -177,7 +182,7 @@ def verify_plan(project: Project, plan: Plan) -> list[str]:
         d = deployments.get(pd.id)
         if d is None:
             problems.append(f"deployment {pd.id} no longer exists")
-        elif _hash(d) != pd.settings_hash:
+        elif _settings_hash(d) != pd.settings_hash:
             problems.append(f"deployment {pd.id} changed since the plan")
     case_file = project.cases.get(plan.workload)
     cases = {c.id: c for c in case_file.cases} if case_file else {}
@@ -197,9 +202,11 @@ def describe(plan: Plan, project: Project) -> str:
     out = [f"Plan {plan.id} · {plan.workload} · {plan.split} split · "
            f"{len(plan.case_ids)} cases × {plan.repeats} repeat{'s' * (plan.repeats > 1)}"
            f" · output cap {plan.max_output_tokens} tokens", ""]
-    w = max([12, *(len(d.id) for d in plan.deployments)])
+    by_id = {x.id: x for x in project.deployments}
+    names = {d.id: by_id[d.id].display_name if d.id in by_id else d.id for d in plan.deployments}
+    w = max([12, *(len(n) for n in names.values())])
     for d in plan.deployments:
-        out.append(f"  {d.id:<{w}} {d.destination:<40} {d.requests:>4} requests   "
+        out.append(f"  {names[d.id]:<{w}} {d.destination:<40} {d.requests:>4} requests   "
                    f"typical ${d.typical_usd:.4f}   ceiling ${d.ceiling_usd:.4f}")
     budget = "none" if plan.budget_usd is None else f"${plan.budget_usd:.2f}"
     out += ["", f"Total: {plan.requests} requests · typical ${plan.typical_usd:.4f} · "
@@ -214,7 +221,7 @@ def describe(plan: Plan, project: Project) -> str:
         case = next(c for c in project.cases[plan.workload].cases if c.id == plan.case_ids[0])
         request, _ = render(project.workload(plan.workload), case, dep, project.repo,
                             max_tokens=plan.max_output_tokens)
-        out += ["", f"Sample payload ({d.id}, {case.id}):"]
+        out += ["", f"Sample payload ({names[d.id]}, {case.id}):"]
         for m in request.messages:
             text = m["content"].replace("\n", "\\n")
             out.append(f"  {m['role']}: {text[:160]}{'…' if len(text) > 160 else ''}")

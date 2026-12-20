@@ -1,3 +1,4 @@
+import os
 import shutil
 from pathlib import Path
 
@@ -51,7 +52,8 @@ def test_report_says_it_is_offline_and_dev_only(report: str) -> None:
 
 
 def test_report_shows_the_paired_result(report: str) -> None:
-    assert "cand-a vs incumbent: fixed 0 · broken 3 · net -3 · 9 comparable" in report
+    assert ("Open Model A vs Frontier Model: fixed 0 · broken 3 · net -3 · 9 comparable"
+            in report)
     assert "critical: checkout-lookalike, notifications-lookalike, search-missing" in report
 
 
@@ -62,7 +64,7 @@ def test_report_explains_the_wrong_environment_failures(report: str) -> None:
 
 def test_report_proposes_the_distractor_test_for_cand_a(report: str) -> None:
     section = report.split("Next tests")[1]
-    line = next(x for x in section.splitlines() if x.strip().startswith("cand-a"))
+    line = next(x for x in section.splitlines() if x.strip().startswith("Open Model A"))
     assert "distractor" in line
 
 
@@ -82,7 +84,7 @@ def test_cli_run_prints_the_report_and_report_reprints_it(repo: Path) -> None:
     r = runner.invoke(app, ["run", "--project", str(repo), "--workload", "deployment-lookup",
                             "--run-id", "r-cli"])
     assert r.exit_code == 0, r.output
-    assert "cand-a vs incumbent" in r.output
+    assert "Open Model A vs Frontier Model" in r.output
     again = runner.invoke(app, ["report", "r-cli", "--project", str(repo)])
     assert again.exit_code == 0 and again.output == r.output
 
@@ -98,7 +100,8 @@ def test_a_run_without_the_incumbent_says_so(repo: Path) -> None:
     run_workload(project, "deployment-lookup", split="dev", deployment_ids=["cand-a"],
                  run_id="r-solo")
     text = build_report(project, "r-solo")
-    assert "The incumbent (incumbent) was not in this run: nothing to pair with." in text
+    assert ("The current model (Frontier Model) was not in this run: nothing to compare with."
+            in text)
 
 
 # --- lines and columns found wrong in the first live run ---
@@ -145,6 +148,70 @@ def test_cost_is_unpriced_only_when_there_is_no_price() -> None:
 def test_long_deployment_ids_keep_the_columns_aligned() -> None:
     lines = _screen_lines([_row("sonnet", 8, 0.001, "baseline"),
                            _row("mistral-small-3.2", 0, 0.00002)])
-    starts = {line.index(s) for line, s in zip(lines[1:], ["baseline", "investigate"],
+    starts = {line.index(s) for line, s in zip(lines[1:], ["current", "investigate"],
                                                strict=True)}
     assert len(starts) == 1 and lines[0].index("status") == starts.pop()
+
+
+# --- names, the bottom line, and the two views ---
+
+from rich.console import Console  # noqa: E402
+
+from observatory.report.pretty import pretty_report  # noqa: E402
+from observatory.report.terminal import cell_kind  # noqa: E402
+
+
+def test_report_names_models_and_marks_the_current_one(report: str) -> None:
+    assert "Frontier Model (current)" in report
+    assert "cand-a" not in report and "incumbent " not in report
+
+
+def test_bottom_line_explains_each_candidate(report: str) -> None:
+    section = report.split("Bottom line")[1].split("Screen")[0]
+    assert "Open Model A: Gives wrong answers on 3 cases, 3 of them critical." in section
+    assert "Open Model B: Too many calls failed to judge it." in section
+
+
+def test_cell_kinds() -> None:
+    assert cell_kind(_result('```json\n{"deployment_id": null}\n```')) == "format"
+    assert cell_kind(_result('{"deployment_id": "dep-1"}')) == "wrong"
+    assert cell_kind(_result('{"deployment_id": null}')) == "pass"
+    t = Trial(run_id="r", case_id="c", deployment_id="d", status="error", error="timeout")
+    err = CaseResult(grade=grade(NULL_LOOKUP, t), trial=t, passes=0, graded=0, reps=1)
+    assert cell_kind(err) == "error"
+
+
+def _pretty(repo: Path, run_id: str = "r-pretty") -> str:
+    project = load_project(repo / ".observatory")
+    run_workload(project, "deployment-lookup", split="dev", run_id=run_id)
+    console = Console(record=True, width=180, file=open(os.devnull, "w"))  # noqa: SIM115
+    pretty_report(project, run_id, console)
+    return console.export_text()
+
+
+def test_pretty_report_has_every_section(repo: Path) -> None:
+    text = _pretty(repo)
+    for part in ("OFFLINE", "Bottom line", "SCOREBOARD", "CASE BY CASE",
+                 "AGAINST FRONTIER MODEL (CURRENT)", "evidence limits"):
+        assert part in text
+    assert "CURRENT" in text and "INVESTIGATE" in text and "INCOMPLETE" in text
+    assert "Open Model A said 'dep-7f3a27', expected 'dep-7f3a21'" in text
+    assert "Open Model B: no answer (timeout, 3 tries)" in text
+    assert "right value, wrong format" in text
+
+
+def test_pretty_report_lists_every_next_test(repo: Path) -> None:
+    text = _pretty(repo)
+    card = text.split("SCOREBOARD")[0].rsplit("Bottom line", 1)[1]
+    assert "Open Model B" in card
+    assert "schema mode" in card and "rerun" in card
+
+
+def test_cli_view_flag_chooses_the_view(repo: Path) -> None:
+    project = load_project(repo / ".observatory")
+    run_workload(project, "deployment-lookup", split="dev", run_id="r-cli")
+    runner = CliRunner()
+    plain = runner.invoke(app, ["report", "r-cli", "--project", str(repo)])
+    assert plain.exit_code == 0 and plain.output.startswith("Observatory ·")
+    pretty = runner.invoke(app, ["report", "r-cli", "--project", str(repo), "--view", "pretty"])
+    assert pretty.exit_code == 0 and "SCOREBOARD" in pretty.output

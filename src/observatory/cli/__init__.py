@@ -1,9 +1,13 @@
 """The `observatory` command line."""
 
+import os
+import shutil
+import sys
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import typer
+from rich.console import Console
 
 from observatory.contracts import ContractError, Project, load_project
 from observatory.plan import (
@@ -15,6 +19,7 @@ from observatory.plan import (
     verify_plan,
     write_plan,
 )
+from observatory.report.pretty import pretty_report
 from observatory.report.terminal import build_report
 from observatory.runner.run import new_run_id, remaining, resume_run, run_plan
 from observatory.runner.store import Store
@@ -26,6 +31,19 @@ app = typer.Typer(
 
 ProjectOpt = Annotated[Path, typer.Option(
     "--project", help="The app's repository, or its .observatory directory.")]
+ViewOpt = Annotated[Literal["auto", "pretty", "plain"], typer.Option(
+    "--view", help="pretty: colours and tables. plain: stable text for agents and files. "
+                   "auto: pretty in a terminal, plain otherwise or when NO_COLOR is set.")]
+
+
+def _print_report(p: Project, run_id: str, view: str) -> None:
+    pretty = view == "pretty" or (
+        view == "auto" and sys.stdout.isatty() and not os.environ.get("NO_COLOR"))
+    if pretty:
+        width = min(shutil.get_terminal_size((116, 40)).columns, 120)
+        pretty_report(p, run_id, Console(width=width))
+    else:
+        typer.echo(build_report(p, run_id), nl=False)
 
 
 @app.callback()
@@ -56,6 +74,7 @@ def run(
     yes: Annotated[bool, typer.Option(
         "--yes", help="Approve without asking. Only after the plan was reviewed.")] = False,
     run_id: Annotated[str | None, typer.Option(help="Name the run (default: generated).")] = None,
+    view: ViewOpt = "auto",
 ) -> None:
     """Run a plan's cases on its deployments, then print the report.
 
@@ -97,7 +116,7 @@ def run(
     except KeyboardInterrupt:
         typer.echo(f"\nInterrupted. Continue with: observatory resume {rid} --project {p.repo}")
         raise typer.Exit(130) from None
-    typer.echo(build_report(p, rid), nl=False)
+    _print_report(p, rid, view)
 
 
 @app.command()
@@ -109,6 +128,7 @@ def resume(
         help="Resend calls that were sent but have no result. They may have been billed.")]
         = False,
     yes: Annotated[bool, typer.Option("--yes", help="Approve without asking.")] = False,
+    view: ViewOpt = "auto",
 ) -> None:
     """Continue an interrupted or paused run without repeating finished calls."""
     p = _project(project)
@@ -134,7 +154,7 @@ def resume(
     except KeyboardInterrupt:
         typer.echo(f"\nInterrupted. Continue with: observatory resume {run_id} --project {p.repo}")
         raise typer.Exit(130) from None
-    typer.echo(build_report(p, run_id), nl=False)
+    _print_report(p, run_id, view)
 
 
 def _run_plan_of(p: Project, run_id: str) -> Plan:
@@ -149,15 +169,14 @@ def _run_plan_of(p: Project, run_id: str) -> Plan:
 
 
 @app.command()
-def report(run_id: str, project: ProjectOpt = Path(".")) -> None:
+def report(run_id: str, project: ProjectOpt = Path("."), view: ViewOpt = "auto") -> None:
     """Print the report for a finished run."""
     p = _project(project)
     try:
-        text = build_report(p, run_id)
+        _print_report(p, run_id, view)
     except KeyError as e:
         typer.echo(f"error: {e.args[0]}", err=True)
         raise typer.Exit(2) from e
-    typer.echo(text, nl=False)
 
 
 @app.command()
