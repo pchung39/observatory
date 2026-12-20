@@ -96,6 +96,12 @@ def _evidence(m: CatalogModel, finding: Finding | None, retest: bool) -> list[Ev
         out.append(Evidence("own", f"knew {knew}/{finding.cases} answers in {finding.run_id} "
                                    f"({finding.format_only} only in the wrong format)",
                             knew / finding.cases))
+    elif finding is not None and finding.cases:
+        current = (f", current model {finding.current_passed}/{finding.cases}"
+                   if finding.current_passed is not None else "")
+        out.append(Evidence("own", f"passed {finding.passed}/{finding.cases} in "
+                                   f"{finding.run_id}{current}",
+                            finding.passed / finding.cases))
     score = _independent(m)
     if score is not None:
         out.append(Evidence("independent", f"Artificial Analysis intelligence index {score:g}",
@@ -134,12 +140,17 @@ def choose(elig: Eligibility, prof: Profile, *, licenses: LicensesFile) -> Selec
         if not wrong and f.format_only and knew >= RETEST_KNEW:
             retests.add(model_id)
             continue
-        if wrong:
+        hits = sorted(critical & set(wrong))
+        lost = f.current_passed is not None and f.passed < f.current_passed
+        if hits or lost:
             summary = ", ".join(f"{n} {k}" for k, n in sorted(wrong.items()))
-            sel.skipped.append(Skipped(model_id, f"already screened in {f.run_id}: {summary}"))
+            why = (f"made {', '.join(hits)} errors" if hits else
+                   f"lost to the current model: {f.passed}/{f.cases} vs current model "
+                   f"{f.current_passed}/{f.cases}")
+            sel.skipped.append(Skipped(model_id, f"already screened in {f.run_id}: {why}"
+                                       + (f" ({summary})" if hits else "")))
             options = by_model.pop(model_id, [])
             size = options[0].model.params_b if options else None
-            hits = sorted(critical & set(wrong))
             if size is not None and hits and size >= floor:
                 floor, above_floor = size, True
                 floor_reason = (f"larger than {size:g}B: {model_id} ({size:g}B) made "
@@ -164,7 +175,7 @@ def choose(elig: Eligibility, prof: Profile, *, licenses: LicensesFile) -> Selec
             risks.append(f"license rule for {m.license} not yet reviewed by a person")
         if m.gated:
             risks.append("weights are gated")
-        if _independent(m) is None and not retest:
+        if _independent(m) is None and m.id not in findings:
             risks.append("no independent quality score")
         settings = []
         if prof.needs_schema and e.structured_outputs:
