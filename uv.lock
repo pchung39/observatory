@@ -172,6 +172,7 @@ dependencies = [
     { name = "jsonschema" },
     { name = "pydantic" },
     { name = "pyyaml" },
+    { name = "rich" },
     { name = "typer" },
 ]
 
@@ -187,6 +188,7 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "pydantic" },
     { name = "pyyaml" },
+    { name = "rich", specifier = ">=15.0.0" },
     { name = "typer" },
 ]
 

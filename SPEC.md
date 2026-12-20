@@ -89,7 +89,7 @@ Everything Observatory writes lives under `.observatory/` in the developer's rep
 | Record | Minimum fields |
 | --- | --- |
 | **Workload** | Source references, prompt renderer, input/output schemas, task type, required features (tools, schema output, context), traffic assumptions, critical errors |
-| **Deployment** | Model and revision when known, provider, precision, context setting, decoding parameters, price with source and date. Unverified hosting details are recorded as unknown. |
+| **Deployment** | Model and revision when known, an optional display name for reports, provider, precision, context setting, decoding parameters, price with source and date. Unverified hosting details are recorded as unknown. |
 | **Case** | Stable ID, input, confirmed answer, origin (fixture, production, generated), group key, split (dev or holdout), tags, critical flag |
 | **Trial** | Case, deployment, intervention, rendered-input hash, status, attempt number, timings, token usage, cost, raw response path, grade |
 | **Decision** | Frozen constraints, shortlisted and excluded deployments with reasons, evidence IDs, confidence bounds, cost assumptions, disposition, next action |
@@ -154,7 +154,7 @@ Checks run in order; after a failure the rest are "not run". There are no model-
 - **Rule out:** a required capability is missing, or a hard limit is exceeded.
 - **Incomplete:** too many infrastructure errors to judge.
 - **Retest:** results are unstable across repeats.
-- **Advance:** none of the above.
+- **Investigate:** none of the above. The results can be trusted enough to dig into. It says nothing yet about whether the candidate is good.
 
 There is no blended score.
 

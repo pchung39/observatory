@@ -69,45 +69,30 @@ uv sync
 uv run observatory run --project examples/support-logs --workload deployment-lookup
 ```
 
-```text
-Observatory · deployment-lookup · run r-20261220-...
-dev split · 9 confirmed cases
-Offline example: answers and timings are scripted, not measured.
+In a terminal, the report looks like this:
 
-Screen
-  deployment   status       passed  errors  p50 first text  p50 total  cost/case  cost/pass
-  incumbent    baseline        9/9       0          668 ms     976 ms   $0.00080   $0.00080
-  cand-a       advance         6/9       0          158 ms     296 ms   $0.00005   $0.00007
-  cand-b       incomplete      5/9       2          229 ms     418 ms   $0.00013   $0.00018
+<p align="center">
+  <img src="docs/assets/report-example.svg" alt="Observatory report: a bottom-line card per candidate, a scoreboard, a case-by-case grid, and the comparison with the current model" width="100%">
+</p>
 
-Paired with the incumbent (same cases)
-  cand-a vs incumbent: fixed 0 · broken 3 · net -3 · 9 comparable · 0 incomplete
-    critical: checkout-lookalike, notifications-lookalike, search-missing
-  cand-b vs incumbent: fixed 0 · broken 2 · net -2 · 7 comparable · 2 incomplete
+How to read it:
 
-What went wrong
-  cand-a
-    wrong_environment ×3
-      checkout-lookalike: answered 'dep-7f3a27', expected 'dep-7f3a21'
-      ...
-  cand-b
-    bad_format ×2
-      payments-alias: right value in the wrong format: 'The live payments deployment is dep-p9x210.'
-    infrastructure_failure ×2 (not graded)
-      ...
+- **Bottom line:** one card per candidate. It has a status, a one-sentence takeaway, quality,
+  critical failures, speed and cost against the current model, and the next test to run.
+  The takeaway comes from fixed rules over the grades, never from a model's opinion.
+- **Scoreboard:** one row per model, with one coloured block per case.
+- **Case by case:** ✓ pass, ◐ right value in the wrong format, ✗ wrong answer, ! no answer,
+  ★ critical case. A column of ◐ means a format problem, not a knowledge problem.
+- **Against the current model:** cases fixed and broken on the same inputs, and how many of
+  the broken ones are only format problems.
 
-Next tests
-  cand-a: distractor: replace the lookalike records with unrelated ones, holding length,
-          position and question fixed. If accuracy recovers, the lookalikes cause the errors.
-  cand-b: schema_mode: compare prompt-only JSON with native schema enforcement. ...
+When the output goes to a file, a pipe or a coding agent, Observatory prints the same content
+as plain text instead. Choose either with `--view pretty` or `--view plain`; `NO_COLOR` also
+selects plain.
 
-Evidence limits
-  This is the dev split: use it to rank and investigate, not to decide.
-  A switch needs a frozen finalist run against the incumbent on the holdout.
-```
-
-Run the untouched holdout with `--split holdout`. On those cases cand-b is perfect and the
-incumbent misses an ambiguous question, which is why dev results rank and holdout results decide.
+Run the untouched holdout with `--split holdout`. On those cases Open Model B is perfect and
+the current model misses an ambiguous question, which is why dev results rank and holdout
+results decide.
 
 ## What makes a result trustworthy
 

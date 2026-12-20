@@ -1,6 +1,6 @@
 # Milestone 1 · Golden example, offline
 
-Status: tasks 0–9 done 2026-12-20 · CI not yet run (branch not pushed) · README refresh pending · SPEC §11, milestone 1
+Status: done 2026-12-20 (PR #2) · SPEC §11, milestone 1
 
 **Done when** a clean checkout runs the whole flow with no credentials, explains a
 wrong-environment answer, and an end-to-end test of that run passes in CI.

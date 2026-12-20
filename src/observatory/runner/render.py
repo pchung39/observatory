@@ -16,19 +16,33 @@ def case_inputs(case: Case, repo: Path) -> dict[str, str]:
     return values
 
 
-def render(workload: Workload, case: Case, deployment: Deployment,
-           repo: Path) -> tuple[ChatRequest, str]:
-    """Return the request and the sha256 of its body (model, messages, params)."""
+def _sha256(obj: object) -> str:
+    return hashlib.sha256(
+        json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                   default=str).encode()
+    ).hexdigest()
+
+
+def messages_for(workload: Workload, case: Case, repo: Path) -> list[dict[str, str]]:
     t = workload.request
     messages = []
     if t.system:
         messages.append({"role": "system", "content": t.system})
     messages.append({"role": "user", "content": t.user.format_map(case_inputs(case, repo))})
-    request = ChatRequest(model=deployment.model, messages=messages, extra=dict(deployment.params),
-                          metadata={"case_id": case.id})
+    return messages
+
+
+def case_hash(workload: Workload, case: Case, repo: Path) -> str:
+    """Fingerprint of what a case sends, independent of the deployment."""
+    return _sha256(messages_for(workload, case, repo))
+
+
+def render(workload: Workload, case: Case, deployment: Deployment, repo: Path,
+           max_tokens: int = 512) -> tuple[ChatRequest, str]:
+    """Return the request and the sha256 of its body (model, messages, params)."""
+    messages = messages_for(workload, case, repo)
+    request = ChatRequest(model=deployment.model, messages=messages, max_tokens=max_tokens,
+                          extra=dict(deployment.params), metadata={"case_id": case.id})
     body = {"model": request.model, "messages": messages, "max_tokens": request.max_tokens,
             **request.extra}
-    digest = hashlib.sha256(
-        json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
-    ).hexdigest()
-    return request, digest
+    return request, _sha256(body)

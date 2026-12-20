@@ -1,31 +1,36 @@
 Observatory · deployment-lookup · run golden-holdout
 holdout split · 8 confirmed cases
+models: Frontier Model (current), Open Model A, Open Model B
 Offline example: answers and timings are scripted, not measured.
 
-Screen
-  deployment   status       passed  errors  p50 first text  p50 total  cost/case  cost/pass
-  incumbent    baseline        7/8       0          668 ms     977 ms   $0.00074   $0.00084
-  cand-a       advance         6/8       0          158 ms     297 ms   $0.00005   $0.00006
-  cand-b       advance         8/8       0          238 ms     437 ms   $0.00012   $0.00012
+Bottom line
+  Open Model A: Gives wrong answers on 2 cases, 2 of them critical. Find out why before going further.
+  Open Model B: Passed every case.
 
-Paired with the incumbent (same cases)
-  cand-a vs incumbent: fixed 1 · broken 2 · net -1 · 8 comparable · 0 incomplete
+Screen
+  model           status       passed  errors  p50 first text  p50 total  cost/case  cost/pass
+  Frontier Model  current         7/8       0          668 ms     977 ms   $0.00074   $0.00084
+  Open Model A    investigate     6/8       0          158 ms     297 ms   $0.00005   $0.00006
+  Open Model B    investigate     8/8       0          238 ms     437 ms   $0.00012   $0.00012
+
+Against the current model (Frontier Model, same cases)
+  Open Model A vs Frontier Model: fixed 1 · broken 2 · net -1 · 8 comparable · 0 incomplete
     critical: billing-lookalike, shipping-missing
-  cand-b vs incumbent: fixed 1 · broken 0 · net +1 · 8 comparable · 0 incomplete
+  Open Model B vs Frontier Model: fixed 1 · broken 0 · net +1 · 8 comparable · 0 incomplete
 
 What went wrong
-  incumbent
+  Frontier Model
     answered_ambiguous ×1
       edge-ambiguous: answered 'dep-cdn218', expected null
-  cand-a
+  Open Model A
     wrong_environment ×2
       billing-lookalike: answered 'dep-b7710b', expected 'dep-b7710d'
       shipping-missing: answered 'dep-sh2p90', expected null
-  cand-b: every case passed
+  Open Model B: every case passed
 
 Next tests
-  cand-a: distractor: replace the lookalike records with unrelated ones, holding length, position and question fixed. If accuracy recovers, the lookalikes cause the errors.
-  cand-b: no failures on these 8 cases.
+  Open Model A: distractor: replace the lookalike records with unrelated ones, holding length, position and question fixed. If accuracy recovers, the lookalikes cause the errors.
+  Open Model B: no failures on these 8 cases.
 
 Evidence limits
   Holdout results support a decision only for a finalist frozen before this run,

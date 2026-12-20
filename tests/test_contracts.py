@@ -190,3 +190,17 @@ cases:
     assert cf.cases[0].expect[0].type == "json_object"
     with pytest.raises(ValidationError, match="y-format"):
         CaseFile.model_validate({**yaml.safe_load(text), "y-format": 1})
+
+
+def _dep(**extra: object) -> Deployment:
+    return Deployment.model_validate({"id": "mistral", "role": "candidate",
+                                      "provider": "openai_compat", "base_url": "https://x.test",
+                                      "model": "mistralai/mistral-small-3.2", **extra})
+
+
+def test_display_name_defaults_to_the_model_without_its_org() -> None:
+    assert _dep().display_name == "mistral-small-3.2"
+
+
+def test_display_name_uses_the_name_when_given() -> None:
+    assert _dep(name="Mistral Small 3.2").display_name == "Mistral Small 3.2"

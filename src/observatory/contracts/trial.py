@@ -14,9 +14,15 @@ class Trial(BaseModel):
     intervention: str = "none"
     repetition: int = 0
     attempt: int = 1
-    status: Literal["ok", "error"]
+    status: Literal["sent", "ok", "error"]  # "sent": dispatched, no result recorded yet
     error: str | None = None
+    # rate_limit | server_error | connection | timeout | client_error | stream_error
+    # | unavailable | interrupted | uncertain
+    error_kind: str | None = None
+    http_status: int | None = None
     output_text: str | None = None  # the full answer text; None when the attempt failed
+    served_model: str | None = None  # what the server says it ran; None if not reported
+    served_provider: str | None = None  # e.g. the host OpenRouter routed to
     input_hash: str | None = None  # sha256 of the rendered request
     # client timings, from time.perf_counter_ns(); missing stays None, never 0
     first_byte_ms: float | None = None
@@ -26,7 +32,9 @@ class Trial(BaseModel):
     server_timing: dict | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
-    cost_usd: float | None = None
+    cost_usd: float | None = None  # reported tokens × price
+    reserved_usd: float | None = None  # the ceiling held against the budget before sending
+    charged_usd: float | None = None  # what the ledger counts once settled
     raw_request_path: str | None = None
     raw_response_path: str | None = None
 
@@ -49,3 +57,8 @@ class Run(BaseModel):
     skipped_unconfirmed: int = 0
     created_at: str
     observatory_version: str
+    plan_id: str | None = None
+    status: Literal["running", "done", "paused_budget", "interrupted", "uncertain"] = "running"
+    repeats: int = 1
+    max_output_tokens: int = 512
+    budget_usd: float | None = None

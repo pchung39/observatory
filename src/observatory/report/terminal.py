@@ -6,17 +6,18 @@ always produces the same text.
 
 import statistics
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
-from observatory.contracts import Case, FieldEquals, Project, Trial
+from observatory.contracts import Case, FieldEquals, Project, Run, Trial
 from observatory.decisions.paired import Paired, compare
 from observatory.grading import Grade, grade
+from observatory.runner.run import latest_attempts
 from observatory.runner.store import Store
 
 INCOMPLETE_ERROR_SHARE = 0.10  # more errored attempts than this: too few results to judge
 
-Status = Literal["baseline", "rule_out", "incomplete", "retest", "advance"]
+Status = Literal["baseline", "rule_out", "incomplete", "retest", "investigate"]
 
 # Fixed mapping from a candidate's most common failure category to the next test.
 NEXT_TEST: dict[str, tuple[str, str]] = {
@@ -61,13 +62,49 @@ class ScreenRow:
 
 
 @dataclass(frozen=True)
+class CaseResult:
+    """One case on one deployment, across its repeats."""
+
+    grade: Grade  # the case's verdict: pass only if every repeat passed
+    trial: Trial  # the trial behind that verdict
+    passes: int
+    graded: int  # repeats with an answer to grade
+    reps: int
+
+    @property
+    def unstable(self) -> bool:
+        return 0 < self.passes < self.graded
+
+
+@dataclass(frozen=True)
 class RunView:
     project: Project
     run_id: str
     workload_id: str
     cases: dict[str, Case]
-    trials: dict[str, list[Trial]]  # by deployment
-    grades: dict[str, list[Grade]]  # by deployment
+    trials: dict[str, list[Trial]]  # by deployment: each key's latest finished attempt
+    results: dict[str, dict[str, CaseResult]]  # by deployment, then case
+    uncertain: int  # calls sent with no recorded result
+
+    @property
+    def grades(self) -> dict[str, list[Grade]]:
+        """One verdict per case, by deployment."""
+        return {d: [r.grade for r in rs.values()] for d, rs in self.results.items()}
+
+
+def _case_result(pairs: list[tuple[Trial, Grade]]) -> CaseResult:
+    """Pass only if every repeat passed; a failure wins over an error; errors stay errors."""
+    graded = [(t, g) for t, g in pairs if g.outcome != "error"]
+    passes = sum(g.outcome == "pass" for _, g in graded)
+    failing = [(t, g) for t, g in graded if g.outcome == "fail"]
+    errored = [(t, g) for t, g in pairs if g.outcome == "error"]
+    if failing:
+        t, g = failing[0]
+    elif errored:
+        t, g = errored[0]
+    else:
+        t, g = graded[0]
+    return CaseResult(g, t, passes, len(graded), len(pairs))
 
 
 def _load(project: Project, run_id: str) -> RunView:
@@ -79,10 +116,20 @@ def _load(project: Project, run_id: str) -> RunView:
         store.close()
     cases = {c.id: c for c in project.cases[run.workload_id].cases}
     by_dep: dict[str, list[Trial]] = {d: [] for d in run.deployment_ids}
-    for t in trials:
+    uncertain = 0
+    for t in latest_attempts(trials).values():  # grade only each key's latest attempt
+        if t.status == "sent":
+            uncertain += 1
+            continue
         by_dep[t.deployment_id].append(t)
-    grades = {d: [grade(cases[t.case_id], t) for t in ts] for d, ts in by_dep.items()}
-    return RunView(project, run_id, run.workload_id, cases, by_dep, grades)
+    results: dict[str, dict[str, CaseResult]] = {}
+    for d, ts in by_dep.items():
+        per_case: dict[str, list[tuple[Trial, Grade]]] = {}
+        for t in sorted(ts, key=lambda t: t.repetition):
+            per_case.setdefault(t.case_id, []).append((t, grade(cases[t.case_id], t)))
+        results[d] = {cid: _case_result(per_case[cid]) for cid in run.case_ids
+                      if cid in per_case}
+    return RunView(project, run_id, run.workload_id, cases, by_dep, results, uncertain)
 
 
 def _median(values: list[float | None]) -> float | None:
@@ -91,20 +138,22 @@ def _median(values: list[float | None]) -> float | None:
 
 
 def _row(view: RunView, dep_id: str) -> ScreenRow:
-    trials, grades = view.trials[dep_id], view.grades[dep_id]
-    errors = sum(g.outcome == "error" for g in grades)
-    passed = sum(g.outcome == "pass" for g in grades)
+    trials, results = view.trials[dep_id], view.results[dep_id]
+    errors = sum(t.status == "error" for t in trials)
+    passed = sum(r.grade.outcome == "pass" for r in results.values())
     costs = [t.cost_usd for t in trials if t.cost_usd is not None]
     total_cost = sum(costs) if costs else None
     if dep_id == view.project.incumbent.id:
         status: Status = "baseline"
     elif trials and errors / len(trials) > INCOMPLETE_ERROR_SHARE:
         status = "incomplete"
+    elif any(r.unstable for r in results.values()):
+        status = "retest"
     else:
-        status = "advance"
+        status = "investigate"
     return ScreenRow(
-        deployment_id=dep_id, status=status, cases=len(trials), passed=passed,
-        graded=len(trials) - errors, errors=errors,
+        deployment_id=dep_id, status=status, cases=len(results), passed=passed,
+        graded=sum(r.grade.outcome != "error" for r in results.values()), errors=errors,
         p50_first_content_ms=_median([t.first_content_ms for t in trials]),
         p50_total_ms=_median([t.total_ms for t in trials]),
         cost_per_case=total_cost / len(costs) if costs and total_cost is not None else None,
@@ -129,18 +178,26 @@ def _v(value: Any) -> str:
     return "null" if value is None else repr(value)
 
 
-def _fail_line(case: Case, g: Grade, trial: Trial) -> str:
+def _fail_line(case: Case, r: CaseResult) -> str:
+    g, trial = r.grade, r.trial
+    note = f" (passed {r.passes}/{r.reps})" if r.reps > 1 else ""
     if g.outcome == "error":
-        return f"{case.id}: {g.detail}"
-    failed = next(r for r in g.checks if r.status in ("fail", "unknown"))
+        tries = f" ({trial.attempt} attempts)" if trial.attempt > 1 else ""
+        return f"{case.id}: {g.detail}{tries}{note}"
+    failed = next(x for x in g.checks if x.status in ("fail", "unknown"))
     check = case.expect[failed.index]
     if isinstance(check, FieldEquals) and isinstance(g.answer, dict):
         got = g.answer.get(check.field)
-        return f"{case.id}: answered {_v(got)}, expected {_v(check.value)}"
+        return f"{case.id}: answered {_v(got)}, expected {_v(check.value)}{note}"
     if g.category == "bad_format" and "expected value appears" in g.detail:
         excerpt = (trial.output_text or "")[:60]
-        return f"{case.id}: right value in the wrong format: {excerpt!r}"
-    return f"{case.id}: {g.detail}"
+        return f"{case.id}: right value in the wrong format: {excerpt!r}{note}"
+    if g.category == "bad_format" and isinstance(g.embedded, dict):
+        check = next((c for c in case.expect if isinstance(c, FieldEquals)), None)
+        if check is not None and check.field in g.embedded:
+            return (f"{case.id}: wrong format, and answered {_v(g.embedded[check.field])}, "
+                    f"expected {_v(check.value)}{note}")
+    return f"{case.id}: {g.detail}{note}"
 
 
 def _ms(v: float | None) -> str:
@@ -151,85 +208,262 @@ def _usd(v: float | None) -> str:
     return "unpriced" if v is None else f"${v:.5f}"
 
 
-def build_report(project: Project, run_id: str) -> str:
+def _status_label(status: str) -> str:
+    return "current" if status == "baseline" else status
+
+
+def _screen_lines(rows: list[ScreenRow]) -> list[str]:
+    """The screen table: a header line, then one line per deployment."""
+    w = max([12, *(len(r.deployment_id) for r in rows)])
+    lines = [f"  {'model':<{w}}  {'status':<11} {'passed':>7} {'errors':>7} "
+             f"{'p50 first text':>15} {'p50 total':>10} {'cost/case':>10} {'cost/pass':>10}"]
+    for r in rows:
+        # Priced but nothing passed: there is no cost per pass, but it is not unpriced.
+        per_pass = "—" if r.passed == 0 and r.cost_per_case is not None else _usd(
+            r.cost_per_pass)
+        lines.append(
+            f"  {r.deployment_id:<{w}}  {_status_label(r.status):<11} "
+            f"{f'{r.passed}/{r.cases}':>7} "
+            f"{r.errors:>7} {_ms(r.p50_first_content_ms):>15} {_ms(r.p50_total_ms):>10} "
+            f"{_usd(r.cost_per_case):>10} {per_pass:>10}")
+    return lines
+
+
+Kind = Literal["pass", "format", "wrong", "error"]
+
+
+def cell_kind(r: CaseResult) -> Kind:
+    """One symbol's worth of a case result: pass, right value in the wrong format, wrong, or
+    no answer."""
+    g = r.grade
+    if g.outcome == "pass":
+        return "pass"
+    if g.outcome == "error":
+        return "error"
+    if g.category == "bad_format" and "expected value appears" in g.detail:
+        return "format"
+    return "wrong"
+
+
+def display_names(project: Project, deployment_ids: list[str]) -> dict[str, str]:
+    """The names reports show. Two deployments with the same name get their id added."""
+    by_id = {d.id: d for d in project.deployments}
+    base = {d: by_id[d].display_name if d in by_id else d for d in deployment_ids}
+    counts = Counter(base.values())
+    return {d: n if counts[n] == 1 else f"{n} ({d})" for d, n in base.items()}
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+@dataclass(frozen=True)
+class Report:
+    """Everything a report shows, computed once by fixed rules. Views only lay it out."""
+
+    project: Project
+    run: Run
+    view: RunView
+    rows: dict[str, ScreenRow]
+    names: dict[str, str]
+    offline: bool
+    planned: int  # requests the run means to send
+    sent: int  # requests with a finished result
+    spent_usd: float
+    incumbent: str
+    candidates: list[str]
+    pairs: dict[str, Paired]  # empty when the incumbent was not in the run
+    takeaways: dict[str, str]
+    next_steps: dict[str, list[tuple[str, str]]]
+
+    @property
+    def has_incumbent(self) -> bool:
+        return self.incumbent in self.view.trials
+
+    def kinds(self, dep_id: str) -> list[Kind]:
+        return [cell_kind(r) for r in self.view.results[dep_id].values()]
+
+    def format_only(self, dep_id: str) -> int:
+        """Broken cases where the candidate had the right value in the wrong format."""
+        p = self.pairs.get(dep_id)
+        if p is None:
+            return 0
+        return sum(1 for c in p.cases if c.change == "broken"
+                   and cell_kind(self.view.results[dep_id][c.case_id]) == "format")
+
+
+def _takeaway(view: RunView, row: ScreenRow, pair: Paired | None, split: str, dep: str) -> str:
+    if not view.trials[dep]:
+        return "No results yet."
+    if row.status == "incomplete":
+        return "Too many calls failed to judge it. Rerun before reading anything into this."
+    if row.status == "retest":
+        return "Results changed between repeats. Rerun before trusting them."
+    kinds = [cell_kind(r) for r in view.results[dep].values()]
+    fmt, wrong, errors = kinds.count("format"), kinds.count("wrong"), kinds.count("error")
+    if not fmt and not wrong:
+        if errors:
+            return f"Passed every case it answered; {_plural(errors, 'call')} got no answer."
+        later = " Confirm on the holdout before trusting that." if split == "dev" else ""
+        return "Passed every case." + later
+    if fmt >= wrong:
+        return (f"Knows the answers but breaks the output format "
+                f"({_plural(wrong, 'wrong answer')}). Fix the format before judging quality.")
+    crit = len(pair.critical_failures) if pair else 0
+    return (f"Gives wrong answers on {_plural(wrong, 'case')}"
+            + (f", {crit} of them critical" if crit else "")
+            + ". Find out why before going further.")
+
+
+def _next_steps(view: RunView, row: ScreenRow, dep: str) -> list[tuple[str, str]]:
+    cats = Counter(g.category for g in view.grades[dep] if g.outcome == "fail")
+    steps: list[tuple[str, str]] = []
+    if cats:
+        top = sorted(cats.items(), key=lambda kv: (-kv[1], kv[0] or ""))[0][0]
+        steps.append(NEXT_TEST.get(top or "", ("review", "inspect the failing cases.")))
+    if row.errors:
+        steps.append(RERUN)
+    return steps
+
+
+def build(project: Project, run_id: str) -> Report:
     view = _load(project, run_id)
     store = Store(project.root / "runs" / "observatory.db")
     try:
         run = store.get_run(run_id)
+        spent = store.spent(run_id)
     finally:
         store.close()
     rows = {d: _row(view, d) for d in view.trials}
     offline = all(d.provider == "offline" for d in project.deployments
                   if d.id in run.deployment_ids)
+    inc = project.incumbent.id
+    candidates = [d for d in view.trials if d != inc]
+    pairs = {d: _paired(view, d) for d in candidates} if inc in view.trials else {}
+    return Report(
+        project=project, run=run, view=view, rows=rows,
+        names=display_names(project, list(dict.fromkeys([inc, *view.trials]))),
+        offline=offline, planned=len(run.case_ids) * len(run.deployment_ids) * run.repeats,
+        sent=len({(t.case_id, t.deployment_id, t.repetition)
+                  for ts in view.trials.values() for t in ts}),
+        spent_usd=0.0 if offline else spent, incumbent=inc, candidates=candidates, pairs=pairs,
+        takeaways={d: _takeaway(view, rows[d], pairs.get(d), run.split, d) for d in candidates},
+        next_steps={d: _next_steps(view, rows[d], d) for d in candidates})
+
+
+def notices(rep: Report) -> list[str]:
+    """Warnings about the run itself: paused, interrupted, or calls with unknown results."""
+    run, out = rep.run, []
+    if run.status == "paused_budget":
+        out.append(f"Paused: the budget (${run.budget_usd or 0.0:.4f}) could not cover the next "
+                   f"call. {rep.sent} of {rep.planned} requests sent.")
+    if run.status == "interrupted":
+        out.append(f"Interrupted: {rep.sent} of {rep.planned} requests sent. "
+                   f"Continue with: observatory resume {run.id}")
+    if rep.view.uncertain:
+        n = rep.view.uncertain
+        out.append(f"Uncertain: {n} call{' was' if n == 1 else 's were'} sent but "
+                   f"{'has' if n == 1 else 'have'} no recorded result; "
+                   f"{'it' if n == 1 else 'they'} may have been billed. "
+                   "Resume with --retry-uncertain to send again.")
+    return out
+
+
+def evidence_limits(rep: Report) -> list[str]:
+    run = rep.run
+    if run.split != "holdout":
+        out = [f"This is the {run.split} split: use it to rank and investigate, not to decide.",
+               "A switch needs a frozen finalist run against the current model on the holdout."]
+    else:
+        out = ["Holdout results support a decision only for a finalist frozen before this run,",
+               "judged against quality and latency limits agreed in advance."]
+    out.append(f"{len(run.case_ids)} cases cannot bound a quality difference; "
+               "treat counts as signals.")
+    return out
+
+
+def build_report(project: Project, run_id: str) -> str:
+    """The plain view: stable text for agents, files and tests."""
+    rep = build(project, run_id)
+    run, view, names = rep.run, rep.view, rep.names
+    inc_name = names[rep.incumbent]
     out: list[str] = []
     add = out.append
 
     add(f"Observatory · {run.workload_id} · run {run.id}")
     add(f"{run.split} split · {len(run.case_ids)} confirmed cases"
         + (f" · {run.skipped_unconfirmed} unconfirmed skipped" if run.skipped_unconfirmed else ""))
-    if offline:
+    add("models: " + ", ".join(names[d] + (" (current)" if d == rep.incumbent else "")
+                               for d in view.trials))
+    if rep.offline:
         add("Offline example: answers and timings are scripted, not measured.")
+    out.extend(notices(rep))
     add("")
+
+    if rep.candidates:
+        add("Bottom line")
+        for d in rep.candidates:
+            add(f"  {names[d]}: {rep.takeaways[d]}")
+        add("")
 
     add("Screen")
-    add(f"  {'deployment':<12} {'status':<11} {'passed':>7} {'errors':>7} "
-        f"{'p50 first text':>15} {'p50 total':>10} {'cost/case':>10} {'cost/pass':>10}")
-    for r in rows.values():
-        add(f"  {r.deployment_id:<12} {r.status:<11} {f'{r.passed}/{r.cases}':>7} {r.errors:>7} "
-            f"{_ms(r.p50_first_content_ms):>15} {_ms(r.p50_total_ms):>10} "
-            f"{_usd(r.cost_per_case):>10} {_usd(r.cost_per_pass):>10}")
+    shown = [replace(r, deployment_id=names[d]) for d, r in rep.rows.items()]
+    for line in _screen_lines(shown):
+        add(line)
+    if run.repeats > 1:
+        add(f"  {run.repeats} repeats per case; a case passes only if it passed every time.")
+    for d, rs in view.results.items():
+        unstable = [cid for cid, r in rs.items() if r.unstable]
+        if unstable:
+            add(f"  Unstable: {names[d]}: {', '.join(unstable)}")
     add("")
 
-    candidates = [d for d in view.trials if d != project.incumbent.id]
-    pairs = {d: _paired(view, d) for d in candidates}
-    add("Paired with the incumbent (same cases)")
-    for d, p in pairs.items():
+    add(f"Against the current model ({inc_name}, same cases)")
+    if not rep.has_incumbent:
+        add(f"  The current model ({inc_name}) was not in this run: nothing to compare with.")
+    for d, p in rep.pairs.items():
         net = f"{p.net:+d}" if p.net else "0"
-        add(f"  {d} vs {p.incumbent_id}: fixed {p.fixed} · broken {p.broken} · net {net}"
-            f" · {p.comparable} comparable · {p.incomplete} incomplete")
+        fmt = rep.format_only(d)
+        add(f"  {names[d]} vs {inc_name}: fixed {p.fixed} · broken {p.broken}"
+            + (f" ({fmt} format only)" if fmt else "")
+            + f" · net {net} · {p.comparable} comparable · {p.incomplete} incomplete")
         if p.critical_failures:
             add(f"    critical: {', '.join(p.critical_failures)}")
     add("")
 
     add("What went wrong")
     for d in view.trials:
-        trials = {t.case_id: t for t in view.trials[d]}
         failing = [g for g in view.grades[d] if g.outcome != "pass"]
-        if not failing:
-            add(f"  {d}: every case passed")
+        if not view.trials[d]:
+            add(f"  {names[d]}: no results")
             continue
-        add(f"  {d}")
+        if not failing:
+            add(f"  {names[d]}: every case passed")
+            continue
+        add(f"  {names[d]}")
         counts = Counter(g.category for g in failing)
         for category, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0] or "")):
             suffix = " (not graded)" if category == "infrastructure_failure" else ""
             add(f"    {category} ×{n}{suffix}")
             for g in failing:
                 if g.category == category:
-                    add(f"      {_fail_line(view.cases[g.case_id], g, trials[g.case_id])}")
+                    r = view.results[d][g.case_id]
+                    add(f"      {_fail_line(view.cases[g.case_id], r)}")
     add("")
 
     add("Next tests")
-    for d in candidates:
-        cats = Counter(g.category for g in view.grades[d] if g.outcome == "fail")
-        steps: list[tuple[str, str]] = []
-        if cats:
-            top = sorted(cats.items(), key=lambda kv: (-kv[1], kv[0] or ""))[0][0]
-            steps.append(NEXT_TEST.get(top or "", ("review", "inspect the failing cases.")))
-        if rows[d].errors:
-            steps.append(RERUN)
-        if not steps:
+    for d in rep.candidates:
+        if not view.trials[d]:
+            add(f"  {names[d]}: no results yet")
+            continue
+        if not rep.next_steps[d]:
             later = "; run the holdout before trusting that" if run.split == "dev" else ""
-            add(f"  {d}: no failures on these {len(run.case_ids)} cases{later}.")
-        for name, why in steps:
-            add(f"  {d}: {name}: {why}")
+            add(f"  {names[d]}: no failures on these {len(run.case_ids)} cases{later}.")
+        for name, why in rep.next_steps[d]:
+            add(f"  {names[d]}: {name}: {why}")
     add("")
 
     add("Evidence limits")
-    if run.split != "holdout":
-        add(f"  This is the {run.split} split: use it to rank and investigate, not to decide.")
-        add("  A switch needs a frozen finalist run against the incumbent on the holdout.")
-    else:
-        add("  Holdout results support a decision only for a finalist frozen before this run,")
-        add("  judged against quality and latency limits agreed in advance.")
-    add(f"  {len(run.case_ids)} cases cannot bound a quality difference; treat counts as signals.")
+    for line in evidence_limits(rep):
+        add(f"  {line}")
     return "\n".join(out) + "\n"
