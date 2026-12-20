@@ -159,7 +159,7 @@ def _requirements(view: RunView, a: Acceptance, m: DeploymentMeasures,
         "critical", "fails" if crit else ("meets" if bound <= a.max_critical_rate
                                           else "uncertain"),
         crit, a.max_critical_rate, (0.0, bound),
-        ("critical failures: " + ", ".join(p.critical_failures)) if crit else
+        ", ".join(p.critical_failures) if crit else
         f"none in {n} cases; the rate could still be up to {bound:.0%}",
         None if crit else cases_needed_zero(a.max_critical_rate, conf)))
 

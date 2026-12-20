@@ -48,6 +48,18 @@ def _console() -> Console:
 
 
 def _print_report(p: Project, run_id: str, view: str) -> None:
+    store = Store(p.root / "runs" / "observatory.db")
+    try:
+        kind = store.get_run(run_id).kind
+    finally:
+        store.close()
+    if kind == "verify":
+        from observatory.report.recommendation import recommendation_text, render_recommendation
+        if _pretty(view):
+            render_recommendation(p, run_id, _console())
+        else:
+            typer.echo(recommendation_text(p, run_id), nl=False)
+        return
     if _pretty(view):
         pretty_report(p, run_id, _console())
     else:
