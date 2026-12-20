@@ -17,6 +17,12 @@ Requirements
   goal        94% cheaper  ✓ meets
   cost per success  Current Model $0.00076 · Good Model $0.00005
 
+Misses
+  Current Model
+    h0-3  said null, expected 'prod-h0-3' (missing_id)
+    h1-3  said null, expected 'prod-h1-3' (missing_id)
+  Good Model: no misses
+
 Why
   - Good Model meets quality, loss, critical-failure, latency and goal requirements on the holdout
 
@@ -27,8 +33,10 @@ Hybrid rules not tested
   split-for-most: split is not in run r-<id>
 
 Provenance
-  workload lookup (version a9dff07b) · plan p-<id> · screen run s
-  120 holdout cases: h0-0, h0-1, h0-2, h0-3, h0-4, h0-5, h0-6, h0-7, h0-8, h0-9, h1-0, h1-1 … and 108 more, listed in the plan
-  grader 2: exact field checks and known wrong answers, no model judges
-  Current Model: current · settings e133740a · $3 in / $15 out per M tokens (illustrative, as of 2026-12-20)
-  Good Model: good · settings 967f066a · $0.2 in / $0.6 out per M tokens (illustrative, as of 2026-12-20)
+  run       verify run r-<id> · plan p-<id> · from screen run s
+  workload  lookup, version a9dff07b
+  cases     120 holdout cases: h0-0, h0-1, h0-2, h0-3, h0-4, h0-5, h0-6, h0-7, h0-8, h0-9, h1-0, h1-1 … and 108 more, listed in the plan
+  grader    version 2: exact field checks and known wrong answers, no model judges
+  models
+    Current Model  current  settings e133740a  $3 in / $15 out per M     illustrative, 2026-12-20
+    Good Model     good     settings 967f066a  $0.2 in / $0.6 out per M  illustrative, 2026-12-20

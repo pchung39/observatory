@@ -9,11 +9,14 @@ NAMES = {"inc": "Current", "a": "Model A", "b": "Model B", "hybrid:r": "rule r"}
 
 def dm(name: str, states: dict[str, str] | None = None, cost: float = 0.001,
        errors: int = 0, unstable: list[str] | None = None, needed: int | None = None,
-       goal: float = 0.5) -> DeploymentMeasures:
+       goal: float = 0.5, leans: dict[str, str] | None = None) -> DeploymentMeasures:
     states = {"quality": "meets", "loss": "meets", "critical": "meets", "latency": "meets",
               "goal": "meets", **(states or {})}
+    leans = leans or {}
     reqs = [Requirement(n, s, goal if n == "goal" else 1.0, 0.0, None, f"{n} detail",
-                        needed if s == "uncertain" else None) for n, s in states.items()]
+                        needed if s == "uncertain" else None,
+                        lean=leans.get(n, "meets") if s == "uncertain" else None)
+            for n, s in states.items()]
     return DeploymentMeasures(name, 100, 100 - errors, 99, errors, unstable or [], cost,
                               cost, 900.0, 100, requirements=reqs)
 
@@ -76,3 +79,30 @@ def test_an_apparent_winner_with_weak_evidence_is_not_piloted() -> None:
     r = decide(run([weak]), names=NAMES)
     assert r.disposition == "insufficient_evidence"
     assert "Model A" in r.headline
+
+
+def test_insufficient_but_leaning_fail_says_keep_the_current_model_for_now() -> None:
+    a = dm("a", {"quality": "uncertain", "loss": "uncertain", "critical": "uncertain"},
+           needed=59, leans={"quality": "fails", "loss": "fails"})
+    b = dm("b", {"quality": "uncertain", "critical": "uncertain"}, needed=59,
+           leans={"quality": "fails"})
+    r = decide(run([a, b]), names=NAMES)
+    assert r.disposition == "insufficient_evidence"
+    assert r.headline.startswith("Keep Current for now")
+    assert r.leaning == "keep_current"
+    assert any("most likely" in x and "fail" in x for x in r.would_change)
+    assert not any("would settle it, if Model" in x for x in r.would_change)
+
+
+def test_insufficient_and_leaning_pass_names_the_finalist() -> None:
+    a = dm("a", {"quality": "uncertain", "critical": "uncertain"}, needed=73)
+    r = decide(run([a]), names=NAMES)
+    assert r.leaning == "a" and "Model A" in r.headline
+    assert any("73" in x and "confirm" in x for x in r.would_change)
+
+
+def test_would_change_has_no_duplicates() -> None:
+    a = dm("a", {"quality": "uncertain", "loss": "uncertain"}, needed=40,
+           leans={"quality": "fails"})
+    r = decide(run([a]), names=NAMES)
+    assert len(r.would_change) == len(set(r.would_change))

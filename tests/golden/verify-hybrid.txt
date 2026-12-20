@@ -10,12 +10,28 @@ Judged against (set before the holdout): quality ≥ 95% · loss ≤ 2 points ·
 
 Requirements
               hybrid split-for-most            Split Model
-  quality     100% [97%, 100%]  ✓ meets        92% [85%, 95%]  ? uncertain
-  loss        +1.7 pts [-1.7, +5.9]  ✓ meets   -6.7 pts [-24.2, +3.3]  ? uncertain
+  quality     100% [97%, 100%]  ✓ meets        92% [85%, 95%]  ? leans fail
+  loss        +1.7 pts [-1.7, +5.9]  ✓ meets   -6.7 pts [-24.2, +3.3]  ? leans fail
   critical    0 seen, ≤2%  ✓ meets             10 failed  ✗ fails
   latency     900 ms  ✓ meets                  350 ms  ✓ meets
   goal        86% cheaper  ✓ meets             93% cheaper  ✓ meets
   cost per success  Current Model $0.00076 · hybrid split-for-most $0.00010 · Split Model $0.00005
+
+Misses
+  Current Model
+    h0-3  said null, expected 'prod-h0-3' (missing_id)
+    h1-3  said null, expected 'prod-h1-3' (missing_id)
+  Split Model
+    h11-0  said 'stg-h11-0', expected 'prod-h11-0' (wrong_environment)
+    h11-1  said 'stg-h11-1', expected 'prod-h11-1' (wrong_environment)
+    h11-2  said 'stg-h11-2', expected 'prod-h11-2' (wrong_environment)
+    h11-3  said 'stg-h11-3', expected 'prod-h11-3' (wrong_environment)
+    h11-4  said 'stg-h11-4', expected 'prod-h11-4' (wrong_environment)
+    h11-5  said 'stg-h11-5', expected 'prod-h11-5' (wrong_environment)
+    h11-6  said 'stg-h11-6', expected 'prod-h11-6' (wrong_environment)
+    h11-7  said 'stg-h11-7', expected 'prod-h11-7' (wrong_environment)
+    h11-8  said 'stg-h11-8', expected 'prod-h11-8' (wrong_environment)
+    h11-9  said 'stg-h11-9', expected 'prod-h11-9' (wrong_environment)
 
 Why
   - the hybrid rule split-for-most meets quality, loss, critical-failure, latency and goal requirements on the holdout
@@ -27,8 +43,10 @@ Rejected
   Split Model: critical failures: h11-0, h11-1, h11-2, h11-3, h11-4, h11-5, h11-6, h11-7, h11-8, h11-9
 
 Provenance
-  workload lookup (version a9dff07b) · plan p-<id> · screen run s
-  120 holdout cases: h0-0, h0-1, h0-2, h0-3, h0-4, h0-5, h0-6, h0-7, h0-8, h0-9, h1-0, h1-1 … and 108 more, listed in the plan
-  grader 2: exact field checks and known wrong answers, no model judges
-  Current Model: current · settings e133740a · $3 in / $15 out per M tokens (illustrative, as of 2026-12-20)
-  Split Model: split · settings 9e19a130 · $0.2 in / $0.6 out per M tokens (illustrative, as of 2026-12-20)
+  run       verify run r-<id> · plan p-<id> · from screen run s
+  workload  lookup, version a9dff07b
+  cases     120 holdout cases: h0-0, h0-1, h0-2, h0-3, h0-4, h0-5, h0-6, h0-7, h0-8, h0-9, h1-0, h1-1 … and 108 more, listed in the plan
+  grader    version 2: exact field checks and known wrong answers, no model judges
+  models
+    Current Model  current  settings e133740a  $3 in / $15 out per M     illustrative, 2026-12-20
+    Split Model    split    settings 9e19a130  $0.2 in / $0.6 out per M  illustrative, 2026-12-20

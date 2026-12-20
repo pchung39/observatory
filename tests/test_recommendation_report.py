@@ -37,6 +37,7 @@ def text(verified) -> str:
 def test_the_verdict_and_its_reason_come_first(text: str) -> None:
     head = text.split("\n\n")[1]
     assert "INSUFFICIENT EVIDENCE" in head and "Open Model B" in head
+    assert "Leaning: Open Model B" in head
 
 
 def test_it_shows_the_bar_it_was_judged_against(text: str) -> None:
@@ -47,7 +48,8 @@ def test_it_shows_the_bar_it_was_judged_against(text: str) -> None:
 
 def test_every_requirement_has_a_value_an_interval_and_a_state(text: str) -> None:
     table = text.split("Requirements")[1].split("\n\n")[0]
-    assert "100% [68%, 100%]" in table and "? uncertain" in table
+    assert "100% [68%, 100%]" in table and "? leans pass" in table
+    assert "? leans fail" in table
     assert "✗ fails" in table and "2 failed" in table
 
 
@@ -68,8 +70,8 @@ def test_cost_per_successful_task_is_shown_for_everyone(text: str) -> None:
 
 def test_provenance_links_workload_settings_cases_grader_and_prices(text: str) -> None:
     prov = text.split("Provenance")[1]
-    for part in ("workload deployment-lookup", "plan p-", "screen run s", "8 holdout cases",
-                 "billing-lookalike", "grader 2", "illustrative price", "as of 2026-12-20",
+    for part in ("workload  deployment-lookup", "plan p-", "screen run s", "8 holdout cases",
+                 "billing-lookalike", "version 2", "illustrative price", "2026-12-20",
                  "settings"):
         assert part in prov, part
 
@@ -85,6 +87,19 @@ def test_pretty_view_has_the_same_verdict(verified) -> None:
     console = Console(record=True, width=120, file=open(os.devnull, "w"))  # noqa: SIM115
     render_recommendation(load_project(repo / ".observatory"), rid, console)
     out = console.export_text()
-    for part in ("INSUFFICIENT EVIDENCE", "Open Model B", "REQUIREMENTS", "uncertain",
-                 "WHAT WOULD CHANGE IT", "PROVENANCE"):
+    for part in ("INSUFFICIENT EVIDENCE", "Open Model B", "REQUIREMENTS", "leans pass",
+                 "leaning", "MISSES", "WHAT WOULD CHANGE IT", "PROVENANCE", "per M  ·"):
         assert part in out, part
+
+
+def test_misses_list_every_wrong_answer_including_the_current_models(text: str) -> None:
+    misses = text.split("Misses")[1].split("\n\n")[0]
+    assert "billing-lookalike" in misses and "said 'dep-b7710b', expected 'dep-b7710d'" in misses
+    assert "Frontier Model" in misses and "edge-ambiguous" in misses
+    assert "Open Model B: no misses" in misses
+
+
+def test_provenance_is_laid_out_by_kind(text: str) -> None:
+    prov = text.split("Provenance")[1]
+    for label in ("run ", "workload ", "cases ", "grader ", "models"):
+        assert f"\n  {label}" in prov, label

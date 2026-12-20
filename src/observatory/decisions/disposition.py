@@ -13,7 +13,12 @@ First rule wins:
 from dataclasses import dataclass, field
 from typing import Literal
 
-from observatory.decisions.measures import MAX_ERROR_SHARE, DeploymentMeasures, RunMeasures
+from observatory.decisions.measures import (
+    MAX_ERROR_SHARE,
+    DeploymentMeasures,
+    Requirement,
+    RunMeasures,
+)
 
 Disposition = Literal["pilot_open_weights", "pilot_hybrid", "keep_current",
                       "insufficient_evidence"]
@@ -33,6 +38,11 @@ class Option:
     open: list[str]  # why it cannot be judged yet
 
     @property
+    def leaning_fail(self) -> list[Requirement]:
+        return [r for r in self.measures.requirements
+                if r.state == "uncertain" and r.lean == "fails"]
+
+    @property
     def state(self) -> Literal["meets", "fails", "uncertain"]:
         return "fails" if self.fails else "uncertain" if self.open else "meets"
 
@@ -47,10 +57,28 @@ class Recommendation:
     rejections: dict[str, list[str]] = field(default_factory=dict)
     would_change: list[str] = field(default_factory=list)
     options: list[Option] = field(default_factory=list)
+    leaning: str | None = None  # an option name, or "keep_current"; set when not decided
 
     @property
     def label(self) -> str:
         return LABEL[self.disposition]
+
+
+def bar(r: Requirement) -> str:
+    """The observed value against its limit, in a few words."""
+    v, limit = r.value, r.limit
+    if v is None or limit is None:
+        return r.detail
+    match r.name:
+        case "quality":
+            return f"{v:.0%} against {limit:.0%}"
+        case "loss":
+            return f"{v * 100:+.1f} points against {limit * 100:+g}"
+        case "critical":
+            return f"{v:.0f} seen"
+        case "latency":
+            return f"{v:,.0f} ms against {limit:,.0f} ms"
+    return f"{v:.0%} against {limit:.0%}"
 
 
 def _option(name: str, m: DeploymentMeasures, hybrid: bool) -> Option:
@@ -77,8 +105,8 @@ def _goal(o: Option) -> float:
 
 def _rank(options: list[Option]) -> list[Option]:
     order = {"meets": 0, "uncertain": 1, "fails": 2}
-    return sorted(options, key=lambda o: (order[o.state], len(o.fails), len(o.open),
-                                          -_goal(o), o.name))
+    return sorted(options, key=lambda o: (order[o.state], len(o.fails), len(o.leaning_fail),
+                                          len(o.open), -_goal(o), o.name))
 
 
 def decide(m: RunMeasures, *, names: dict[str, str],
@@ -118,6 +146,7 @@ def decide(m: RunMeasures, *, names: dict[str, str],
         if winners:
             w = winners[0]
             rec.disposition, rec.best = disposition, w.name  # type: ignore[assignment]
+            rec.leaning = w.name
             others = [o for o in ranked if o is not w]
             rec.runner_up = others[0].name if others else None
             gain = _goal(w)
@@ -138,21 +167,48 @@ def decide(m: RunMeasures, *, names: dict[str, str],
     undecided = [o for o in ranked if o.state == "uncertain"]
     if undecided:
         u = undecided[0]
+        n = u.measures.graded
         rec.best = u.name
-        rec.headline = (f"Not enough evidence to choose: {name(u)} fails nothing, but "
-                        f"{len(u.open)} requirement{'s are' if len(u.open) != 1 else ' is'} "
-                        "not settled.")
-        rec.reasons = [f"{name(u)}: {x}" for x in u.open]
-        needed = max((r.needed for r in u.measures.requirements
-                      if r.state == "uncertain" and r.needed), default=None)
-        if needed:
+        leaning_fail = u.leaning_fail
+        if leaning_fail:
+            rec.leaning = "keep_current"
+            bars = " and ".join(f"{REQUIREMENT[r.name]} ({bar(r)})" for r in leaning_fail)
+            rec.headline = (f"Keep {current} for now: {name(u)} is below the bar on {bars} "
+                            f"in these {n} cases, though {n} cases cannot rule it out for good.")
+        else:
+            rec.leaning = u.name
+            rec.headline = (f"{name(u)} is the likely switch, not yet a proven one: it is on "
+                            f"the right side of every bar, but {n} cases cannot confirm it.")
+        rec.reasons = [f"{name(u)}: {x.split(' (about ')[0]}" for x in u.open]
+        rec.reasons += [f"{name(o)} also falls short: " + "; ".join(
+            f"{REQUIREMENT[r.name]} ({bar(r)})" for r in o.leaning_fail)
+            for o in undecided[1:] if o.leaning_fail]
+        if leaning_fail:
+            bars = " and ".join(f"{REQUIREMENT[r.name]} ({bar(r)})" for r in leaning_fail)
             rec.would_change.append(
-                f"About {needed} confirmed holdout cases (now {u.measures.graded}) would "
-                f"settle it, if {name(u)}'s results held.")
-        rec.would_change += [f"{name(u)}: {x}" for x in u.open if "cases would" not in x]
+                f"More cases would most likely confirm that {name(u)} fails {bars}. Only "
+                "clearly better results on fresh cases would change that.")
+        confirm = [(r.needed, REQUIREMENT[r.name]) for r in u.measures.requirements
+                   if r.state == "uncertain" and r.lean == "meets" and r.needed]
+        if confirm:
+            most = max(n_ for n_, _ in confirm)
+            detail = "; ".join(f"{what} {n_}" for n_, what in sorted(confirm, reverse=True))
+            if leaning_fail:
+                rec.would_change.append(
+                    f"About {most} confirmed holdout cases (now {n}) would settle "
+                    f"{' and '.join(w for _, w in confirm)} for {name(u)}, if its results held.")
+            else:
+                rec.would_change.append(
+                    f"About {most} confirmed holdout cases (now {n}) would confirm {name(u)} "
+                    f"on every bar, if its results held ({detail}).")
+        rec.would_change += [f"{name(u)}: {x}" for x in u.open
+                             if not any(k in x for k in ("cases would", "quality:", "loss ",
+                                                         "critical failures:"))]
+        rec.would_change = list(dict.fromkeys(rec.would_change))
         return rec
 
     rec.disposition = "keep_current"
+    rec.leaning = "keep_current"
     rec.headline = f"Keep {current}: every tested replacement fails a requirement."
     tested = len(ranked)
     rec.reasons = [f"{tested} option{'s' if tested != 1 else ''} tested; each fails at least "

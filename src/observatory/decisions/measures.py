@@ -40,6 +40,7 @@ class Requirement:
     interval: tuple[float, float] | None
     detail: str
     needed: int | None = None  # cases that would settle it, if the rates held
+    lean: Literal["meets", "fails"] | None = None  # uncertain only: where the value sits
 
 
 @dataclass
@@ -170,7 +171,16 @@ def _requirements(view: RunView, a: Acceptance, m: DeploymentMeasures,
             v, a.max_p95_ms, None, f"p95 of {m.latency_calls} calls, one at a time"))
 
     out.append(_goal(a, m, cur, out))
-    return out
+    return [_lean(r) for r in out]
+
+
+def _lean(r: Requirement) -> Requirement:
+    """For an uncertain requirement, which side of the limit the observed value is on."""
+    if r.state != "uncertain" or r.value is None or r.limit is None:
+        return r
+    if r.name == "critical":
+        return replace(r, lean="meets" if r.value == 0 else "fails")
+    return replace(r, lean="meets" if r.value >= r.limit else "fails")
 
 
 def _goal(a: Acceptance, m: DeploymentMeasures, cur: DeploymentMeasures,

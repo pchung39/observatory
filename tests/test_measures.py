@@ -99,3 +99,9 @@ def test_a_hybrid_costs_less_than_the_current_model(routed) -> None:
 def test_a_route_to_a_deployment_outside_the_run_is_skipped(routed) -> None:
     assert "b-for-billing" not in routed.hybrids
     assert "cand-b" in routed.skipped_routes["b-for-billing"]
+
+
+def test_uncertain_requirements_lean_by_their_observed_value(m) -> None:
+    assert req(m, "cand-b", "quality").lean == "meets"   # 8/8 against 95%
+    assert req(m, "cand-b", "critical").lean == "meets"  # none seen
+    assert req(m, "cand-a", "loss").lean == "fails"      # -12.5 points against -2
