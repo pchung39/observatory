@@ -199,3 +199,18 @@ def test_has_tests_multiword_modules_and_ignores_data_files(tmp_path: Path) -> N
     assert m.areas["pkg/adapters"].has_tests
     assert m.areas["pkg/importers"].has_tests
     assert not m.areas["samples"].has_tests  # trial.yaml is data, not tested code
+
+
+def test_auto_area_that_does_not_exist_is_unknown(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "r", [*FILES, "runs/x.json"], ignore="runs/\n")
+    m = build_repo_map(repo)
+    assert m.area_of(str(repo / "origin" / "main")) == UNKNOWN  # a git ref, not a folder
+    assert m.area_of(str(repo / ".git" / "HEAD")) == UNKNOWN
+    assert m.area_of(str(repo / "runs" / "x.json")) == UNKNOWN  # gitignored
+    assert m.area_of(str(repo / "api" / "gone.py")) == "api"  # area exists; file may not
+
+
+def test_defined_areas_match_even_if_absent(tmp_path: Path) -> None:
+    cfg = AreasConfig(define=[AreaDef(name="legacy", paths=["old/**"])])
+    m = build_repo_map(make_repo(tmp_path / "r", FILES), cfg)
+    assert m.area_of(str(tmp_path / "r" / "old" / "x.py")) == "legacy"

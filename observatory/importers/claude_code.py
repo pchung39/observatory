@@ -42,7 +42,7 @@ from observatory.capture import (
     RepoState,
 )
 
-IMPORTER_VERSION = "1"
+IMPORTER_VERSION = "2"  # 2: stricter Bash path extraction
 SOURCE = "import:claude-code"
 
 KNOWN_TYPES = frozenset(
@@ -133,9 +133,13 @@ def iso(dt: datetime) -> str:
 # --- paths ------------------------------------------------------------------
 
 _FILE_LIKE = re.compile(r"^[\w./-]+\.[A-Za-z][A-Za-z0-9]{0,5}$")
+# Only plain path characters: no spaces, quotes, parens, colons or shell syntax.
+# This drops code passed to `python -c`, commit messages and host:port URLs.
+_PATH_TOKEN = re.compile(r"^(~/|\.{1,2}/|/)?[\w.@+-]+(/[\w.@+-]+)*/?$")
 
 
 def _absolute(path: str, cwd: str | None) -> str:
+    path = os.path.expanduser(path)
     if not os.path.isabs(path) and cwd:
         path = os.path.join(cwd, path)
     return os.path.normpath(path)
@@ -149,7 +153,7 @@ def bash_paths(command: str, cwd: str | None) -> list[str]:
         return []
     out: list[str] = []
     for tok in tokens:
-        if tok.startswith("-") or any(c in tok for c in ("://", "=", "$", "`", "*")):
+        if tok.startswith("-") or not _PATH_TOKEN.match(tok):
             continue
         if "/" in tok or _FILE_LIKE.match(tok):
             p = _absolute(tok, cwd)

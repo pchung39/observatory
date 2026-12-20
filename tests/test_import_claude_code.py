@@ -327,3 +327,14 @@ def test_newer_record_types_are_known_not_unknown(tmp_path, store) -> None:
     report = run_import(projects, store)
     assert report.unknown_types == {}
     assert len(store.turns(SID)) == 3
+
+
+def test_bash_paths_ignore_code_messages_and_hosts() -> None:
+    cwd = "/work/repo"
+    assert bash_paths("git commit -m 'Add store\n\nRaw request/response first'", cwd) == []
+    assert bash_paths("python -c 'import pathlib; pathlib.Path(\"a/b\")'", cwd) == []
+    assert bash_paths("curl -s localhost:11434/v1/models", cwd) == []
+    assert bash_paths("echo hi > out/log.txt", cwd) == ["/work/repo/out/log.txt"]
+    assert bash_paths("cd ~ && ls", cwd) == []
+    home = os.path.expanduser("~")
+    assert bash_paths("ls ~/notes/todo.md", cwd) == [f"{home}/notes/todo.md"]

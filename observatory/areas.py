@@ -225,7 +225,11 @@ class RepoMap:
                 return d.name
         is_dir = rel in self.dirs or (self.root / rel).is_dir()
         parts = rel.split("/") if is_dir else rel.split("/")[:-1]
-        return "/".join(parts[: self.config.depth]) or ROOT
+        area = "/".join(parts[: self.config.depth])
+        if not area:
+            return ROOT
+        # Only folders the repo actually has (git refs, .git, ignored output don't count).
+        return area if area in self.dirs else UNKNOWN
 
 
 def _token_names(rel: str) -> set[str]:
