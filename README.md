@@ -94,6 +94,32 @@ Run the untouched holdout with `--split holdout`. On those cases Open Model B is
 the current model misses an ambiguous question, which is why dev results rank and holdout
 results decide.
 
+## Choosing candidates
+
+Observatory picks open-weight candidates for one workload from a catalog of real hosts:
+
+```sh
+uv run observatory catalog sync --project .     # public data from OpenRouter and Hugging Face
+uv run observatory candidates --workload deployment-lookup --project .
+```
+
+- **A candidate is an endpoint:** model × host × precision × service tier. The same model can
+  be fp8 on one host and bf16 on another, at different prices.
+- **Eligibility first.** Each endpoint is checked against what the workload needs (schema-
+  enforced JSON, tools, context, output cap) and your constraints in `workloads.yaml`
+  (license, precision, tier, region, hosts, price). Every exclusion gives one reason.
+- **Three picks, three hypotheses, three model families:** the strongest (if it fails too,
+  keep the current model), the best value, and the cheapest above a size floor.
+- **Your own results come first.** A model that knew the answers but broke the format is
+  retested with schema-enforced JSON. A model that made a critical error raises the floor.
+- **Evidence is labelled by tier:** own results, independent scores (Artificial Analysis),
+  model-card claims, then size as a labelled proxy. Every catalog fact keeps its source.
+
+`--add` writes the picks to `deployments.yaml`, pinned to one host and precision with no
+fallbacks. `observatory probe` then checks each pin on the shortest and longest cases: the
+pinned host served it, the JSON matches your schema, and no hidden reasoning ran. A failed
+probe rules the deployment out in reports, with the reason.
+
 ## What makes a result trustworthy
 
 - **Your cases, confirmed by you.** Cases come from your fixtures and real examples. A case the
@@ -118,6 +144,9 @@ Everything lives in `.observatory/` in your repository:
   workloads.yaml               the model calls being assessed and their request templates
   deployments.yaml             the current model and candidates; keys by env-var name only
   cases/<workload>.yaml        confirmed cases, checks, known wrong answers, dev/holdout split
+  catalog/snapshot.json        the synced open-weight catalog, with a source for every fact
+  catalog/overrides.yaml       facts you verified by hand (optional)
+  catalog/measured.yaml        facts the probes measured
   runs/                        SQLite store and raw requests/responses (git-ignored)
 ```
 
@@ -125,16 +154,17 @@ See [`examples/support-logs/`](examples/support-logs/) for a complete set.
 
 ## Status and roadmap
 
-This is early. **Milestone 1 is done**: data contracts, the golden example, an offline provider,
-deterministic grading with error categories, paired comparison, a terminal report, and an
-end-to-end golden test. There are no real-provider calls yet.
+This is early. **Milestones 1–3 are done**: the golden example, deterministic grading,
+paired comparison, the report; real inference through OpenAI- and Anthropic-compatible
+APIs with plans, approval, budget caps, retries and resume; and model selection with a
+sourced catalog, `candidates`, pinning and probes.
 
 | # | Milestone | |
 | --- | --- | --- |
 | 1 | Golden example, offline | ✅ |
-| 2 | Real inference: hosted providers, budget caps, resume | next |
-| 3 | Model selection: a sourced open-weight catalog and `candidates` | |
-| 4 | Investigations: position, distractor and retrieval tests | |
+| 2 | Real inference: hosted providers, budget caps, resume | ✅ |
+| 3 | Model selection: a sourced open-weight catalog and `candidates` | ✅ |
+| 4 | Investigations: position, distractor and retrieval tests | next |
 | 5 | Recommendation: holdout runs, confidence intervals, four dispositions | |
 | 6 | The skill: from "investigate my app" to a decision in your coding agent | |
 | 7 | Pilots and private alpha | |

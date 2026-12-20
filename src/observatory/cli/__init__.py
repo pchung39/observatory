@@ -7,8 +7,10 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import typer
+import yaml
 from rich.console import Console
 
+from observatory.catalog.sync import catalog_client, diff, load_snapshot, sync, write_snapshot
 from observatory.contracts import ContractError, Project, load_project
 from observatory.plan import (
     Plan,
@@ -36,12 +38,18 @@ ViewOpt = Annotated[Literal["auto", "pretty", "plain"], typer.Option(
                    "auto: pretty in a terminal, plain otherwise or when NO_COLOR is set.")]
 
 
-def _print_report(p: Project, run_id: str, view: str) -> None:
-    pretty = view == "pretty" or (
+def _pretty(view: str) -> bool:
+    return view == "pretty" or (
         view == "auto" and sys.stdout.isatty() and not os.environ.get("NO_COLOR"))
-    if pretty:
-        width = min(shutil.get_terminal_size((116, 40)).columns, 120)
-        pretty_report(p, run_id, Console(width=width))
+
+
+def _console() -> Console:
+    return Console(width=min(shutil.get_terminal_size((116, 40)).columns, 120))
+
+
+def _print_report(p: Project, run_id: str, view: str) -> None:
+    if _pretty(view):
+        pretty_report(p, run_id, _console())
     else:
         typer.echo(build_report(p, run_id), nl=False)
 
@@ -100,16 +108,7 @@ def run(
         typer.echo("error: the project changed since the plan was made:\n  "
                    + "\n  ".join(problems) + "\nMake a new plan.", err=True)
         raise typer.Exit(2)
-    if the_plan.remote and not yes:
-        typer.echo(describe(the_plan, p))
-        hosts = ", ".join(sorted({d.destination for d in the_plan.remote}))
-        n = sum(d.requests for d in the_plan.remote)
-        question = (f"Send {n} requests to {hosts}, worst case "
-                    f"${sum(d.ceiling_usd for d in the_plan.remote):.4f}, "
-                    f"budget ${the_plan.budget_usd:.2f}?")
-        if not typer.confirm(question, default=False):
-            typer.echo("Nothing was sent.")
-            raise typer.Exit(1)
+    _approve(p, the_plan, yes)
     rid = run_id or new_run_id()
     try:
         run_plan(p, the_plan, run_id=rid)
@@ -117,6 +116,65 @@ def run(
         typer.echo(f"\nInterrupted. Continue with: observatory resume {rid} --project {p.repo}")
         raise typer.Exit(130) from None
     _print_report(p, rid, view)
+
+
+def _approve(p: Project, the_plan: Plan, yes: bool) -> None:
+    """Show the plan and ask before anything is sent to a provider."""
+    if not the_plan.remote or yes:
+        return
+    typer.echo(describe(the_plan, p))
+    hosts = ", ".join(sorted({d.destination for d in the_plan.remote}))
+    n = sum(d.requests for d in the_plan.remote)
+    question = (f"Send {n} requests to {hosts}, worst case "
+                f"${sum(d.ceiling_usd for d in the_plan.remote):.4f}, "
+                f"budget ${the_plan.budget_usd:.2f}?")
+    if not typer.confirm(question, default=False):
+        typer.echo("Nothing was sent.")
+        raise typer.Exit(1)
+
+
+@app.command()
+def probe(
+    workload: Annotated[str, typer.Option(help="Workload id from workloads.yaml.")],
+    deployment: Annotated[list[str], typer.Option(
+        help="Deployment id to probe; repeat for more.")],
+    project: ProjectOpt = Path("."),
+    budget_usd: Annotated[float | None, typer.Option(
+        help="Spend cap. Required for real providers.")] = None,
+    yes: Annotated[bool, typer.Option("--yes", help="Approve without asking.")] = False,
+) -> None:
+    """Check pinned deployments on the shortest and longest cases before screening.
+
+    Fixed checks: the call works with the pinned settings, the pinned host served it,
+    the answer is strict JSON matching the case schema, and no hidden reasoning when it is
+    turned off. A failure rules the deployment out, with the reason, in later reports.
+    """
+    from observatory.selection.probes import probe_plan, probe_results, record_measured
+
+    p = _project(project)
+    try:
+        the_plan = probe_plan(p, workload, deployment, budget_usd=budget_usd)
+    except (PlanError, ContractError) as e:
+        typer.echo(f"error: {e}", err=True)
+        raise typer.Exit(2) from e
+    _approve(p, the_plan, yes)
+    rid = new_run_id()
+    try:
+        run_plan(p, the_plan, run_id=rid)
+    except KeyboardInterrupt:
+        typer.echo(f"\nInterrupted. Continue with: observatory resume {rid} --project {p.repo}")
+        raise typer.Exit(130) from None
+    names = {d.id: d.display_name for d in p.deployments}
+    typer.echo(f"Probe {rid} · {workload} · cases {', '.join(the_plan.case_ids)}")
+    for dep_id, r in probe_results(p, rid).items():
+        verdict = {True: "passed", False: "rule out", None: "not probed"}[r.ok]
+        detail = f": {'; '.join(r.problems)}" if r.problems else ""
+        typer.echo(f"  {names[dep_id]}: {verdict}{detail}")
+    facts = record_measured(p, rid)
+    if facts:
+        typer.echo(f"Recorded {len(facts)} measured fact{'s' if len(facts) != 1 else ''} "
+                   f"in {p.root / 'catalog' / 'measured.yaml'}.")
+    typer.echo(f"Raw requests and responses: {p.root / 'runs' / rid / 'raw'}")
 
 
 @app.command()
@@ -205,3 +263,185 @@ def plan(
     path = write_plan(p, made)
     typer.echo(describe(made, p), nl=False)
     typer.echo(f"\nSaved: {path}\nTo approve and run: observatory run --plan {path}")
+
+
+@app.command()
+def candidates(
+    workload: Annotated[str, typer.Option(help="Workload id from workloads.yaml.")],
+    project: ProjectOpt = Path("."),
+    add: Annotated[bool, typer.Option(
+        "--add", help="Add the picks to deployments.yaml, pinned to their host.")] = False,
+    yes: Annotated[bool, typer.Option("--yes", help="Add without asking.")] = False,
+    view: ViewOpt = "auto",
+) -> None:
+    """Pick three open-weight candidates for a workload from the catalog snapshot.
+
+    Uses the workload's cases, earlier runs and constraints. Sends nothing anywhere.
+    """
+    from datetime import UTC, datetime
+
+    from observatory.catalog.merge import (
+        MergeError,
+        load_licenses,
+        load_patches,
+        resolve,
+        staleness,
+    )
+    from observatory.selection.deploy import add_params, current_model_params, deployment_for
+    from observatory.selection.eligibility import eligible
+    from observatory.selection.picks import choose
+    from observatory.selection.probes import case_schema
+    from observatory.selection.profile import profile
+    from observatory.selection.view import describe_selection
+
+    p = _project(project)
+    snapshot = p.root / "catalog" / "snapshot.json"
+    cat = load_snapshot(snapshot)
+    if cat is None:
+        typer.echo(f"error: no catalog snapshot at {snapshot}. "
+                   f"Run: observatory catalog sync --project {p.repo}", err=True)
+        raise typer.Exit(2)
+    now = datetime.now(UTC)
+    try:
+        prof = profile(p, workload)
+        licenses = load_licenses()
+        resolved = resolve(cat, load_patches(p.root / "catalog"))
+    except (ContractError, MergeError, KeyError) as e:
+        typer.echo(f"error: {e}", err=True)
+        raise typer.Exit(2) from e
+    elig = eligible(resolved, prof, p.workload(workload).constraints, licenses, now=now)
+    sel = choose(elig, prof, licenses=licenses)
+    if _pretty(view):
+        from observatory.selection.pretty import render
+        render(prof, elig, sel, _console(), current=p.incumbent.display_name,
+               fetched=cat.fetched_at, warnings=staleness(cat, now))
+    else:
+        typer.echo(describe_selection(prof, elig, sel, staleness(cat, now)), nl=False)
+    if not add or not sel.picks:
+        return
+
+    path = p.root / "deployments.yaml"
+    known = {d.id for d in p.deployments} | {(d.model, d.host) for d in p.deployments}
+    schema = case_schema(p, workload)
+    new = []
+    for pick in sel.picks:
+        d = deployment_for(pick, prof, schema=schema)
+        if d.id in known or (d.model, d.host) in known:
+            typer.echo(f"{d.id} is already in deployments.yaml; not added again.")
+            continue
+        new.append((pick, d))
+    probe_ids: list[str] = []
+    declined = False
+    if new and not yes and not typer.confirm(
+            f"Add {len(new)} pinned deployment{'s' if len(new) != 1 else ''} "
+            f"({', '.join(d.id for _, d in new)}) to {path}?", default=False):
+        declined, new = True, []
+    if new:
+        probe_ids = [d.id for _, d in new]
+        block = [f"  # Added by `observatory candidates` on {now.date()} for {workload}."]
+        for pick, d in new:
+            block.append(f"  # {pick.role}: {pick.reasons[0]}")
+            item = yaml.safe_dump([d.model_dump(mode="json", exclude_none=True,
+                                                exclude_defaults=True) | {"role": d.role}],
+                                  sort_keys=False, width=100)
+            block += ["  " + line for line in item.splitlines()]
+        before = path.read_text()
+        _write_deployments(p, path, before.rstrip("\n") + "\n" + "\n".join(block) + "\n",
+                           before)
+        typer.echo(f"Added {len(new)} to {path}.")
+
+    current = p.incumbent
+    if (schema is not None and prof.needs_schema and current.provider == "openai_compat"
+            and "response_format" not in current.params):
+        params = current_model_params(schema)
+        before = path.read_text()
+        updated = add_params(before, current.id, params)
+        if updated is None:
+            snippet = yaml.safe_dump({"params": params}, sort_keys=False, width=100)
+            typer.echo(f"The candidates send schema-enforced JSON and {current.display_name} "
+                       "(current) does not. For a like-for-like comparison, add these lines "
+                       f"to {current.id}'s params yourself:\n{snippet}")
+        elif yes or typer.confirm(
+                f"Also give {current.display_name} (current) the same schema-enforced JSON, "
+                "so the comparison is like for like?", default=False):
+            _write_deployments(p, path, updated, before)
+            typer.echo(f"Gave {current.id} schema-enforced JSON. Your app does not send it "
+                       "yet: add it there too if you keep this model.")
+            probe_ids.insert(0, current.id)
+        else:
+            declined = True
+    if declined and not probe_ids:
+        typer.echo("Nothing was written.")
+        raise typer.Exit(1)
+    if probe_ids:
+        ids = " ".join(f"--deployment {i}" for i in probe_ids)
+        typer.echo(f"Next, check each one does what it says (a few cents): "
+                   f"observatory probe --workload {workload} {ids} --budget-usd 0.05 "
+                   f"--project {p.repo}")
+
+
+def _write_deployments(p: Project, path: Path, text: str, before: str) -> None:
+    """Write deployments.yaml; restore it if the result does not load."""
+    path.write_text(text)
+    try:
+        load_project(p.root)
+    except ContractError as e:
+        path.write_text(before)
+        typer.echo(f"error: could not update deployments.yaml ({e}); the file is unchanged.",
+                   err=True)
+        raise typer.Exit(2) from e
+
+
+catalog_app = typer.Typer(help="The open-weight model catalog: sync it, inspect it.",
+                          no_args_is_help=True)
+app.add_typer(catalog_app, name="catalog")
+
+
+def _observatory_dir(path: Path) -> Path:
+    root = path if path.name == ".observatory" else path / ".observatory"
+    if not root.is_dir():
+        typer.echo(f"error: no .observatory directory at {path}", err=True)
+        raise typer.Exit(2)
+    return root
+
+
+@catalog_app.command("sync")
+def catalog_sync(
+    project: ProjectOpt = Path("."),
+    yes: Annotated[bool, typer.Option("--yes", help="Write without asking.")] = False,
+) -> None:
+    """Fetch open-weight models and their hosts from OpenRouter and Hugging Face.
+
+    Public data only: nothing from your project is sent. Shows what changed since the last
+    snapshot and writes the new one after you approve.
+    """
+    from datetime import UTC, datetime
+
+    path = _observatory_dir(project) / "catalog" / "snapshot.json"
+    typer.echo("Fetching from openrouter.ai and huggingface.co (public data, no key) …")
+    try:
+        result = sync(catalog_client(), at=datetime.now(UTC))
+    except RuntimeError as e:
+        typer.echo(f"error: {e}", err=True)
+        raise typer.Exit(2) from e
+    cat = result.catalog
+    old = load_snapshot(path)
+    d = diff(old, cat)
+    typer.echo(f"{len(cat.models)} open-weight models · {len(cat.endpoints)} endpoints")
+    typer.echo(f"Since the last snapshot: {d.summary()}")
+    for line in (d.added_models[:20] + d.removed_models[:20]):
+        typer.echo(f"  {'+' if line in d.added_models else '-'} {line}")
+    for line in d.changes[:30]:
+        typer.echo(f"  ~ {line}")
+    if len(d.changes) > 30:
+        typer.echo(f"  … and {len(d.changes) - 30} more changes")
+    for w in result.warnings:
+        typer.echo(f"Warning: {w}")
+    if d.empty and old is not None:
+        typer.echo("Nothing changed.")
+        return
+    if not yes and not typer.confirm(f"Write the new snapshot to {path}?", default=False):
+        typer.echo("Nothing was written.")
+        raise typer.Exit(1)
+    write_snapshot(cat, path)
+    typer.echo(f"Saved: {path}")

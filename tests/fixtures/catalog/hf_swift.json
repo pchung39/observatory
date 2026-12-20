@@ -1,0 +1,6 @@
+{"id": "acme/Swift-8B-Instruct", "gated": false,
+ "cardData": {"license": "apache-2.0", "base_model": "acme/Swift-8B-Base"},
+ "tags": ["license:apache-2.0", "region:us"], "safetensors": {"total": 8030261248},
+ "model-index": [{"name": "Swift-8B-Instruct", "results": [
+   {"dataset": {"name": "IFEval", "type": "google/IFEval"},
+    "metrics": [{"type": "inst_level_strict_acc", "value": 81.2, "name": "strict accuracy"}]}]}]}

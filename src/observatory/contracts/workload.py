@@ -30,6 +30,25 @@ class Traffic(Strict):
     peak_per_minute: int | None = None
 
 
+class Constraints(Strict):
+    """What a candidate endpoint must satisfy, beyond the workload's own needs."""
+
+    commercial_use: bool = True  # require a license that allows commercial use
+    allow_restricted_licenses: bool = True  # e.g. user-count caps, use policies
+    licenses: list[str] | None = None  # explicit allow list; overrides classification
+    providers: list[str] | None = None  # allowed hosts; None: any
+    exclude_providers: list[str] = Field(default_factory=list)
+    regions: list[str] | None = None  # None: any (most hosts do not publish a region)
+    precisions: list[str] = Field(default_factory=lambda: ["bf16", "fp16", "fp8"])
+    service_tiers: list[str] = Field(default_factory=lambda: ["standard"])
+    variants: list[str] = Field(default_factory=list)  # e.g. batch, tee, free; none by default
+    min_uptime: float = 99.0  # percent, last day
+    allow_mandatory_reasoning: bool = False
+    allow_gated: bool = True
+    max_input_per_mtok: float | None = None
+    max_output_per_mtok: float | None = None
+
+
 class Workload(Strict):
     id: str
     description: str
@@ -39,6 +58,7 @@ class Workload(Strict):
     required: Required = Required()
     traffic: Traffic | None = None
     critical_errors: list[str] = Field(default_factory=list)  # error categories that block a switch
+    constraints: Constraints = Constraints()
 
 
 class WorkloadsFile(Strict):

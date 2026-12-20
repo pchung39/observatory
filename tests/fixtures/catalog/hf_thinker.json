@@ -1,0 +1,3 @@
+{"id": "bolt/Thinker-70B", "gated": "manual",
+ "cardData": {"license": "other", "license_name": "bolt-community", "base_model": ["bolt/Thinker-70B-Base"]},
+ "tags": ["license:other"], "safetensors": null}

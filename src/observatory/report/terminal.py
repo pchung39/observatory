@@ -14,6 +14,7 @@ from observatory.decisions.paired import Paired, compare
 from observatory.grading import Grade, grade
 from observatory.runner.run import latest_attempts
 from observatory.runner.store import Store
+from observatory.selection.probes import ruled_out
 
 INCOMPLETE_ERROR_SHARE = 0.10  # more errored attempts than this: too few results to judge
 
@@ -137,7 +138,7 @@ def _median(values: list[float | None]) -> float | None:
     return statistics.median(present) if present else None
 
 
-def _row(view: RunView, dep_id: str) -> ScreenRow:
+def _row(view: RunView, dep_id: str, ruled_out: bool = False) -> ScreenRow:
     trials, results = view.trials[dep_id], view.results[dep_id]
     errors = sum(t.status == "error" for t in trials)
     passed = sum(r.grade.outcome == "pass" for r in results.values())
@@ -145,6 +146,8 @@ def _row(view: RunView, dep_id: str) -> ScreenRow:
     total_cost = sum(costs) if costs else None
     if dep_id == view.project.incumbent.id:
         status: Status = "baseline"
+    elif ruled_out:
+        status = "rule_out"
     elif trials and errors / len(trials) > INCOMPLETE_ERROR_SHARE:
         status = "incomplete"
     elif any(r.unstable for r in results.values()):
@@ -163,7 +166,8 @@ def _row(view: RunView, dep_id: str) -> ScreenRow:
 
 def screen(project: Project, run_id: str) -> dict[str, ScreenRow]:
     view = _load(project, run_id)
-    return {d: _row(view, d) for d in view.trials}
+    out = ruled_out(project)
+    return {d: _row(view, d, d in out) for d in view.trials}
 
 
 def _paired(view: RunView, dep_id: str) -> Paired:
@@ -283,6 +287,15 @@ class Report:
     def kinds(self, dep_id: str) -> list[Kind]:
         return [cell_kind(r) for r in self.view.results[dep_id].values()]
 
+    def format_only_fixes(self, dep_id: str) -> int:
+        """Fixed cases where the current model had the right value in the wrong format."""
+        p = self.pairs.get(dep_id)
+        if p is None:
+            return 0
+        base = self.view.results[self.incumbent]
+        return sum(1 for c in p.cases if c.change == "fixed"
+                   and c.case_id in base and cell_kind(base[c.case_id]) == "format")
+
     def format_only(self, dep_id: str) -> int:
         """Broken cases where the candidate had the right value in the wrong format."""
         p = self.pairs.get(dep_id)
@@ -292,9 +305,12 @@ class Report:
                    and cell_kind(self.view.results[dep_id][c.case_id]) == "format")
 
 
-def _takeaway(view: RunView, row: ScreenRow, pair: Paired | None, split: str, dep: str) -> str:
+def _takeaway(view: RunView, row: ScreenRow, pair: Paired | None, split: str, dep: str,
+              probe_problems: list[str] | None = None) -> str:
     if not view.trials[dep]:
         return "No results yet."
+    if row.status == "rule_out":
+        return "Ruled out by its probe: " + "; ".join(probe_problems or ["see the probe run"]) + "."
     if row.status == "incomplete":
         return "Too many calls failed to judge it. Rerun before reading anything into this."
     if row.status == "retest":
@@ -334,7 +350,8 @@ def build(project: Project, run_id: str) -> Report:
         spent = store.spent(run_id)
     finally:
         store.close()
-    rows = {d: _row(view, d) for d in view.trials}
+    probe_failures = ruled_out(project)
+    rows = {d: _row(view, d, d in probe_failures) for d in view.trials}
     offline = all(d.provider == "offline" for d in project.deployments
                   if d.id in run.deployment_ids)
     inc = project.incumbent.id
@@ -347,13 +364,26 @@ def build(project: Project, run_id: str) -> Report:
         sent=len({(t.case_id, t.deployment_id, t.repetition)
                   for ts in view.trials.values() for t in ts}),
         spent_usd=0.0 if offline else spent, incumbent=inc, candidates=candidates, pairs=pairs,
-        takeaways={d: _takeaway(view, rows[d], pairs.get(d), run.split, d) for d in candidates},
+        takeaways={d: _takeaway(view, rows[d], pairs.get(d), run.split, d,
+                                probe_failures.get(d)) for d in candidates},
         next_steps={d: _next_steps(view, rows[d], d) for d in candidates})
 
 
 def notices(rep: Report) -> list[str]:
-    """Warnings about the run itself: paused, interrupted, or calls with unknown results."""
+    """Warnings about the run itself: paused, interrupted, calls with unknown results, and
+    calls served by a host other than the one a deployment is pinned to."""
     run, out = rep.run, []
+    pinned = {d.id: d.host for d in rep.project.deployments if d.host}
+    for dep_id, trials in rep.view.trials.items():
+        host = pinned.get(dep_id)
+        others = Counter(t.served_provider for t in trials
+                         if host and t.served_provider and t.served_provider != host)
+        if others:
+            n = sum(others.values())
+            hosts = ", ".join(h for h, _ in others.most_common())
+            out.append(f"{rep.names[dep_id]}: pinned to {host}, but {n} call"
+                       f"{'s were' if n != 1 else ' was'} served by {hosts}. "
+                       "Results describe those hosts, not the pinned one.")
     if run.status == "paused_budget":
         out.append(f"Paused: the budget (${run.budget_usd or 0.0:.4f}) could not cover the next "
                    f"call. {rep.sent} of {rep.planned} requests sent.")
@@ -423,8 +453,10 @@ def build_report(project: Project, run_id: str) -> str:
         add(f"  The current model ({inc_name}) was not in this run: nothing to compare with.")
     for d, p in rep.pairs.items():
         net = f"{p.net:+d}" if p.net else "0"
-        fmt = rep.format_only(d)
-        add(f"  {names[d]} vs {inc_name}: fixed {p.fixed} · broken {p.broken}"
+        fmt, fmt_fixed = rep.format_only(d), rep.format_only_fixes(d)
+        add(f"  {names[d]} vs {inc_name}: fixed {p.fixed}"
+            + (f" ({fmt_fixed} format only)" if fmt_fixed else "")
+            + f" · broken {p.broken}"
             + (f" ({fmt} format only)" if fmt else "")
             + f" · net {net} · {p.comparable} comparable · {p.incomplete} incomplete")
         if p.critical_failures:

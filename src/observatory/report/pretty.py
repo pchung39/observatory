@@ -166,24 +166,24 @@ def _scoreboard(rep: Report) -> Table:
     return t
 
 
-def _grid(rep: Report) -> tuple[Table, int]:
-    """The case-by-case grid, and how many all-pass cases it left out."""
+def _grid(rep: Report) -> tuple[Table, int, list[tuple[str, str]]]:
+    """The case-by-case grid, how many all-pass cases it left out, and a note per wrong or
+    missing answer. Notes go under the grid so the grid keeps its width with many models."""
     deps = list(rep.view.trials)
     m = Table(box=box.SIMPLE_HEAD, header_style=GREY, pad_edge=False, padding=(0, 1),
               expand=True)
     m.add_column("case", no_wrap=True)
     m.add_column("", width=1)
     for d in deps:
-        m.add_column(Text(rep.names[d], justify="center"), justify="center", max_width=18)
-    m.add_column("detail", style=GREY, overflow="fold", ratio=1)
-    hidden = 0
+        m.add_column(Text(rep.names[d], justify="center"), justify="center", ratio=1)
+    hidden, notes = 0, []
     for cid in rep.run.case_ids:
         results = [rep.view.results[d].get(cid) for d in deps]
         if len(rep.run.case_ids) > GRID_ALL_ROWS and all(
                 r is not None and cell_kind(r) == "pass" for r in results):
             hidden += 1
             continue
-        cells, notes = [], []
+        cells = []
         for d, r in zip(deps, results, strict=True):
             if r is None:
                 cells.append(Text("·", GREY))
@@ -191,10 +191,10 @@ def _grid(rep: Report) -> tuple[Table, int]:
             symbol, colour = SYMBOL[cell_kind(r)]
             cells.append(Text(symbol, "bold " + colour))
             if note := _detail(rep, d, r):
-                notes.append(note)
+                notes.append((cid, note))
         star = Text("★", RED) if rep.view.cases[cid].critical else Text("")
-        m.add_row(cid, star, *cells, "; ".join(notes))
-    return m, hidden
+        m.add_row(cid, star, *cells)
+    return m, hidden, notes
 
 
 def render(rep: Report, console: Console) -> None:
@@ -214,10 +214,15 @@ def render(rep: Report, console: Console) -> None:
             console.print(Text(f"  Unstable: {names[d]}: {', '.join(unstable)}", style=YELLOW))
 
     console.print(Text("  CASE BY CASE", style="bold " + CYAN))
-    grid, hidden = _grid(rep)
+    grid, hidden, notes = _grid(rep)
     console.print(grid)
     if hidden:
         console.print(Text(f"  {hidden} more cases: every model passed.", style=GREY))
+    if notes:
+        width = max(len(cid) for cid, _ in notes) + 2
+        for cid, note in notes:
+            console.print(Text.assemble("  ", (f"{cid:<{width}}", "bold"), (note, GREY)))
+        console.print()
     console.print(Text.assemble(
         ("  ✓", GREEN), " pass   ", ("◐", YELLOW), " right value, wrong format   ",
         ("✗", RED), " wrong answer   ", ("!", GREY), " no answer   ", ("★", RED),
@@ -230,10 +235,11 @@ def render(rep: Report, console: Console) -> None:
         console.print(Text(f"  {inc} was not in this run: nothing to compare with.", GREY))
     width = max([12, *(len(names[d]) for d in rep.pairs)]) + 2
     for d, p in rep.pairs.items():
-        fmt = rep.format_only(d)
+        fmt, fmt_fixed = rep.format_only(d), rep.format_only_fixes(d)
         console.print(Text.assemble(
             "  ", (f"{names[d]:<{width}}", "bold"),
             ("fixed ", GREY), (str(p.fixed), GREEN + " bold"),
+            (f" ({fmt_fixed} format only)" if fmt_fixed else "", YELLOW),
             ("   broken ", GREY), (str(p.broken), RED + " bold"),
             (f" ({fmt} format only)" if fmt else "", YELLOW),
             ("   net ", GREY), (f"{p.net:+d}" if p.net else "0",

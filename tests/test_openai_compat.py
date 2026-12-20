@@ -46,7 +46,7 @@ def test_happy_path_event_order_and_text() -> None:
     assert kinds(events) == ["sent", "first_byte", "first_content", "usage", "done"]
     assert events[-1].data["text"] == "Hello"
     assert events[-1].data["finish_reason"] == "stop"
-    assert events[3].data == {"input_tokens": 5, "output_tokens": 2,
+    assert events[3].data == {"input_tokens": 5, "output_tokens": 2, "reasoning_tokens": None,
                               "raw": {"prompt_tokens": 5, "completion_tokens": 2}}
     stamps = [e.t_ns for e in events]
     assert stamps == sorted(stamps)
@@ -168,3 +168,10 @@ def test_the_key_never_reaches_the_raw_logs(monkeypatch: pytest.MonkeyPatch) -> 
     list(a.stream(REQ))
     assert seen["auth"] == "Bearer sk-secret-123"
     assert "sk-secret-123" not in json.dumps(a.raw_request) + a.raw_response
+
+
+def test_reasoning_tokens_are_read_from_usage_details() -> None:
+    from observatory.runner.openai_compat import _normalize_usage
+    u = _normalize_usage({"prompt_tokens": 5, "completion_tokens": 50,
+                          "completion_tokens_details": {"reasoning_tokens": 40}})
+    assert u["reasoning_tokens"] == 40 and u["output_tokens"] == 50

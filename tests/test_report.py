@@ -3,6 +3,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+import yaml
 from typer.testing import CliRunner
 
 from observatory.cli import app
@@ -215,3 +216,28 @@ def test_cli_view_flag_chooses_the_view(repo: Path) -> None:
     assert plain.exit_code == 0 and plain.output.startswith("Observatory ·")
     pretty = runner.invoke(app, ["report", "r-cli", "--project", str(repo), "--view", "pretty"])
     assert pretty.exit_code == 0 and "SCOREBOARD" in pretty.output
+
+
+def test_pretty_grid_notes_stay_whole_at_a_narrow_width(repo: Path) -> None:
+    project = load_project(repo / ".observatory")
+    run_workload(project, "deployment-lookup", split="dev", run_id="r-narrow")
+    console = Console(record=True, width=100, file=open(os.devnull, "w"))  # noqa: SIM115
+    pretty_report(project, "r-narrow", console)
+    text = console.export_text()
+    assert "Open Model A said 'dep-7f3a27', expected 'dep-7f3a21'" in text
+    assert "detail" not in text.split("CASE BY CASE")[1].split("\n")[2]
+
+
+def test_a_fix_that_only_repairs_the_current_models_format_is_labelled(repo: Path) -> None:
+    script = repo / ".observatory" / "offline" / "incumbent.yaml"
+    data = yaml.safe_load(script.read_text())
+    data["responses"]["payments-match"]["text"] = (
+        'Here it is:\n```json\n{"deployment_id": "dep-p9x210"}\n```')
+    script.write_text(yaml.safe_dump(data))
+    project = load_project(repo / ".observatory")
+    run_workload(project, "deployment-lookup", split="dev", run_id="r-fmt")
+    text = build_report(project, "r-fmt")
+    assert "Open Model A vs Frontier Model: fixed 1 (1 format only)" in text
+    console = Console(record=True, width=160, file=open(os.devnull, "w"))  # noqa: SIM115
+    pretty_report(project, "r-fmt", console)
+    assert "fixed 1 (1 format only)" in console.export_text()

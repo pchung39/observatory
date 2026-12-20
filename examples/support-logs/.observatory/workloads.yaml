@@ -12,4 +12,6 @@ workloads:
       user: "Logs:\n{logs}\n\nQuestion: {question}"
     required: {json_output: true}
     traffic: {calls_per_day: 4000, peak_per_minute: 30}
+    # Defaults: commercial-use licenses, fp8 or better, standard tier, live routes only.
+    constraints: {max_output_per_mtok: 1.0}
     critical_errors: [wrong_environment]

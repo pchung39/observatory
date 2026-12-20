@@ -1,0 +1,76 @@
+version: 1
+# How each license treats commercial use. Written from the published terms; `reviewed`
+# stays false until a person has read the terms and confirmed the entry. Selection shows
+# unreviewed rules next to any pick that relies on them. A license not listed here is
+# unclassified and excluded until it is added.
+licenses:
+  - id: apache-2.0
+    commercial: allowed
+    url: https://spdx.org/licenses/Apache-2.0.html
+    reviewed: false
+  - id: mit
+    commercial: allowed
+    url: https://spdx.org/licenses/MIT.html
+    reviewed: false
+  - id: bsd-3-clause
+    commercial: allowed
+    url: https://spdx.org/licenses/BSD-3-Clause.html
+    reviewed: false
+  - id: cc-by-4.0
+    commercial: allowed
+    url: https://creativecommons.org/licenses/by/4.0/
+    note: attribution required
+    reviewed: false
+  - id: cc-by-nc-4.0
+    commercial: not_allowed
+    url: https://creativecommons.org/licenses/by-nc/4.0/
+    reviewed: false
+  - id: cc-by-nc-sa-4.0
+    commercial: not_allowed
+    url: https://creativecommons.org/licenses/by-nc-sa/4.0/
+    reviewed: false
+  - id: llama3
+    commercial: restricted
+    url: https://www.llama.com/llama3/license/
+    note: products over 700M monthly active users need a separate license; acceptable use policy applies
+    reviewed: false
+  - id: llama3.1
+    commercial: restricted
+    url: https://www.llama.com/llama3_1/license/
+    note: products over 700M monthly active users need a separate license; acceptable use policy applies
+    reviewed: false
+  - id: llama3.2
+    commercial: restricted
+    url: https://www.llama.com/llama3_2/license/
+    note: products over 700M monthly active users need a separate license; acceptable use policy applies
+    reviewed: false
+  - id: llama3.3
+    commercial: restricted
+    url: https://www.llama.com/llama3_3/license/
+    note: products over 700M monthly active users need a separate license; acceptable use policy applies
+    reviewed: false
+  - id: llama4
+    commercial: restricted
+    url: https://www.llama.com/llama4/license/
+    note: products over 700M monthly active users need a separate license; acceptable use policy applies
+    reviewed: false
+  - id: gemma
+    commercial: restricted
+    url: https://ai.google.dev/gemma/terms
+    note: commercial use allowed under the prohibited use policy
+    reviewed: false
+  - id: qwen
+    commercial: restricted
+    url: https://huggingface.co/Qwen/Qwen2.5-72B-Instruct/blob/main/LICENSE
+    note: products over 100M monthly active users need a separate license
+    reviewed: false
+  - id: deepseek
+    commercial: restricted
+    url: https://github.com/deepseek-ai/DeepSeek-V3/blob/main/LICENSE-MODEL
+    note: commercial use allowed with use-based restrictions
+    reviewed: false
+  - id: modified-mit
+    commercial: restricted
+    url: https://huggingface.co/models?license=license:modified-mit
+    note: MIT with added conditions that differ per model (often attribution above a usage threshold); read the model's LICENSE
+    reviewed: false

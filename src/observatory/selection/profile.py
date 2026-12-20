@@ -1,0 +1,165 @@
+"""What a workload needs, measured from its confirmed cases and earlier runs.
+
+Token counts are estimates (characters ÷ 4) and are labelled so wherever they are shown.
+"""
+
+import math
+import statistics
+from collections import Counter
+from dataclasses import dataclass, field
+
+from observatory.contracts import JsonSchemaCheck, Project
+from observatory.report.terminal import build, cell_kind
+from observatory.runner.render import messages_for
+from observatory.runner.store import Store
+
+DEFAULT_OUTPUT_CAP = 512
+CONTEXT_MARGIN = 1.25  # room above the longest input
+
+
+@dataclass(frozen=True)
+class Finding:
+    """What one candidate model did in the latest run that included it."""
+
+    model: str
+    deployment_id: str
+    run_id: str
+    split: str
+    cases: int
+    passed: int
+    errors: int
+    categories: dict[str, int]  # failure category → count
+    format_only: int = 0  # right value in the wrong format
+
+
+@dataclass(frozen=True)
+class Profile:
+    workload_id: str
+    task_type: str
+    confirmed_cases: int
+    dev_cases: int
+    holdout_cases: int
+    input_tokens_p95: int  # estimated
+    input_tokens_max: int  # estimated
+    output_cap: int
+    needs_json: bool
+    needs_schema: bool
+    needs_tools: bool
+    min_context: int | None
+    calls_per_day: int | None
+    incumbent_id: str
+    incumbent_model: str
+    incumbent_cost_per_call: float | None
+    incumbent_cost_source: str | None  # "measured" (from runs) or "estimated" (from price)
+    critical_errors: list[str]
+    findings: list[Finding] = field(default_factory=list)
+    input_tokens_mean: int = 0  # estimated
+    output_tokens_typical: int = 0  # measured from the current model's answers, when known
+
+    def call_cost(self, input_per_mtok: float, output_per_mtok: float) -> float:
+        """What one typical call would cost at these prices."""
+        tokens_in = self.input_tokens_mean or self.input_tokens_p95
+        tokens_out = self.output_tokens_typical or self.output_cap // 2
+        return (tokens_in * input_per_mtok + tokens_out * output_per_mtok) / 1e6
+
+    @property
+    def context_needed(self) -> int:
+        need = math.ceil(self.input_tokens_max * CONTEXT_MARGIN) + self.output_cap
+        return max(need, self.min_context or 0)
+
+    @property
+    def monthly_cost(self) -> float | None:
+        if self.incumbent_cost_per_call is None or not self.calls_per_day:
+            return None
+        return self.incumbent_cost_per_call * self.calls_per_day * 30
+
+    @property
+    def failure_modes(self) -> dict[str, int]:
+        total: Counter[str] = Counter()
+        for f in self.findings:
+            total.update(f.categories)
+        return dict(total)
+
+    @property
+    def screened_models(self) -> set[str]:
+        return {f.model for f in self.findings}
+
+
+def _p95(values: list[int]) -> int:
+    if len(values) < 2:
+        return values[0] if values else 0
+    return math.ceil(statistics.quantiles(values, n=20, method="inclusive")[-1])
+
+
+def profile(project: Project, workload_id: str) -> Profile:
+    w = project.workload(workload_id)
+    cases = [c for c in project.cases[workload_id].cases if c.confirmed]
+    tokens = [sum(len(m["content"]) for m in messages_for(w, c, project.repo)) // 4
+              for c in cases]
+    inc = project.incumbent
+    deployments = {d.id: d for d in project.deployments}
+
+    runs, findings_by_model, inc_costs, output_cap = [], {}, None, DEFAULT_OUTPUT_CAP
+    inc_out: float | None = None
+    db = project.root / "runs" / "observatory.db"
+    if db.exists():
+        store = Store(db)
+        try:
+            runs = [r for r in store.list_runs()
+                    if r.workload_id == workload_id and r.kind == "screen"]
+        finally:
+            store.close()
+    for run in runs:  # oldest first, so the latest run per model wins
+        output_cap = run.max_output_tokens or output_cap
+        rep = build(project, run.id)
+        for dep_id, results in rep.view.results.items():
+            trials = rep.view.trials[dep_id]
+            if dep_id == inc.id:
+                costs = [t.cost_usd for t in trials if t.cost_usd is not None]
+                if costs:
+                    inc_costs = statistics.fmean(costs)
+                outs = [t.output_tokens for t in trials if t.output_tokens is not None]
+                if outs:
+                    inc_out = statistics.fmean(outs)
+                continue
+            d = deployments.get(dep_id)
+            if d is None:
+                continue
+            kinds = [cell_kind(r) for r in results.values()]
+            cats = Counter(r.grade.category for r in results.values()
+                           if r.grade.outcome == "fail" and r.grade.category)
+            findings_by_model[d.model] = Finding(
+                model=d.model, deployment_id=dep_id, run_id=run.id, split=run.split,
+                cases=len(results), passed=kinds.count("pass"), errors=kinds.count("error"),
+                categories=dict(cats), format_only=kinds.count("format"))
+
+    if inc_costs is not None:
+        cost, source = inc_costs, "measured"
+    elif inc.price is not None and tokens:
+        mean_in = statistics.fmean(tokens)
+        cost = (mean_in * inc.price.input_per_mtok
+                + 0.5 * output_cap * inc.price.output_per_mtok) / 1e6
+        source = "estimated"
+    else:
+        cost, source = None, None
+
+    return Profile(
+        workload_id=workload_id, task_type=w.task_type,
+        confirmed_cases=len(cases),
+        dev_cases=sum(c.split == "dev" for c in cases),
+        holdout_cases=sum(c.split == "holdout" for c in cases),
+        input_tokens_p95=_p95(tokens), input_tokens_max=max(tokens, default=0),
+        output_cap=output_cap,
+        needs_json=w.required.json_output or any(
+            isinstance(x, JsonSchemaCheck) or x.type == "json_object"
+            for c in cases for x in c.expect),
+        needs_schema=any(isinstance(x, JsonSchemaCheck) for c in cases for x in c.expect),
+        needs_tools=w.required.tools, min_context=w.required.min_context,
+        calls_per_day=w.traffic.calls_per_day if w.traffic else None,
+        incumbent_id=inc.id, incumbent_model=inc.model,
+        incumbent_cost_per_call=cost, incumbent_cost_source=source,
+        critical_errors=list(w.critical_errors),
+        findings=sorted(findings_by_model.values(), key=lambda f: f.model),
+        input_tokens_mean=round(statistics.fmean(tokens)) if tokens else 0,
+        output_tokens_typical=round(inc_out) if inc_out is not None else 0,
+    )
