@@ -97,3 +97,13 @@ def test_cli_plan_prints_destinations_and_writes_the_file(repo: Path) -> None:
     assert "openrouter.ai" in r.output and "18 requests" in r.output
     assert "logs/checkout.log" in r.output
     assert len(list((repo / ".observatory" / "plans").glob("*.yaml"))) == 1
+
+
+def test_describe_keeps_columns_aligned_for_long_ids(repo: Path) -> None:
+    from observatory.plan import describe
+    add_deployment(repo, {**OPENROUTER, "id": "mistral-small-3.2"})
+    project = load_project(repo / ".observatory")
+    plan = build_plan(project, "deployment-lookup", split="dev",
+                      deployment_ids=["incumbent", "mistral-small-3.2"], budget_usd=1.0)
+    rows = [x for x in describe(plan, project).splitlines() if "requests   typical" in x]
+    assert len(rows) == 2 and len({r.index(" requests") for r in rows}) == 1

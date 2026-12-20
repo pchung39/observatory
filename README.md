@@ -77,7 +77,7 @@ Offline example: answers and timings are scripted, not measured.
 Screen
   deployment   status       passed  errors  p50 first text  p50 total  cost/case  cost/pass
   incumbent    baseline        9/9       0          668 ms     976 ms   $0.00080   $0.00080
-  cand-a       advance         6/9       0          158 ms     296 ms   $0.00005   $0.00007
+  cand-a       investigate     6/9       0          158 ms     296 ms   $0.00005   $0.00007
   cand-b       incomplete      5/9       2          229 ms     418 ms   $0.00013   $0.00018
 
 Paired with the incumbent (same cases)

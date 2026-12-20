@@ -197,8 +197,9 @@ def describe(plan: Plan, project: Project) -> str:
     out = [f"Plan {plan.id} · {plan.workload} · {plan.split} split · "
            f"{len(plan.case_ids)} cases × {plan.repeats} repeat{'s' * (plan.repeats > 1)}"
            f" · output cap {plan.max_output_tokens} tokens", ""]
+    w = max([12, *(len(d.id) for d in plan.deployments)])
     for d in plan.deployments:
-        out.append(f"  {d.id:<12} {d.destination:<40} {d.requests:>4} requests   "
+        out.append(f"  {d.id:<{w}} {d.destination:<40} {d.requests:>4} requests   "
                    f"typical ${d.typical_usd:.4f}   ceiling ${d.ceiling_usd:.4f}")
     budget = "none" if plan.budget_usd is None else f"${plan.budget_usd:.2f}"
     out += ["", f"Total: {plan.requests} requests · typical ${plan.typical_usd:.4f} · "

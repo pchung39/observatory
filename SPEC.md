@@ -154,7 +154,7 @@ Checks run in order; after a failure the rest are "not run". There are no model-
 - **Rule out:** a required capability is missing, or a hard limit is exceeded.
 - **Incomplete:** too many infrastructure errors to judge.
 - **Retest:** results are unstable across repeats.
-- **Advance:** none of the above.
+- **Investigate:** none of the above. The results can be trusted enough to dig into. It says nothing yet about whether the candidate is good.
 
 There is no blended score.
 

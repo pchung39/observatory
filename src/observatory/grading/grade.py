@@ -8,6 +8,8 @@ Rules:
 - Reasoning (<think>...</think>) is removed before grading and flagged.
 - JSON is parsed strictly: a markdown code fence is a format failure, because the
   developer's app would fail on it too.
+- When strict parsing fails, the last JSON object inside the text is kept as `embedded`.
+  It never changes the outcome; it only tells the report what the model meant.
 """
 
 import json
@@ -31,7 +33,7 @@ from observatory.contracts import (
     Trial,
 )
 
-GRADER_VERSION = "1"
+GRADER_VERSION = "2"
 
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _STRAY_CLOSE = re.compile(r"^.*?</think>", re.DOTALL | re.IGNORECASE)
@@ -57,6 +59,7 @@ class Grade:
     detail: str
     checks: list[CheckResult] = field(default_factory=list)
     answer: Any = None  # the parsed JSON answer, when there is one
+    embedded: Any = None  # a JSON object found inside a badly formatted answer
     reasoning_stripped: bool = False
     grader_version: str = GRADER_VERSION
 
@@ -131,13 +134,40 @@ def _expected_values(case: Case) -> list[Any]:
     return [c.value for c in case.expect if isinstance(c, FieldEquals) and c.value is not None]
 
 
-def _category(case: Case, check: Check, status: Status, text: str, answer: Any) -> tuple[str, str]:
+def embedded_object(text: str) -> dict | None:
+    """The last JSON object that can be decoded from inside the text, if any."""
+    decoder = json.JSONDecoder()
+    found = None
+    for i, ch in enumerate(text):
+        if ch != "{":
+            continue
+        try:
+            value, _ = decoder.raw_decode(text, i)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict):
+            found = value
+    return found
+
+
+def _embedded_matches(case: Case, embedded: dict | None) -> bool:
+    checks = [c for c in case.expect if isinstance(c, FieldEquals)]
+    return embedded is not None and bool(checks) and all(
+        _field(embedded, c.field) is not _MISSING and _field(embedded, c.field) == c.value
+        for c in checks)
+
+
+def _category(case: Case, check: Check, status: Status, text: str, answer: Any,
+              embedded: dict | None) -> tuple[str, str]:
     """Return (category, extra detail) for the first failing check."""
     if status == "unknown":
         return "unmeasured", ""
     if isinstance(check, (JsonObject, JsonSchemaCheck)):
-        hits = [v for v in _expected_values(case) if isinstance(v, str) and v in text]
-        extra = "; the expected value appears in the text" if hits else ""
+        if embedded is not None:
+            hit = _embedded_matches(case, embedded)
+        else:
+            hit = any(isinstance(v, str) and v in text for v in _expected_values(case))
+        extra = "; the expected value appears in the text" if hit else ""
         return "bad_format", extra
     for kw in case.known_wrong:
         if _field(answer, kw.field) is not _MISSING and _field(answer, kw.field) == kw.value:
@@ -167,6 +197,7 @@ def grade(case: Case, trial: Trial) -> Grade:
         return Grade(**base, outcome="pass", category=None, detail="all checks passed",
                      checks=results, answer=parsed, reasoning_stripped=stripped)
     check, status, detail = failed
-    category, extra = _category(case, check, status, text, answer)
+    embedded = embedded_object(text) if answer is _MISSING else None
+    category, extra = _category(case, check, status, text, answer, embedded)
     return Grade(**base, outcome="fail", category=category, detail=detail + extra,
-                 checks=results, answer=parsed, reasoning_stripped=stripped)
+                 checks=results, answer=parsed, embedded=embedded, reasoning_stripped=stripped)

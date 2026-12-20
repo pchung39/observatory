@@ -154,10 +154,10 @@ def test_a_case_passes_only_if_it_passed_every_time(project) -> None:
     assert "Unstable: paid: checkout-lookalike" in text
 
 
-def test_steady_repeats_advance(project) -> None:
+def test_steady_repeats_investigate(project) -> None:
     go(project, Scripted(), repeats=2)
     s = screen(project, "r")
-    assert s["paid"].status == "advance" and s["paid"].passed == 9
+    assert s["paid"].status == "investigate" and s["paid"].passed == 9
 
 
 def test_report_counts_attempts_on_errors(project) -> None:

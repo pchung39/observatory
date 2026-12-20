@@ -120,3 +120,44 @@ def test_golden_example_grades_tell_the_intended_story(tmp_path: Path) -> None:
     assert grades[("cand-a", "search-missing")].category == "wrong_environment"
     assert grades[("cand-b", "payments-alias")].category == "bad_format"
     assert grades[("cand-b", "platform-match")].category == "infrastructure_failure"
+
+
+# --- answers inside a bad format: diagnostic only, the outcome stays a fail ---
+
+NULL_LOOKUP = make_case(
+    [*FORMAT, {"type": "field_equals", "field": "deployment_id", "value": None}])
+
+
+def test_fenced_null_answer_is_found_and_noted() -> None:
+    g = grade(NULL_LOOKUP, ok('```json\n{"deployment_id": null}\n```'))
+    assert (g.outcome, g.category) == ("fail", "bad_format")
+    assert g.embedded == {"deployment_id": None}
+    assert "expected value appears in the text" in g.detail
+
+
+def test_prose_before_json_is_found_and_noted() -> None:
+    text = 'Two services match, so it is ambiguous.\n\n{"deployment_id": null}'
+    g = grade(NULL_LOOKUP, ok(text))
+    assert g.category == "bad_format" and g.embedded == {"deployment_id": None}
+    assert "expected value appears in the text" in g.detail
+
+
+def test_fenced_wrong_value_is_found_but_not_noted_as_right() -> None:
+    g = grade(NULL_LOOKUP, ok('```json\n{"deployment_id": "dep-api771"}\n```'))
+    assert g.embedded == {"deployment_id": "dep-api771"}
+    assert "expected value appears" not in g.detail
+
+
+def test_prose_without_json_has_nothing_embedded() -> None:
+    g = grade(NULL_LOOKUP, ok("No deployment matches; null."))
+    assert g.embedded is None
+    assert "expected value appears" not in g.detail
+
+
+def test_a_strict_pass_has_nothing_embedded() -> None:
+    g = grade(NULL_LOOKUP, ok('{"deployment_id": null}'))
+    assert g.outcome == "pass" and g.embedded is None
+
+
+def test_grader_version_is_2() -> None:
+    assert GRADER_VERSION == "2"

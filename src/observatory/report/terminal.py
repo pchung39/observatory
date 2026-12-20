@@ -17,7 +17,7 @@ from observatory.runner.store import Store
 
 INCOMPLETE_ERROR_SHARE = 0.10  # more errored attempts than this: too few results to judge
 
-Status = Literal["baseline", "rule_out", "incomplete", "retest", "advance"]
+Status = Literal["baseline", "rule_out", "incomplete", "retest", "investigate"]
 
 # Fixed mapping from a candidate's most common failure category to the next test.
 NEXT_TEST: dict[str, tuple[str, str]] = {
@@ -150,7 +150,7 @@ def _row(view: RunView, dep_id: str) -> ScreenRow:
     elif any(r.unstable for r in results.values()):
         status = "retest"
     else:
-        status = "advance"
+        status = "investigate"
     return ScreenRow(
         deployment_id=dep_id, status=status, cases=len(results), passed=passed,
         graded=sum(r.grade.outcome != "error" for r in results.values()), errors=errors,
@@ -192,6 +192,11 @@ def _fail_line(case: Case, r: CaseResult) -> str:
     if g.category == "bad_format" and "expected value appears" in g.detail:
         excerpt = (trial.output_text or "")[:60]
         return f"{case.id}: right value in the wrong format: {excerpt!r}{note}"
+    if g.category == "bad_format" and isinstance(g.embedded, dict):
+        check = next((c for c in case.expect if isinstance(c, FieldEquals)), None)
+        if check is not None and check.field in g.embedded:
+            return (f"{case.id}: wrong format, and answered {_v(g.embedded[check.field])}, "
+                    f"expected {_v(check.value)}{note}")
     return f"{case.id}: {g.detail}{note}"
 
 
@@ -201,6 +206,22 @@ def _ms(v: float | None) -> str:
 
 def _usd(v: float | None) -> str:
     return "unpriced" if v is None else f"${v:.5f}"
+
+
+def _screen_lines(rows: list[ScreenRow]) -> list[str]:
+    """The screen table: a header line, then one line per deployment."""
+    w = max([12, *(len(r.deployment_id) for r in rows)])
+    lines = [f"  {'deployment':<{w}} {'status':<11} {'passed':>7} {'errors':>7} "
+             f"{'p50 first text':>15} {'p50 total':>10} {'cost/case':>10} {'cost/pass':>10}"]
+    for r in rows:
+        # Priced but nothing passed: there is no cost per pass, but it is not unpriced.
+        per_pass = "—" if r.passed == 0 and r.cost_per_case is not None else _usd(
+            r.cost_per_pass)
+        lines.append(
+            f"  {r.deployment_id:<{w}} {r.status:<11} {f'{r.passed}/{r.cases}':>7} "
+            f"{r.errors:>7} {_ms(r.p50_first_content_ms):>15} {_ms(r.p50_total_ms):>10} "
+            f"{_usd(r.cost_per_case):>10} {per_pass:>10}")
+    return lines
 
 
 def build_report(project: Project, run_id: str) -> str:
@@ -240,12 +261,8 @@ def build_report(project: Project, run_id: str) -> str:
     add("")
 
     add("Screen")
-    add(f"  {'deployment':<12} {'status':<11} {'passed':>7} {'errors':>7} "
-        f"{'p50 first text':>15} {'p50 total':>10} {'cost/case':>10} {'cost/pass':>10}")
-    for r in rows.values():
-        add(f"  {r.deployment_id:<12} {r.status:<11} {f'{r.passed}/{r.cases}':>7} {r.errors:>7} "
-            f"{_ms(r.p50_first_content_ms):>15} {_ms(r.p50_total_ms):>10} "
-            f"{_usd(r.cost_per_case):>10} {_usd(r.cost_per_pass):>10}")
+    for line in _screen_lines(list(rows.values())):
+        add(line)
     if run.repeats > 1:
         add(f"  {run.repeats} repeats per case; a case passes only if it passed every time.")
     for d, rs in view.results.items():
