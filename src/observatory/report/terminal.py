@@ -287,6 +287,15 @@ class Report:
     def kinds(self, dep_id: str) -> list[Kind]:
         return [cell_kind(r) for r in self.view.results[dep_id].values()]
 
+    def format_only_fixes(self, dep_id: str) -> int:
+        """Fixed cases where the current model had the right value in the wrong format."""
+        p = self.pairs.get(dep_id)
+        if p is None:
+            return 0
+        base = self.view.results[self.incumbent]
+        return sum(1 for c in p.cases if c.change == "fixed"
+                   and c.case_id in base and cell_kind(base[c.case_id]) == "format")
+
     def format_only(self, dep_id: str) -> int:
         """Broken cases where the candidate had the right value in the wrong format."""
         p = self.pairs.get(dep_id)
@@ -444,8 +453,10 @@ def build_report(project: Project, run_id: str) -> str:
         add(f"  The current model ({inc_name}) was not in this run: nothing to compare with.")
     for d, p in rep.pairs.items():
         net = f"{p.net:+d}" if p.net else "0"
-        fmt = rep.format_only(d)
-        add(f"  {names[d]} vs {inc_name}: fixed {p.fixed} · broken {p.broken}"
+        fmt, fmt_fixed = rep.format_only(d), rep.format_only_fixes(d)
+        add(f"  {names[d]} vs {inc_name}: fixed {p.fixed}"
+            + (f" ({fmt_fixed} format only)" if fmt_fixed else "")
+            + f" · broken {p.broken}"
             + (f" ({fmt} format only)" if fmt else "")
             + f" · net {net} · {p.comparable} comparable · {p.incomplete} incomplete")
         if p.critical_failures:
