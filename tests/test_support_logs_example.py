@@ -103,3 +103,11 @@ def test_lookalikes_differ_by_one_character(cases) -> None:
         wrong = [kw.value for kw in c.known_wrong if kw.category == "wrong_environment"]
         assert wrong, c.id
         assert any(one_char_apart(w, want) for w in wrong), c.id
+
+
+def test_every_offline_deployment_scripts_every_case(project, cases) -> None:
+    from observatory.runner.offline import load_script
+
+    for d in project.deployments:
+        script = load_script(EXAMPLE / ".observatory" / d.script)
+        assert set(script.responses) == {c.id for c in cases}, d.id
