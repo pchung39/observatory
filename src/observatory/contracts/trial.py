@@ -51,3 +51,8 @@ class Run(BaseModel):
     skipped_unconfirmed: int = 0
     created_at: str
     observatory_version: str
+    plan_id: str | None = None
+    status: Literal["running", "done", "paused_budget", "interrupted"] = "running"
+    repeats: int = 1
+    max_output_tokens: int = 512
+    budget_usd: float | None = None

@@ -83,3 +83,11 @@ def test_cli_reports_a_bad_project_clearly(tmp_path: Path) -> None:
     r = CliRunner().invoke(app, ["run", "--project", str(tmp_path), "--workload", "x"])
     assert r.exit_code == 2
     assert "missing file" in r.output
+
+
+def test_a_run_without_the_incumbent_says_so(repo: Path) -> None:
+    project = load_project(repo / ".observatory")
+    run_workload(project, "deployment-lookup", split="dev", deployment_ids=["cand-a"],
+                 run_id="r-solo")
+    text = build_report(project, "r-solo")
+    assert "The incumbent (incumbent) was not in this run: nothing to pair with." in text

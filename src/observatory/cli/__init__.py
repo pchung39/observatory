@@ -1,14 +1,21 @@
 """The `observatory` command line."""
 
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated
 
 import typer
 
 from observatory.contracts import ContractError, Project, load_project
-from observatory.plan import PlanError, build_plan, describe, write_plan
+from observatory.plan import (
+    PlanError,
+    build_plan,
+    describe,
+    load_plan,
+    verify_plan,
+    write_plan,
+)
 from observatory.report.terminal import build_report
-from observatory.runner.run import run_workload
+from observatory.runner.run import run_plan
 
 app = typer.Typer(
     help="Observatory: test open-weight models on one workload of your app, with evidence.",
@@ -35,24 +42,54 @@ def _project(path: Path) -> Project:
 
 @app.command()
 def run(
-    workload: Annotated[str, typer.Option(help="Workload id from workloads.yaml.")],
+    plan: Annotated[Path | None, typer.Option(help="A plan made by `observatory plan`.")] = None,
+    workload: Annotated[str | None, typer.Option(
+        help="Plan and run this workload in one step instead of using --plan.")] = None,
     project: ProjectOpt = Path("."),
-    split: Annotated[str, typer.Option(help="dev, holdout or all.")] = "dev",
+    split: Annotated[str, typer.Option(help="dev, holdout or all (with --workload).")] = "dev",
     deployment: Annotated[list[str] | None, typer.Option(
-        help="Deployment id to include; repeat for more. Default: all.")] = None,
+        help="Deployment id to include (with --workload); repeat for more.")] = None,
+    budget_usd: Annotated[float | None, typer.Option(
+        help="Spend cap (with --workload). Required for real providers.")] = None,
+    yes: Annotated[bool, typer.Option(
+        "--yes", help="Approve without asking. Only after the plan was reviewed.")] = False,
     run_id: Annotated[str | None, typer.Option(help="Name the run (default: generated).")] = None,
 ) -> None:
-    """Run a workload's confirmed cases on its deployments, then print the report."""
+    """Run a plan's cases on its deployments, then print the report.
+
+    Asks before sending anything to a provider, unless --yes.
+    """
+    if (plan is None) == (workload is None):
+        raise typer.BadParameter("give either --plan or --workload")
     if split not in ("dev", "holdout", "all"):
         raise typer.BadParameter("split must be dev, holdout or all")
-    p = _project(project)
     try:
-        p.workload(workload)
-    except ContractError as e:
+        if plan is not None:
+            p = _project(plan.parent.parent)
+            the_plan = load_plan(plan)
+        else:
+            p = _project(project)
+            the_plan = build_plan(p, workload or "", split=split,  # type: ignore[arg-type]
+                                  deployment_ids=deployment, budget_usd=budget_usd)
+        problems = verify_plan(p, the_plan)
+    except (PlanError, ContractError) as e:
         typer.echo(f"error: {e}", err=True)
         raise typer.Exit(2) from e
-    chosen: Literal["dev", "holdout", "all"] = split  # type: ignore[assignment]
-    rid = run_workload(p, workload, split=chosen, deployment_ids=deployment, run_id=run_id)
+    if problems:
+        typer.echo("error: the project changed since the plan was made:\n  "
+                   + "\n  ".join(problems) + "\nMake a new plan.", err=True)
+        raise typer.Exit(2)
+    if the_plan.remote and not yes:
+        typer.echo(describe(the_plan, p))
+        hosts = ", ".join(sorted({d.destination for d in the_plan.remote}))
+        n = sum(d.requests for d in the_plan.remote)
+        question = (f"Send {n} requests to {hosts}, worst case "
+                    f"${sum(d.ceiling_usd for d in the_plan.remote):.4f}, "
+                    f"budget ${the_plan.budget_usd:.2f}?")
+        if not typer.confirm(question, default=False):
+            typer.echo("Nothing was sent.")
+            raise typer.Exit(1)
+    rid = run_plan(p, the_plan, run_id=run_id)
     typer.echo(build_report(p, rid), nl=False)
 
 

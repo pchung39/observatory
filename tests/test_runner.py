@@ -131,10 +131,13 @@ def test_a_missing_api_key_records_errors_for_that_deployment(
     data = yaml.safe_load(path.read_text())
     data["deployments"][2] = {"id": "cand-b", "role": "candidate", "provider": "openai_compat",
                               "model": "x/y", "base_url": "https://openrouter.ai/api/v1",
-                              "api_key_env": "OPENROUTER_API_KEY"}
+                              "api_key_env": "OPENROUTER_API_KEY",
+                              "price": {"input_per_mtok": 0.1, "output_per_mtok": 0.3,
+                                        "source": "test", "as_of": "2026-12-20"}}
     path.write_text(yaml.safe_dump(data))
     project = load_project(repo / ".observatory")
-    run_id = run_workload(project, "deployment-lookup", split="dev", run_id="r-test")
+    run_id = run_workload(project, "deployment-lookup", split="dev", run_id="r-test",
+                          budget_usd=1.0)
     trials = [t for t in Store(project.root / "runs" / "observatory.db").trials(run_id)
               if t.deployment_id == "cand-b"]
     assert len(trials) == 9

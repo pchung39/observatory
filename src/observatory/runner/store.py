@@ -43,6 +43,11 @@ class Store:
         except sqlite3.IntegrityError as e:
             raise ValueError(f"run {run.id} already exists") from e
 
+    def update_run(self, run: Run) -> None:
+        with self._db:
+            self._db.execute("UPDATE run SET data = ? WHERE id = ?",
+                             (run.model_dump_json(), run.id))
+
     def get_run(self, run_id: str) -> Run:
         row = self._db.execute("SELECT data FROM run WHERE id = ?", (run_id,)).fetchone()
         if row is None:

@@ -6,12 +6,14 @@ trial row. Budgets, resume and concurrency arrive in milestone 2.
 
 import json
 import secrets
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
 from observatory import __version__
-from observatory.contracts import Case, Deployment, Project, Run, Trial
+from observatory.contracts import Deployment, Project, Run, Trial
+from observatory.plan import Plan, PlanError, build_plan, verify_plan
 
 from .anthropic_compat import AnthropicCompatAdapter
 from .cost import trial_cost
@@ -76,36 +78,47 @@ def _trial_from_events(base: dict, events: list[Event], d: Deployment) -> Trial:
     )
 
 
-def run_workload(project: Project, workload_id: str, *,
-                 split: Literal["dev", "holdout", "all"] = "dev",
-                 deployment_ids: list[str] | None = None, run_id: str | None = None) -> str:
-    workload = project.workload(workload_id)
-    all_cases = project.cases[workload_id].cases
-    in_split = [c for c in all_cases if split == "all" or c.split == split]
-    cases: list[Case] = [c for c in in_split if c.confirmed]
-    deployments = [d for d in project.deployments
-                   if deployment_ids is None or d.id in deployment_ids]
-    run_id = run_id or new_run_id()
+ProviderFactory = Callable[[Deployment, Path], Adapter]
+
+
+def run_plan(project: Project, plan: Plan, *, run_id: str | None = None,
+             provider_factory: ProviderFactory | None = None) -> str:
+    """Run exactly what the plan froze. Refuses if anything changed since it was made."""
+    problems = verify_plan(project, plan)
+    if problems:
+        raise PlanError("the project changed since the plan was made:\n  "
+                        + "\n  ".join(problems))
+    factory = provider_factory or make_provider
+    workload = project.workload(plan.workload)
+    cases = {c.id: c for c in project.cases[plan.workload].cases}
+    deployments = {d.id: d for d in project.deployments}
+    all_in_split = [c for c in project.cases[plan.workload].cases
+                    if plan.split == "all" or c.split == plan.split]
+    run = Run(
+        id=run_id or new_run_id(), workload_id=plan.workload, split=plan.split,
+        deployment_ids=[d.id for d in plan.deployments], case_ids=list(plan.case_ids),
+        skipped_unconfirmed=sum(not c.confirmed for c in all_in_split),
+        created_at=datetime.now(UTC).isoformat(timespec="seconds"),
+        observatory_version=__version__, plan_id=plan.id, repeats=plan.repeats,
+        max_output_tokens=plan.max_output_tokens, budget_usd=plan.budget_usd,
+    )
     runs_dir = project.root / "runs"
     store = Store(runs_dir / "observatory.db")
     try:
-        store.add_run(Run(
-            id=run_id, workload_id=workload_id, split=split,
-            deployment_ids=[d.id for d in deployments], case_ids=[c.id for c in cases],
-            skipped_unconfirmed=len(in_split) - len(cases),
-            created_at=datetime.now(UTC).isoformat(timespec="seconds"),
-            observatory_version=__version__,
-        ))
-        for d in deployments:
+        store.add_run(run)
+        for pd in plan.deployments:
+            d = deployments[pd.id]
             try:
-                provider: Adapter | None = make_provider(d, project.root)
+                provider: Adapter | None = factory(d, project.root)
                 unavailable = None
             except ProviderUnavailable as e:
                 provider, unavailable = None, str(e)
-            for c in cases:
-                request, digest = render(workload, c, d, project.repo)
-                raw = runs_dir / run_id / "raw" / d.id
-                base = {"run_id": run_id, "case_id": c.id, "deployment_id": d.id,
+            for case_id in plan.case_ids:
+                c = cases[case_id]
+                request, digest = render(workload, c, d, project.repo,
+                                         max_tokens=plan.max_output_tokens)
+                raw = runs_dir / run.id / "raw" / d.id
+                base = {"run_id": run.id, "case_id": c.id, "deployment_id": d.id,
                         "input_hash": digest}
                 if provider is None:
                     req_path = _write(raw / f"{c.id}.request.json", json.dumps(
@@ -121,6 +134,19 @@ def run_workload(project: Project, workload_id: str, *,
                 trial.raw_request_path = str(Path(req_path).relative_to(project.root))
                 trial.raw_response_path = str(Path(resp_path).relative_to(project.root))
                 store.add_trial(trial)
+        run.status = "done"
+        store.update_run(run)
     finally:
         store.close()
-    return run_id
+    return run.id
+
+
+def run_workload(project: Project, workload_id: str, *,
+                 split: Literal["dev", "holdout", "all"] = "dev",
+                 deployment_ids: list[str] | None = None, run_id: str | None = None,
+                 budget_usd: float | None = None,
+                 provider_factory: ProviderFactory | None = None) -> str:
+    """Plan and run in one step (no approval: callers that send data must ask first)."""
+    plan = build_plan(project, workload_id, split=split, deployment_ids=deployment_ids,
+                      budget_usd=budget_usd)
+    return run_plan(project, plan, run_id=run_id, provider_factory=provider_factory)

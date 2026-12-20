@@ -181,8 +181,11 @@ def build_report(project: Project, run_id: str) -> str:
     add("")
 
     candidates = [d for d in view.trials if d != project.incumbent.id]
-    pairs = {d: _paired(view, d) for d in candidates}
+    has_incumbent = project.incumbent.id in view.trials
+    pairs = {d: _paired(view, d) for d in candidates} if has_incumbent else {}
     add("Paired with the incumbent (same cases)")
+    if not has_incumbent:
+        add(f"  The incumbent ({project.incumbent.id}) was not in this run: nothing to pair with.")
     for d, p in pairs.items():
         net = f"{p.net:+d}" if p.net else "0"
         add(f"  {d} vs {p.incumbent_id}: fixed {p.fixed} · broken {p.broken} · net {net}"
