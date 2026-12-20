@@ -124,3 +124,8 @@ def test_cli_sync_writes_only_after_approval(tmp_path: Path, monkeypatch) -> Non
     assert not snapshot.exists()
     r = runner.invoke(app, ["catalog", "sync", "--project", str(tmp_path), "--yes"])
     assert r.exit_code == 0 and snapshot.exists()
+
+
+def test_renamed_hugging_face_repos_are_followed() -> None:
+    from observatory.catalog.sync import catalog_client
+    assert catalog_client().follow_redirects is True

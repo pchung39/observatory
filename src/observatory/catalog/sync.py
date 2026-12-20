@@ -33,7 +33,7 @@ VOLATILE = {"uptime_1d", "latency_ms", "throughput_tps", "status_ok", "source", 
 
 
 def catalog_client() -> httpx.Client:
-    return httpx.Client(headers={"user-agent": USER_AGENT}, timeout=30.0)
+    return httpx.Client(headers={"user-agent": USER_AGENT}, timeout=30.0, follow_redirects=True)
 
 
 @dataclass
