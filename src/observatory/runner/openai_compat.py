@@ -141,5 +141,8 @@ def _normalize_usage(u: dict[str, Any]) -> dict[str, Any]:
         v = u.get(key)
         return int(v) if isinstance(v, (int, float)) else None
 
+    details = u.get("completion_tokens_details") or {}
+    reasoning = details.get("reasoning_tokens")
     return {"input_tokens": n("prompt_tokens"), "output_tokens": n("completion_tokens"),
+            "reasoning_tokens": int(reasoning) if isinstance(reasoning, (int, float)) else None,
             "raw": dict(u)}

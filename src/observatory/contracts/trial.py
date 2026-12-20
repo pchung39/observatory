@@ -32,6 +32,7 @@ class Trial(BaseModel):
     server_timing: dict | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    reasoning_tokens: int | None = None  # hidden reasoning, when the provider reports it
     cost_usd: float | None = None  # reported tokens × price
     reserved_usd: float | None = None  # the ceiling held against the budget before sending
     charged_usd: float | None = None  # what the ledger counts once settled
@@ -59,6 +60,7 @@ class Run(BaseModel):
     observatory_version: str
     plan_id: str | None = None
     status: Literal["running", "done", "paused_budget", "interrupted", "uncertain"] = "running"
+    kind: Literal["screen", "probe"] = "screen"
     repeats: int = 1
     max_output_tokens: int = 512
     budget_usd: float | None = None

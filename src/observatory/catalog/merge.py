@@ -87,6 +87,8 @@ def resolve(catalog: Catalog, patches: list[Patch]) -> Resolved:
     # Apply lowest precedence first so the strongest patch is applied last.
     for p in sorted(patches, key=_rank):
         t = p.target
+        if t.model not in models and p.source.kind == "measured":
+            continue  # measured on a model the catalog no longer lists
         if t.model not in models:
             raise MergeError(f"patch on {p.field}: no model {t.model} in the catalog")
         if t.tag is None:

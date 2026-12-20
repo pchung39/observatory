@@ -105,7 +105,8 @@ def profile(project: Project, workload_id: str) -> Profile:
     if db.exists():
         store = Store(db)
         try:
-            runs = [r for r in store.list_runs() if r.workload_id == workload_id]
+            runs = [r for r in store.list_runs()
+                    if r.workload_id == workload_id and r.kind == "screen"]
         finally:
             store.close()
     for run in runs:  # oldest first, so the latest run per model wins

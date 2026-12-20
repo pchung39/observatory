@@ -68,6 +68,7 @@ class Plan(BaseModel):
     deployments: list[PlanDeployment]
     files_sent: list[str]  # file inputs whose contents go into prompts
     warnings: list[str]
+    kind: Literal["screen", "probe"] = "screen"
 
     @property
     def requests(self) -> int:
@@ -99,11 +100,15 @@ def _cases(project: Project, workload_id: str, split: Split):
 
 def build_plan(project: Project, workload_id: str, *, split: Split = "dev",
                deployment_ids: list[str] | None = None, repeats: int = 1,
-               max_output_tokens: int = 512, budget_usd: float | None = None) -> Plan:
+               max_output_tokens: int = 512, budget_usd: float | None = None,
+               case_ids: list[str] | None = None,
+               kind: Literal["screen", "probe"] = "screen") -> Plan:
     workload: Workload = project.workload(workload_id)
     if workload_id not in project.cases:
         raise PlanError(f"no cases file for {workload_id}")
     cases = _cases(project, workload_id, split)
+    if case_ids is not None:
+        cases = [c for c in cases if c.id in case_ids]
     if not cases:
         raise PlanError(f"no confirmed {split} cases for {workload_id}")
     known = {d.id: d for d in project.deployments}
@@ -146,7 +151,7 @@ def build_plan(project: Project, workload_id: str, *, split: Split = "dev",
         max_output_tokens=max_output_tokens, budget_usd=budget_usd,
         case_ids=[c.id for c in cases],
         case_hashes={c.id: case_hash(workload, c, project.repo) for c in cases},
-        workload_hash=_hash(workload), deployments=planned,
+        workload_hash=_hash(workload), deployments=planned, kind=kind,
         files_sent=sorted({f for c in cases for f in c.files.values()}),
         warnings=warnings,
     )
@@ -199,7 +204,8 @@ def verify_plan(project: Project, plan: Plan) -> list[str]:
 
 def describe(plan: Plan, project: Project) -> str:
     """The text a developer reads before approving."""
-    out = [f"Plan {plan.id} · {plan.workload} · {plan.split} split · "
+    what = "probe" if plan.kind == "probe" else f"{plan.split} split"
+    out = [f"Plan {plan.id} · {plan.workload} · {what} · "
            f"{len(plan.case_ids)} cases × {plan.repeats} repeat{'s' * (plan.repeats > 1)}"
            f" · output cap {plan.max_output_tokens} tokens", ""]
     by_id = {x.id: x for x in project.deployments}

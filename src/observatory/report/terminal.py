@@ -14,6 +14,7 @@ from observatory.decisions.paired import Paired, compare
 from observatory.grading import Grade, grade
 from observatory.runner.run import latest_attempts
 from observatory.runner.store import Store
+from observatory.selection.probes import ruled_out
 
 INCOMPLETE_ERROR_SHARE = 0.10  # more errored attempts than this: too few results to judge
 
@@ -137,7 +138,7 @@ def _median(values: list[float | None]) -> float | None:
     return statistics.median(present) if present else None
 
 
-def _row(view: RunView, dep_id: str) -> ScreenRow:
+def _row(view: RunView, dep_id: str, ruled_out: bool = False) -> ScreenRow:
     trials, results = view.trials[dep_id], view.results[dep_id]
     errors = sum(t.status == "error" for t in trials)
     passed = sum(r.grade.outcome == "pass" for r in results.values())
@@ -145,6 +146,8 @@ def _row(view: RunView, dep_id: str) -> ScreenRow:
     total_cost = sum(costs) if costs else None
     if dep_id == view.project.incumbent.id:
         status: Status = "baseline"
+    elif ruled_out:
+        status = "rule_out"
     elif trials and errors / len(trials) > INCOMPLETE_ERROR_SHARE:
         status = "incomplete"
     elif any(r.unstable for r in results.values()):
@@ -163,7 +166,8 @@ def _row(view: RunView, dep_id: str) -> ScreenRow:
 
 def screen(project: Project, run_id: str) -> dict[str, ScreenRow]:
     view = _load(project, run_id)
-    return {d: _row(view, d) for d in view.trials}
+    out = ruled_out(project)
+    return {d: _row(view, d, d in out) for d in view.trials}
 
 
 def _paired(view: RunView, dep_id: str) -> Paired:
@@ -292,9 +296,12 @@ class Report:
                    and cell_kind(self.view.results[dep_id][c.case_id]) == "format")
 
 
-def _takeaway(view: RunView, row: ScreenRow, pair: Paired | None, split: str, dep: str) -> str:
+def _takeaway(view: RunView, row: ScreenRow, pair: Paired | None, split: str, dep: str,
+              probe_problems: list[str] | None = None) -> str:
     if not view.trials[dep]:
         return "No results yet."
+    if row.status == "rule_out":
+        return "Ruled out by its probe: " + "; ".join(probe_problems or ["see the probe run"]) + "."
     if row.status == "incomplete":
         return "Too many calls failed to judge it. Rerun before reading anything into this."
     if row.status == "retest":
@@ -334,7 +341,8 @@ def build(project: Project, run_id: str) -> Report:
         spent = store.spent(run_id)
     finally:
         store.close()
-    rows = {d: _row(view, d) for d in view.trials}
+    probe_failures = ruled_out(project)
+    rows = {d: _row(view, d, d in probe_failures) for d in view.trials}
     offline = all(d.provider == "offline" for d in project.deployments
                   if d.id in run.deployment_ids)
     inc = project.incumbent.id
@@ -347,7 +355,8 @@ def build(project: Project, run_id: str) -> Report:
         sent=len({(t.case_id, t.deployment_id, t.repetition)
                   for ts in view.trials.values() for t in ts}),
         spent_usd=0.0 if offline else spent, incumbent=inc, candidates=candidates, pairs=pairs,
-        takeaways={d: _takeaway(view, rows[d], pairs.get(d), run.split, d) for d in candidates},
+        takeaways={d: _takeaway(view, rows[d], pairs.get(d), run.split, d,
+                                probe_failures.get(d)) for d in candidates},
         next_steps={d: _next_steps(view, rows[d], d) for d in candidates})
 
 

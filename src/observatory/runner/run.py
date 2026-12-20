@@ -84,6 +84,7 @@ def _trial_from_events(base: dict, events: list[Event], d: Deployment) -> Trial:
         server_timing=server,
         input_tokens=in_tok,
         output_tokens=out_tok,
+        reasoning_tokens=usage.get("reasoning_tokens"),
         cost_usd=trial_cost(d, in_tok, out_tok),
     )
 
@@ -275,7 +276,7 @@ def run_plan(project: Project, plan: Plan, *, run_id: str | None = None,
         skipped_unconfirmed=sum(not c.confirmed for c in all_in_split),
         created_at=datetime.now(UTC).isoformat(timespec="seconds"),
         observatory_version=__version__, plan_id=plan.id, repeats=plan.repeats,
-        max_output_tokens=plan.max_output_tokens, budget_usd=plan.budget_usd,
+        max_output_tokens=plan.max_output_tokens, budget_usd=plan.budget_usd, kind=plan.kind,
     )
     store = Store(project.root / "runs" / "observatory.db")
     try:
