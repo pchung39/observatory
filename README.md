@@ -154,17 +154,17 @@ See [`examples/support-logs/`](examples/support-logs/) for a complete set.
 
 ## Status and roadmap
 
-This is early. **Milestones 1 and 2 are done**: the golden example, deterministic grading,
-paired comparison, the report, and real inference through OpenAI- and Anthropic-compatible
-APIs with plans, approval, budget caps, retries and resume. **Milestone 3 is built and
-waiting for its live run**: the catalog, `candidates`, pinning and probes.
+This is early. **Milestones 1–3 are done**: the golden example, deterministic grading,
+paired comparison, the report; real inference through OpenAI- and Anthropic-compatible
+APIs with plans, approval, budget caps, retries and resume; and model selection with a
+sourced catalog, `candidates`, pinning and probes.
 
 | # | Milestone | |
 | --- | --- | --- |
 | 1 | Golden example, offline | ✅ |
 | 2 | Real inference: hosted providers, budget caps, resume | ✅ |
-| 3 | Model selection: a sourced open-weight catalog and `candidates` | live run next |
-| 4 | Investigations: position, distractor and retrieval tests | |
+| 3 | Model selection: a sourced open-weight catalog and `candidates` | ✅ |
+| 4 | Investigations: position, distractor and retrieval tests | next |
 | 5 | Recommendation: holdout runs, confidence intervals, four dispositions | |
 | 6 | The skill: from "investigate my app" to a decision in your coding agent | |
 | 7 | Pilots and private alpha | |

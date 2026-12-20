@@ -1,6 +1,6 @@
 # Milestone 3 · Model selection
 
-Status: tasks 1–10 done 2026-12-20; task 11 (live run) next · SPEC §11, milestone 3
+Status: done 2026-12-20 · SPEC §11, milestone 3
 
 **Done when** given a workload and constraints, Observatory proposes three pinned,
 probed candidates with sourced reasons, or explains the shortfall.
@@ -41,6 +41,12 @@ probed candidates with sourced reasons, or explains the shortfall.
 | 9 | Probes: strict JSON, tools, a near-longest input, served host and precision; failures rule out | Mocked HTTP; a failed probe gives Rule out with the reason |
 | 10 | `observatory candidates` (and `--add` after confirmation) | CLI output on a fixed snapshot |
 | 11 | Live: sync, pick, probe, and screen three against Claude Sonnet 5.5 | The milestone's done-when |
+
+Live run (2026-12-20): sync, then three picks (DeepSeek V4.1 Flash 1214 on Pareto
+Inference, Mistral Small 3.2 on DeepInfra, Ling 3.0 Flash on Ant Digital, all fp8), all
+three probes passed, then a screen against Claude Sonnet 5.5 for $0.0093. Every candidate
+call was served by its pinned host with no reasoning tokens. Schema-enforced JSON took
+Mistral from 0/9 to 8/9. All four scored 8/9 with different misses.
 
 Notes from building it:
 - Model-card scores are almost never machine-readable on Hugging Face, so the
