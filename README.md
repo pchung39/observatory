@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/icon.svg" width="120" height="120" alt="Observatory icon: an observatory dome casts a beam to a star that forks into amber (frontier) and teal (open-weight)">
+  <img src="docs/assets/observatory-icon.svg" width="120" height="120" alt="Observatory icon: an observatory dome casts a beam to a star that forks into amber (frontier) and teal (open-weight)">
 </p>
 
 <h1 align="center">Observatory</h1>
