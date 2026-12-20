@@ -178,6 +178,41 @@ def probe(
 
 
 @app.command()
+def verify(
+    run: Annotated[str, typer.Option("--run", help="The screen run the finalists come from.")],
+    finalist: Annotated[list[str], typer.Option(
+        help="Deployment id to verify; repeat for more.")],
+    project: ProjectOpt = Path("."),
+    budget_usd: Annotated[float | None, typer.Option(
+        help="Spend cap. Required for real providers.")] = None,
+    yes: Annotated[bool, typer.Option("--yes", help="Approve without asking.")] = False,
+    view: ViewOpt = "auto",
+) -> None:
+    """Run finalists and the current model on the untouched holdout, then recommend.
+
+    Needs acceptance criteria in workloads.yaml, set before the holdout is seen.
+    """
+    from observatory.decisions.verify import Finalist, build_verify_plan
+
+    p = _project(project)
+    try:
+        the_plan = build_verify_plan(p, run, [Finalist(deployment_id=f) for f in finalist],
+                                     budget_usd=budget_usd)
+    except (PlanError, ContractError) as e:
+        typer.echo(f"error: {e}", err=True)
+        raise typer.Exit(2) from e
+    write_plan(p, the_plan)
+    _approve(p, the_plan, yes)
+    rid = new_run_id()
+    try:
+        run_plan(p, the_plan, run_id=rid)
+    except KeyboardInterrupt:
+        typer.echo(f"\nInterrupted. Continue with: observatory resume {rid} --project {p.repo}")
+        raise typer.Exit(130) from None
+    _print_report(p, rid, view)
+
+
+@app.command()
 def resume(
     run_id: str,
     project: ProjectOpt = Path("."),
