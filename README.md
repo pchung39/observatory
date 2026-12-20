@@ -184,7 +184,7 @@ sourced catalog, `candidates`, pinning and probes.
 | 2 | Real inference: hosted providers, budget caps, resume | ✅ |
 | 3 | Model selection: a sourced open-weight catalog and `candidates` | ✅ |
 | 4 | Investigations: position, distractor and retrieval tests | before pilots |
-| 5 | Recommendation: holdout runs, confidence intervals, four dispositions | live run next |
+| 5 | Recommendation: holdout runs, confidence intervals, four dispositions | done |
 | 6 | The skill: from "investigate my app" to a decision in your coding agent | |
 | 7 | Pilots and private alpha | |
 
