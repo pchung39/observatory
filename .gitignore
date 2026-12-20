@@ -4,4 +4,4 @@ __pycache__/
 runs/
 .ruff_cache/
 .pytest_cache/
-.observatory/runs/
+**/.observatory/runs/
