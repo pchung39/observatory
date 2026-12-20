@@ -78,3 +78,76 @@ def test_add_twice_does_not_duplicate(repo: Path) -> None:
     assert "already in deployments.yaml" in r.output
     data = yaml.safe_load((repo / ".observatory" / "deployments.yaml").read_text())
     assert len(data["deployments"]) == 6
+
+
+LIVE_DEPLOYMENTS = """version: 1
+# Live run through OpenRouter.
+deployments:
+  - id: sonnet
+    name: Claude Sonnet 5.5
+    role: incumbent
+    provider: openai_compat
+    model: anthropic/claude-sonnet-5.5
+    base_url: https://openrouter.ai/api/v1
+    api_key_env: OPENROUTER_API_KEY
+    price: {input_per_mtok: 2.0, output_per_mtok: 10.0,
+            source: "https://openrouter.ai/api/v1/models", as_of: 2026-12-20}
+  - id: old-candidate
+    role: candidate
+    provider: openai_compat
+    model: x/y
+    base_url: https://openrouter.ai/api/v1
+    api_key_env: OPENROUTER_API_KEY
+"""
+
+
+@pytest.fixture
+def live(repo: Path) -> Path:
+    (repo / ".observatory" / "deployments.yaml").write_text(LIVE_DEPLOYMENTS)
+    return repo
+
+
+def test_add_offers_the_current_model_the_same_json_settings(live: Path) -> None:
+    r = candidates(live, "--add", input="y\ny\n")
+    assert r.exit_code == 0, r.output
+    assert "Also give Claude Sonnet 5.5 (current) the same schema-enforced JSON" in r.output
+    sonnet = load_project(live / ".observatory").incumbent
+    rf = sonnet.params["response_format"]
+    assert rf["json_schema"]["strict"] is True
+    assert sonnet.params["provider"] == {"require_parameters": True}
+    text = (live / ".observatory" / "deployments.yaml").read_text()
+    assert "# Live run through OpenRouter." in text
+    assert "Your app does not send this yet" in text
+    assert "--deployment sonnet" in r.output  # the probe checks the current model too
+
+
+def test_declining_the_current_model_change_leaves_it_alone(live: Path) -> None:
+    r = candidates(live, "--add", input="y\nn\n")
+    assert r.exit_code == 0, r.output
+    assert load_project(live / ".observatory").incumbent.params == {}
+    assert "--deployment sonnet" not in r.output
+
+
+def test_the_offer_is_made_once(live: Path) -> None:
+    candidates(live, "--add", "--yes")
+    r = candidates(live, "--add", "--yes")
+    assert "Also give" not in r.output
+
+
+def test_existing_params_are_not_merged_by_hand(live: Path) -> None:
+    path = live / ".observatory" / "deployments.yaml"
+    path.write_text(LIVE_DEPLOYMENTS.replace(
+        "    api_key_env: OPENROUTER_API_KEY\n    price",
+        "    api_key_env: OPENROUTER_API_KEY\n    params: {temperature: 0}\n    price", 1))
+    r = candidates(live, "--add", "--yes")
+    assert r.exit_code == 0, r.output
+    assert "add these lines to sonnet's params yourself" in r.output
+    assert load_project(live / ".observatory").incumbent.params == {"temperature": 0}
+
+
+def test_declining_the_picks_still_offers_the_current_model_change(live: Path) -> None:
+    r = candidates(live, "--add", input="n\ny\n")
+    assert r.exit_code == 0, r.output
+    project = load_project(live / ".observatory")
+    assert "response_format" in project.incumbent.params
+    assert not [d for d in project.deployments if d.host]

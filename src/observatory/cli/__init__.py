@@ -280,7 +280,7 @@ def candidates(
         resolve,
         staleness,
     )
-    from observatory.selection.deploy import deployment_for
+    from observatory.selection.deploy import add_params, current_model_params, deployment_for
     from observatory.selection.eligibility import eligible
     from observatory.selection.picks import choose
     from observatory.selection.probes import case_schema
@@ -318,34 +318,66 @@ def candidates(
             typer.echo(f"{d.id} is already in deployments.yaml; not added again.")
             continue
         new.append((pick, d))
-    if not new:
-        return
-    if not yes and not typer.confirm(
+    probe_ids: list[str] = []
+    declined = False
+    if new and not yes and not typer.confirm(
             f"Add {len(new)} pinned deployment{'s' if len(new) != 1 else ''} "
             f"({', '.join(d.id for _, d in new)}) to {path}?", default=False):
+        declined, new = True, []
+    if new:
+        probe_ids = [d.id for _, d in new]
+        block = [f"  # Added by `observatory candidates` on {now.date()} for {workload}."]
+        for pick, d in new:
+            block.append(f"  # {pick.role}: {pick.reasons[0]}")
+            item = yaml.safe_dump([d.model_dump(mode="json", exclude_none=True,
+                                                exclude_defaults=True) | {"role": d.role}],
+                                  sort_keys=False, width=100)
+            block += ["  " + line for line in item.splitlines()]
+        before = path.read_text()
+        _write_deployments(p, path, before.rstrip("\n") + "\n" + "\n".join(block) + "\n",
+                           before)
+        typer.echo(f"Added {len(new)} to {path}.")
+
+    current = p.incumbent
+    if (schema is not None and prof.needs_schema and current.provider == "openai_compat"
+            and "response_format" not in current.params):
+        params = current_model_params(schema)
+        before = path.read_text()
+        updated = add_params(before, current.id, params)
+        if updated is None:
+            snippet = yaml.safe_dump({"params": params}, sort_keys=False, width=100)
+            typer.echo(f"The candidates send schema-enforced JSON and {current.display_name} "
+                       "(current) does not. For a like-for-like comparison, add these lines "
+                       f"to {current.id}'s params yourself:\n{snippet}")
+        elif yes or typer.confirm(
+                f"Also give {current.display_name} (current) the same schema-enforced JSON, "
+                "so the comparison is like for like?", default=False):
+            _write_deployments(p, path, updated, before)
+            typer.echo(f"Gave {current.id} schema-enforced JSON. Your app does not send it "
+                       "yet: add it there too if you keep this model.")
+            probe_ids.insert(0, current.id)
+        else:
+            declined = True
+    if declined and not probe_ids:
         typer.echo("Nothing was written.")
         raise typer.Exit(1)
-    before = path.read_text()
-    block = [f"  # Added by `observatory candidates` on {now.date()} for {workload}."]
-    for pick, d in new:
-        block.append(f"  # {pick.role}: {pick.reasons[0]}")
-        item = yaml.safe_dump([d.model_dump(mode="json", exclude_none=True,
-                                            exclude_defaults=True) | {"role": d.role}],
-                              sort_keys=False, width=100)
-        block += ["  " + line for line in item.splitlines()]
-    path.write_text(before.rstrip("\n") + "\n" + "\n".join(block) + "\n")
+    if probe_ids:
+        ids = " ".join(f"--deployment {i}" for i in probe_ids)
+        typer.echo(f"Next, check each one does what it says (a few cents): "
+                   f"observatory probe --workload {workload} {ids} --budget-usd 0.05 "
+                   f"--project {p.repo}")
+
+
+def _write_deployments(p: Project, path: Path, text: str, before: str) -> None:
+    """Write deployments.yaml; restore it if the result does not load."""
+    path.write_text(text)
     try:
         load_project(p.root)
     except ContractError as e:
         path.write_text(before)
-        typer.echo(f"error: could not add the deployments ({e}); the file is unchanged.",
+        typer.echo(f"error: could not update deployments.yaml ({e}); the file is unchanged.",
                    err=True)
         raise typer.Exit(2) from e
-    typer.echo(f"Added {len(new)} to {path}.")
-    ids = " ".join(f"--deployment {d.id}" for _, d in new)
-    typer.echo(f"Next, check each host does what it says (a few cents): "
-               f"observatory probe --workload {workload} {ids} --budget-usd 0.05 "
-               f"--project {p.repo}")
 
 
 catalog_app = typer.Typer(help="The open-weight model catalog: sync it, inspect it.",
