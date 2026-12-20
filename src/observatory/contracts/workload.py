@@ -49,6 +49,27 @@ class Constraints(Strict):
     max_output_per_mtok: float | None = None
 
 
+class Acceptance(Strict):
+    """The bar a switch must clear, agreed before any holdout result is seen (SPEC §7)."""
+
+    min_quality: float = Field(ge=0, le=1)  # pass rate on the holdout
+    max_loss: float = Field(ge=0, le=1)  # how much worse than the current model, at most
+    max_critical_rate: float = Field(ge=0, le=1)  # upper bound on critical failures
+    max_p95_ms: float | None = Field(default=None, gt=0)  # client total time, sequential
+    goal: Literal["cost", "latency", "quality"]  # what a switch must improve
+    min_improvement: float = Field(default=0.0, ge=0)  # by at least this share
+    confidence: float = Field(default=0.95, gt=0.5, lt=1)
+
+
+class Route(Strict):
+    """A hybrid rule: send matching requests to one candidate, the rest to the current
+    model. It may use only request inputs, which the app has before any answer."""
+
+    name: str
+    send_to: str  # a candidate deployment id
+    when: dict[str, list[str]] = Field(min_length=1)  # input name → values that match
+
+
 class Workload(Strict):
     id: str
     description: str
@@ -59,6 +80,8 @@ class Workload(Strict):
     traffic: Traffic | None = None
     critical_errors: list[str] = Field(default_factory=list)  # error categories that block a switch
     constraints: Constraints = Constraints()
+    acceptance: Acceptance | None = None  # verify refuses to run without it
+    hybrid: list[Route] = Field(default_factory=list)
 
 
 class WorkloadsFile(Strict):
