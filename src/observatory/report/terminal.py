@@ -178,6 +178,10 @@ def _paired(view: RunView, dep_id: str) -> Paired:
                    critical_errors=set(w.critical_errors))
 
 
+load_view = _load  # public names for decisions.measures
+paired_for = _paired
+
+
 def _v(value: Any) -> str:
     return "null" if value is None else repr(value)
 
