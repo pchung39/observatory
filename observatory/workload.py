@@ -81,6 +81,8 @@ def classify_type(tool_counts: dict[str, int]) -> tuple[TaskType, str]:
 class SessionProfile:
     session_id: str
     started_at: str | None
+    first_prompt: str | None
+    source: str
     main_turns: int
     sidechain_turns: int
     length_bucket: Length
@@ -188,7 +190,10 @@ def analyze_workload(
     candidates: dict[str, Price] | None = None,
     config: WorkloadConfig | None = None,
     since: str | None = None,
+    source: str | None = None,
 ) -> Workload:
+    """`source`: None or "captures" for everything, else an exact capture source
+    such as "import:claude-code" or "proxy"."""
     config = config or WorkloadConfig()
     candidates = candidates or {}
     profiles: list[SessionProfile] = []
@@ -210,6 +215,8 @@ def analyze_workload(
         return by_area[name]
 
     for s in store.list_sessions(since=since):
+        if source not in (None, "captures") and s.source != source:
+            continue
         if not s.cwd or repo_map.area_of(s.cwd) == OUTSIDE:
             excluded += 1
             continue
@@ -261,6 +268,8 @@ def analyze_workload(
             SessionProfile(
                 session_id=s.session_id,
                 started_at=s.started_at,
+                first_prompt=s.first_prompt,
+                source=s.source,
                 main_turns=len(main),
                 sidechain_turns=len(turns) - len(main),
                 length_bucket=length,
@@ -278,8 +287,12 @@ def analyze_workload(
     for cid, e in est.items():
         e.saving_usd = total - e.cost_usd
         e.saving_share = e.saving_usd / total if total else None
+        price = candidates[cid]
+        # Falling back to the input rate only distorts the estimate if that rate is > 0.
         e.cache_priced_as_input = (
-            candidates[cid].cache_read_per_mtok is None and tokens["cache_read"] > 0
+            price.cache_read_per_mtok is None
+            and price.input_per_mtok > 0
+            and tokens["cache_read"] > 0
         )
     for sg in seg.values():
         sg.testable = sg.sessions >= config.min_sessions

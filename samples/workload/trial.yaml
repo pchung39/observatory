@@ -1,0 +1,43 @@
+# Workload trial for this repository (stage 0: no model runs).
+#
+#   observatory import claude-code --since 30d
+#   observatory workload samples/workload/trial.yaml
+#
+# Prices are USD per million tokens. The baseline price matches the screen
+# sample. Candidate prices below are EXAMPLES, not quotes: replace them with
+# your provider's current price list, including cache prices. Agent work is
+# mostly cached input, so the cache price decides the estimate.
+name: observatory-workload
+workload:
+  source: captures           # captures | import:claude-code | proxy
+  since: 30d
+  buckets: {short: 10, medium: 40}
+areas:
+  root: ../..                # this repo, relative to this file
+  depth: 1
+  min_evidence: {turns: 30, sessions: 5}
+bar:
+  parity_margin: 0.05
+  cost_per_task_max: 0.5
+  wall_clock_max: 1.5
+setups:
+  - id: baseline
+    api: anthropic
+    base_url: https://api.anthropic.com
+    model: claude-opus-5-5
+    price: {input_per_mtok: 4, output_per_mtok: 20, cache_read_per_mtok: 0.2, cache_write_per_mtok: 5}
+  - id: hosted-open-example
+    api: anthropic
+    base_url: https://example.invalid      # replace with a real endpoint
+    model: example-open-weight-model
+    price: {input_per_mtok: 0.6, output_per_mtok: 2.4, cache_read_per_mtok: 0.06}  # EXAMPLE
+  - id: hosted-open-no-cache-price
+    api: anthropic
+    base_url: https://example.invalid
+    model: example-open-weight-model
+    price: {input_per_mtok: 0.6, output_per_mtok: 2.4}  # EXAMPLE; shows the cache warning
+  - id: laptop
+    api: anthropic
+    base_url: http://localhost:11434
+    model: qwen3:4b
+    price: {input_per_mtok: 0, output_per_mtok: 0}  # no per-token price; hardware not counted

@@ -257,3 +257,11 @@ def test_cache_priced_at_input_rate_is_flagged(store, repo) -> None:
     assert w.candidates["no-cache-price"].cache_priced_as_input
     assert not w.candidates["with-cache"].cache_priced_as_input
     assert w.candidates["with-cache"].cost_usd == pytest.approx(0.06)
+
+
+def test_free_candidate_is_not_flagged_for_cache_price(store, repo) -> None:
+    r = str(repo)
+    cached = {"input_tokens": 0, "cache_read_input_tokens": 1_000_000, "output_tokens": 0}
+    add(store, "s1", r, [turn("s1", 0, [edit(f"{r}/api/routes.py")], usage=cached)])
+    w = analyze(store, repo, candidates={"laptop": FREE})
+    assert not w.candidates["laptop"].cache_priced_as_input

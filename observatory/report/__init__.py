@@ -38,6 +38,13 @@ def _money(v: float | None) -> str:
     return f"${v:.4f}" if v < 1 else f"${v:,.2f}"
 
 
+def _usd(v: float | None) -> str:
+    """Workload amounts: cents, except sub-cent values."""
+    if v is None:
+        return "-"
+    return f"${v:,.2f}" if v == 0 or abs(v) >= 0.01 else f"${v:.4f}"
+
+
 def _ratio(v: float | None) -> str:
     return "-" if v is None else f"{v:.2f}x"
 
@@ -46,7 +53,7 @@ def _env() -> Environment:
     env = Environment(loader=FileSystemLoader(_TEMPLATES),
                       autoescape=select_autoescape(["html", "j2"]),
                       trim_blocks=True, lstrip_blocks=True)
-    env.filters.update(ms=_ms, pct=_pct, pts=_pts, money=_money, ratio=_ratio,
+    env.filters.update(ms=_ms, pct=_pct, pts=_pts, money=_money, usd=_usd, ratio=_ratio,
                        tojson_pretty=lambda v: json.dumps(v, indent=None, sort_keys=True))
     return env
 

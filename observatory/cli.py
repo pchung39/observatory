@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -15,12 +16,15 @@ from observatory.adapters.base import Adapter
 from observatory.adapters.openai_compat import OpenAICompatAdapter
 from observatory.areas import AreasConfig, build_repo_map, suggestions_yaml
 from observatory.capture import CaptureStore
-from observatory.importers.claude_code import import_claude_code, parse_since
+from observatory.importers.claude_code import import_claude_code, iso, parse_since
 from observatory.report import latest_run_id, render_report
+from observatory.report.workload import render_workload_report
 from observatory.runners.request import AttemptInfo, run_request_trial
 from observatory.store import Store
 from observatory.summary import summarize
 from observatory.trial import Settings, Setup, TrialError, load_trial
+from observatory.workload import analyze_workload
+from observatory.workload_trial import load_workload_trial
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
@@ -75,6 +79,13 @@ def _print_attempt(a: AttemptInfo) -> None:
 
 def _money(v: float | None) -> str:
     return "-" if v is None else f"${v:.4f}"
+
+
+def _usd(v: float | None) -> str:
+    """Workload amounts: cents, except sub-cent values."""
+    if v is None:
+        return "-"
+    return f"${v:,.2f}" if v == 0 or abs(v) >= 0.01 else f"${v:.4f}"
 
 
 def _summary(store: Store, run_id: str) -> None:
@@ -239,3 +250,75 @@ def map_(
         typer.echo(suggestions_yaml(m.suggestions))
     else:
         typer.echo("\nno risk flags suggested")
+
+
+@app.command()
+def workload(
+    trial_path: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="trial.yaml")],
+    runs_dir: Annotated[Path, typer.Option(help="Where the report goes.")] = Path("runs"),
+    prompts: Annotated[
+        bool, typer.Option("--prompts/--no-prompts", help="Show first prompts in the report.")
+    ] = True,
+) -> None:
+    """Stage 0: where your captured work's spend goes, and what candidates would cost.
+    No model runs; nothing is sent anywhere."""
+    try:
+        trial = load_workload_trial(trial_path)
+    except TrialError as e:
+        typer.echo(f"error: {e}", err=True)
+        raise typer.Exit(2) from e
+    repo_map = build_repo_map(trial.repo_root, trial.areas)
+    store = CaptureStore()
+    try:
+        cutoff = iso(datetime.now(UTC) - parse_since(trial.workload.since))
+        w = analyze_workload(
+            store, repo_map, trial.baseline_price, trial.candidate_prices(),
+            trial.workload_config(), since=cutoff, source=trial.workload.source,
+        )
+    finally:
+        store.close()
+    out = render_workload_report(
+        trial, w, repo_map, runs_dir / trial.name / "workload.html", include_prompts=prompts
+    )
+
+    typer.echo(f"workload: {trial.name} · last {trial.workload.since} · repo {repo_map.root}")
+    if not w.sessions:
+        typer.echo("no captured sessions for this repo yet. Run `observatory import claude-code`"
+                   " (or `observatory record -- claude`), then run this again.")
+        if w.excluded_other_repos:
+            typer.echo(f"({w.excluded_other_repos} captured sessions are from other repos)")
+        typer.echo(f"report: {out}")
+        return
+    typer.echo(
+        f"{len(w.sessions)} session{'' if len(w.sessions) == 1 else 's'}, "
+        f"{w.total_turns} API calls · "
+        f"API-equivalent spend {_usd(w.total_spend_usd)} at {trial.baseline_id} list prices"
+    )
+    typer.echo("(subscription users don't pay per token; read this as the value of the work)")
+    if w.cache_read_share is not None:
+        typer.echo(f"cache reads are {w.cache_read_share:.0%} of input tokens")
+
+    typer.echo("\nwhere the spend goes:")
+    for a in sorted(w.by_area.values(), key=lambda a: -a.spend_usd)[:12]:
+        share = a.spend_usd / w.total_spend_usd if w.total_spend_usd else 0
+        flags = " ".join(f for f in ("risk" if a.risk else "", "tests" if a.has_tests else "") if f)
+        typer.echo(f"  {a.name:<28} {_usd(a.spend_usd):>10}  {share:>4.0%}  {flags}")
+
+    typer.echo("\ncandidates, if quality held:")
+    for c in sorted(w.candidates.values(), key=lambda c: -(c.saving_share or -9)):
+        note = "  ! no cache price: cached input billed at full input rate" \
+            if c.cache_priced_as_input else ""
+        share = "-" if c.saving_share is None else f"{c.saving_share:+.0%}"
+        typer.echo(f"  {c.setup_id:<28} {_usd(c.cost_usd):>10}  saving {share}{note}")
+    for sid in trial.unpriced_candidates():
+        typer.echo(f"  {sid:<28} {'-':>10}  unpriced (add a price to estimate)")
+
+    o = w.outlook
+    typer.echo(
+        f"\noutlook (not a verdict): tested low-risk {o.tested_low_risk_share:.0%} · "
+        f"risk-flagged {o.risk_share:.0%} · untested {o.untested_share:.0%} · "
+        f"not one area {o.unattributed_share:.0%}"
+    )
+    if w.unpriced_turns:
+        typer.echo(f"{w.unpriced_turns} API calls had no usage data (unpriced, not free)")
+    typer.echo(f"report: {out}")
