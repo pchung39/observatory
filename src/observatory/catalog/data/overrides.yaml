@@ -1,0 +1,4 @@
+version: 1
+# Verified corrections shipped with Observatory. Each needs who verified it and when.
+# Projects add their own in .observatory/catalog/overrides.yaml.
+patches: []

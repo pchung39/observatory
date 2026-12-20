@@ -159,15 +159,23 @@ class LicenseRule(Strict):
     url: str  # where the terms are published
     note: str | None = None  # e.g. "over 700M monthly users need a separate licence"
     aliases: list[str] = Field(default_factory=list)
+    reviewed: bool = False  # true once a person has read the terms and confirmed this rule
 
 
 class LicensesFile(Strict):
     version: Literal[1]
     licenses: list[LicenseRule]
 
+    def lookup(self, license_id: str | None) -> LicenseRule | None:
+        if not license_id:
+            return None
+        wanted = license_id.lower()
+        return next((r for r in self.licenses
+                     if wanted in (r.id.lower(), *(a.lower() for a in r.aliases))), None)
+
     @model_validator(mode="after")
     def _unique(self) -> "LicensesFile":
-        names = [n for r in self.licenses for n in (r.id, *r.aliases)]
+        names = [n.lower() for r in self.licenses for n in (r.id, *r.aliases)]
         dupes = sorted({n for n in names if names.count(n) > 1})
         if dupes:
             raise ValueError(f"duplicate license ids or aliases: {dupes}")
