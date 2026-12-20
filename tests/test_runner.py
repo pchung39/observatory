@@ -122,3 +122,33 @@ def test_cost_is_none_when_unpriced_or_tokens_missing() -> None:
     assert trial_cost(priced, 1_000_000, 500_000) == pytest.approx(3.0)
     assert trial_cost(priced, None, 10) is None
     assert trial_cost(unpriced, 10, 10) is None
+
+
+def test_a_missing_api_key_records_errors_for_that_deployment(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    path = repo / ".observatory" / "deployments.yaml"
+    data = yaml.safe_load(path.read_text())
+    data["deployments"][2] = {"id": "cand-b", "role": "candidate", "provider": "openai_compat",
+                              "model": "x/y", "base_url": "https://openrouter.ai/api/v1",
+                              "api_key_env": "OPENROUTER_API_KEY"}
+    path.write_text(yaml.safe_dump(data))
+    project = load_project(repo / ".observatory")
+    run_id = run_workload(project, "deployment-lookup", split="dev", run_id="r-test")
+    trials = [t for t in Store(project.root / "runs" / "observatory.db").trials(run_id)
+              if t.deployment_id == "cand-b"]
+    assert len(trials) == 9
+    assert all(t.status == "error" and "OPENROUTER_API_KEY is not set" in t.error
+               for t in trials)
+
+
+def test_served_model_is_kept_on_the_trial() -> None:
+    from observatory.runner.events import Event
+    from observatory.runner.run import _trial_from_events
+
+    d = Deployment(id="d", role="candidate", provider="offline", model="m", script="s")
+    events = [Event("sent", 0), Event("first_content", 10),
+              Event("done", 20, {"text": "x", "served_model": "qwen/qwen3",
+                                 "served_provider": "Together"})]
+    t = _trial_from_events({"run_id": "r", "case_id": "c", "deployment_id": "d"}, events, d)
+    assert (t.served_model, t.served_provider) == ("qwen/qwen3", "Together")

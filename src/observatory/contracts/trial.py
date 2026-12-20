@@ -17,6 +17,8 @@ class Trial(BaseModel):
     status: Literal["ok", "error"]
     error: str | None = None
     output_text: str | None = None  # the full answer text; None when the attempt failed
+    served_model: str | None = None  # what the server says it ran; None if not reported
+    served_provider: str | None = None  # e.g. the host OpenRouter routed to
     input_hash: str | None = None  # sha256 of the rendered request
     # client timings, from time.perf_counter_ns(); missing stays None, never 0
     first_byte_ms: float | None = None

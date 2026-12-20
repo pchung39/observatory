@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
@@ -16,6 +17,20 @@ EventKind = Literal[
     "done",  # stream finished normally
     "error",  # stream failed; data["message"] says why
 ]
+
+
+class MissingKey(Exception):
+    """A deployment names an API-key environment variable that is not set."""
+
+
+def read_key(env_name: str | None) -> str | None:
+    """Return the key from the named environment variable, or fail loudly if it is unset."""
+    if not env_name:
+        return None
+    key = os.environ.get(env_name)
+    if not key:
+        raise MissingKey(f"environment variable {env_name} is not set")
+    return key
 
 
 @dataclass(frozen=True)

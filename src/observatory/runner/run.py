@@ -13,9 +13,11 @@ from typing import Literal
 from observatory import __version__
 from observatory.contracts import Case, Deployment, Project, Run, Trial
 
+from .anthropic_compat import AnthropicCompatAdapter
 from .cost import trial_cost
-from .events import Adapter, Event
+from .events import Adapter, Event, MissingKey
 from .offline import OfflineProvider, load_script
+from .openai_compat import OpenAICompatAdapter
 from .render import render
 from .store import Store
 from .timing import from_events
@@ -32,7 +34,12 @@ def make_provider(d: Deployment, root: Path) -> Adapter:
             return OfflineProvider(load_script(path))
         except (OSError, ValueError) as e:
             raise ProviderUnavailable(f"cannot load offline script {d.script}: {e}") from e
-    raise ProviderUnavailable(f"provider {d.provider} is not available yet (milestone 2)")
+    try:
+        if d.provider == "openai_compat":
+            return OpenAICompatAdapter(base_url=d.base_url or "", api_key_env=d.api_key_env)
+        return AnthropicCompatAdapter(base_url=d.base_url or "", api_key_env=d.api_key_env)
+    except MissingKey as e:
+        raise ProviderUnavailable(f"{d.id}: {e}") from e
 
 
 def new_run_id() -> str:
@@ -57,6 +64,8 @@ def _trial_from_events(base: dict, events: list[Event], d: Deployment) -> Trial:
         status="ok" if ok else "error",
         error=None if ok else str(end.data.get("message", "unknown error")),
         output_text=end.data.get("text") if ok else None,
+        served_model=end.data.get("served_model"),
+        served_provider=end.data.get("served_provider"),
         first_byte_ms=t.first_byte_ms,
         first_content_ms=t.first_content_ms,
         total_ms=t.total_ms,
