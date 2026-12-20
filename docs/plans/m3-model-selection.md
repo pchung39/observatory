@@ -1,6 +1,6 @@
 # Milestone 3 · Model selection
 
-Status: approved 2026-12-20 · SPEC §11, milestone 3
+Status: tasks 1–10 done 2026-12-20; task 11 (live run) next · SPEC §11, milestone 3
 
 **Done when** given a workload and constraints, Observatory proposes three pinned,
 probed candidates with sourced reasons, or explains the shortfall.
@@ -41,6 +41,16 @@ probed candidates with sourced reasons, or explains the shortfall.
 | 9 | Probes: strict JSON, tools, a near-longest input, served host and precision; failures rule out | Mocked HTTP; a failed probe gives Rule out with the reason |
 | 10 | `observatory candidates` (and `--add` after confirmation) | CLI output on a fixed snapshot |
 | 11 | Live: sync, pick, probe, and screen three against Claude Sonnet 5.5 | The milestone's done-when |
+
+Notes from building it:
+- Model-card scores are almost never machine-readable on Hugging Face, so the
+  self-reported tier is usually empty. The Artificial Analysis intelligence index covers
+  about 36 of 152 open-weight models; for the rest, size is the labelled proxy.
+- Pins use OpenRouter's documented `provider.order` with the endpoint tag,
+  `allow_fallbacks: false`, `quantizations` and `require_parameters`. Reasoning is turned
+  off with `reasoning.effort: "none"`. Strict JSON uses a copy of the case schema with
+  closed objects.
+- The licenses table is not yet reviewed by a person: picks say so as a risk.
 
 Decisions: OpenRouter is the only host route for now, and the contracts allow more.
 Freshness: endpoint facts older than 7 days, or prices older than 30, warn before
