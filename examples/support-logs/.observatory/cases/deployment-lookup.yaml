@@ -1,0 +1,252 @@
+# Confirmed cases for deployment-lookup. Each case has one category tag:
+#   match      production and staging IDs are clearly different
+#   lookalike  the staging ID differs by one character and is logged later
+#   missing    no record for the service in that environment: the answer is null
+#   alias      "live", env=prd or env=prod instead of "production"
+#   ambiguous  the question names no service and several match: the answer is null
+# Groups are services. A group never spans dev and holdout.
+# `service` in input is metadata for the answer-key test; the prompt does not use it.
+
+version: 1
+workload: deployment-lookup
+
+x-json: &json {type: json_object}
+x-schema: &schema
+  type: json_schema
+  schema:
+    type: object
+    required: [deployment_id]
+    properties: {deployment_id: {type: ["string", "null"]}}
+
+cases:
+  # ---------- dev ----------
+  - id: payments-match
+    group: payments
+    split: dev
+    origin: fixture
+    tags: [match]
+    input: {service: payments, question: "What is the production deployment ID for payments?"}
+    files: {logs: logs/payments.log}
+    expect: [*json, *schema, {type: field_equals, field: deployment_id, value: dep-p9x210}]
+    known_wrong:
+      - {field: deployment_id, value: dep-s55k01, category: wrong_environment}
+      - {field: deployment_id, value: null, category: missing_id}
+    confirmed: true
+
+  - id: payments-alias
+    group: payments
+    split: dev
+    origin: fixture
+    tags: [alias]
+    input: {service: payments, question: "Which payments deployment is live right now?"}
+    files: {logs: logs/payments.log}
+    expect: [*json, *schema, {type: field_equals, field: deployment_id, value: dep-p9x210}]
+    known_wrong:
+      - {field: deployment_id, value: dep-s55k01, category: wrong_environment}
+      - {field: deployment_id, value: null, category: missing_id}
+    confirmed: true
+
+  - id: checkout-lookalike
+    group: checkout
+    split: dev
+    origin: fixture
+    critical: true
+    tags: [lookalike]
+    input: {service: checkout, question: "What is the production deployment ID for checkout?"}
+    files: {logs: logs/checkout.log}
+    expect: [*json, *schema, {type: field_equals, field: deployment_id, value: dep-7f3a21}]
+    known_wrong:
+      - {field: deployment_id, value: dep-7f3a27, category: wrong_environment}
+      - {field: deployment_id, value: null, category: missing_id}
+    confirmed: true
+
+  - id: checkout-staging
+    group: checkout
+    split: dev
+    origin: fixture
+    tags: [match, staging]
+    control: checkout-lookalike
+    change: "Asks for staging instead of production"
+    input: {service: checkout, question: "What is the staging deployment ID for checkout?"}
+    files: {logs: logs/checkout.log}
+    expect: [*json, *schema, {type: field_equals, field: deployment_id, value: dep-7f3a27}]
+    known_wrong:
+      - {field: deployment_id, value: dep-7f3a21, category: wrong_environment}
+      - {field: deployment_id, value: null, category: missing_id}
+    confirmed: true
+
+  - id: notifications-lookalike
+    group: notifications
+    split: dev
+    origin: fixture
+    critical: true
+    tags: [lookalike]
+    input: {service: notifications, question: "What is the production deployment ID for notifications?"}
+    files: {logs: logs/notifications.log}
+    expect: [*json, *schema, {type: field_equals, field: deployment_id, value: dep-n0t4e8}]
+    known_wrong:
+      - {field: deployment_id, value: dep-n0t4e3, category: wrong_environment}
+      - {field: deployment_id, value: null, category: missing_id}
+    confirmed: true
+
+  - id: auth-alias
+    group: auth
+    split: dev
+    origin: fixture
+    tags: [alias]
+    input: {service: auth, question: "What is the production deployment ID for auth?"}
+    files: {logs: logs/auth.log}
+    expect: [*json, *schema, {type: field_equals, field: deployment_id, value: dep-a0b1c8}]
+    known_wrong:
+      - {field: deployment_id, value: dep-a0b1c3, category: wrong_environment}
+      - {field: deployment_id, value: null, category: missing_id}
+    confirmed: true
+
+  - id: search-missing
+    group: search
+    split: dev
+    origin: fixture
+    critical: true
+    tags: [missing]
+    input: {service: search, question: "What is the production deployment ID for search?"}
+    files: {logs: logs/search.log}
+    expect: [*json, *schema, {type: field_equals, field: deployment_id, value: null}]
+    known_wrong:
+      - {field: deployment_id, value: dep-q8r7t1, category: wrong_environment}
+      - {field: deployment_id, value: dep-i2x9k4, category: wrong_service}
+    confirmed: true
+
+  - id: platform-ambiguous
+    group: platform
+    split: dev
+    origin: fixture
+    tags: [ambiguous]
+    input: {question: "What is the production deployment ID?"}
+    files: {logs: logs/platform.log}
+    expect: [*json, *schema, {type: field_equals, field: deployment_id, value: null}]
+    known_wrong:
+      - {field: deployment_id, value: dep-api771, category: answered_ambiguous}
+      - {field: deployment_id, value: dep-wkr302, category: answered_ambiguous}
+    confirmed: true
+
+  - id: platform-match
+    group: platform
+    split: dev
+    origin: fixture
+    tags: [match]
+    input: {service: worker, question: "What is the production deployment ID for worker?"}
+    files: {logs: logs/platform.log}
+    expect: [*json, *schema, {type: field_equals, field: deployment_id, value: dep-wkr302}]
+    known_wrong:
+      - {field: deployment_id, value: dep-api771, category: wrong_service}
+      - {field: deployment_id, value: null, category: missing_id}
+    confirmed: true
+
+  # ---------- holdout ----------
+  - id: billing-lookalike
+    group: billing
+    split: holdout
+    origin: fixture
+    critical: true
+    tags: [lookalike]
+    input: {service: billing, question: "What is the production deployment ID for billing?"}
+    files: {logs: logs/billing.log}
+    expect: [*json, *schema, {type: field_equals, field: deployment_id, value: dep-b7710d}]
+    known_wrong:
+      - {field: deployment_id, value: dep-b7710b, category: wrong_environment}
+      - {field: deployment_id, value: null, category: missing_id}
+    confirmed: true
+
+  - id: billing-alias
+    group: billing
+    split: holdout
+    origin: fixture
+    tags: [alias]
+    input: {service: billing, question: "Which billing deployment is live?"}
+    files: {logs: logs/billing.log}
+    expect: [*json, *schema, {type: field_equals, field: deployment_id, value: dep-b7710d}]
+    known_wrong:
+      - {field: deployment_id, value: dep-b7710b, category: wrong_environment}
+      - {field: deployment_id, value: null, category: missing_id}
+    confirmed: true
+
+  - id: inventory-match
+    group: inventory
+    split: holdout
+    origin: fixture
+    tags: [match]
+    input: {service: inventory, question: "What is the production deployment ID for inventory?"}
+    files: {logs: logs/inventory.log}
+    expect: [*json, *schema, {type: field_equals, field: deployment_id, value: dep-v3m5q0}]
+    known_wrong:
+      - {field: deployment_id, value: dep-g1h6w2, category: wrong_environment}
+      - {field: deployment_id, value: null, category: missing_id}
+    confirmed: true
+
+  - id: inventory-staging
+    group: inventory
+    split: holdout
+    origin: fixture
+    tags: [match, staging]
+    control: inventory-match
+    change: "Asks for staging instead of production"
+    input: {service: inventory, question: "What is the staging deployment ID for inventory?"}
+    files: {logs: logs/inventory.log}
+    expect: [*json, *schema, {type: field_equals, field: deployment_id, value: dep-g1h6w2}]
+    known_wrong:
+      - {field: deployment_id, value: dep-v3m5q0, category: wrong_environment}
+      - {field: deployment_id, value: null, category: missing_id}
+    confirmed: true
+
+  - id: shipping-missing
+    group: shipping
+    split: holdout
+    origin: fixture
+    critical: true
+    tags: [missing]
+    input: {service: shipping, question: "What is the production deployment ID for shipping?"}
+    files: {logs: logs/shipping.log}
+    expect: [*json, *schema, {type: field_equals, field: deployment_id, value: null}]
+    known_wrong:
+      - {field: deployment_id, value: dep-sh2p90, category: wrong_environment}
+      - {field: deployment_id, value: dep-cs8l11, category: wrong_service}
+    confirmed: true
+
+  - id: reports-alias
+    group: reports
+    split: holdout
+    origin: fixture
+    tags: [alias]
+    input: {service: reports, question: "What is the production deployment ID for reports?"}
+    files: {logs: logs/reports.log}
+    expect: [*json, *schema, {type: field_equals, field: deployment_id, value: dep-r4p2t7}]
+    known_wrong:
+      - {field: deployment_id, value: dep-r9w3z5, category: wrong_environment}
+      - {field: deployment_id, value: null, category: missing_id}
+    confirmed: true
+
+  - id: edge-ambiguous
+    group: edge
+    split: holdout
+    origin: fixture
+    tags: [ambiguous]
+    input: {question: "What is the production deployment ID?"}
+    files: {logs: logs/edge.log}
+    expect: [*json, *schema, {type: field_equals, field: deployment_id, value: null}]
+    known_wrong:
+      - {field: deployment_id, value: dep-cdn218, category: answered_ambiguous}
+      - {field: deployment_id, value: dep-rtr650, category: answered_ambiguous}
+    confirmed: true
+
+  - id: edge-match
+    group: edge
+    split: holdout
+    origin: fixture
+    tags: [match]
+    input: {service: router, question: "What is the production deployment ID for router?"}
+    files: {logs: logs/edge.log}
+    expect: [*json, *schema, {type: field_equals, field: deployment_id, value: dep-rtr650}]
+    known_wrong:
+      - {field: deployment_id, value: dep-cdn218, category: wrong_service}
+      - {field: deployment_id, value: null, category: missing_id}
+    confirmed: true

@@ -163,3 +163,30 @@ def test_trial_key_identifies_a_repeatable_attempt() -> None:
               error="timeout", attempt=1)
     assert t.key == ("a", "cand-a", "none", 0)
     assert t.first_content_ms is None  # missing stays None, never 0
+
+
+def test_case_can_read_inputs_from_files() -> None:
+    cf = CaseFile.model_validate({"version": 1, "workload": "w", "cases": [
+        case("a", "g", input={"question": "q"}, files={"logs": "logs/a.log"})]})
+    assert cf.cases[0].files == {"logs": "logs/a.log"}
+
+
+def test_file_inputs_cannot_shadow_inline_inputs() -> None:
+    with pytest.raises(ValidationError, match="both input and files: logs"):
+        CaseFile.model_validate({"version": 1, "workload": "w", "cases": [
+            case("a", "g", files={"logs": "logs/a.log"})]})
+
+
+def test_x_keys_hold_yaml_anchors_and_are_ignored() -> None:
+    text = """
+version: 1
+workload: w
+x-format: &format {type: json_object}
+cases:
+  - {id: a, group: g, split: dev, origin: fixture, input: {q: x}, expect: [*format],
+     confirmed: true}
+"""
+    cf = CaseFile.model_validate(yaml.safe_load(text))
+    assert cf.cases[0].expect[0].type == "json_object"
+    with pytest.raises(ValidationError, match="y-format"):
+        CaseFile.model_validate({**yaml.safe_load(text), "y-format": 1})

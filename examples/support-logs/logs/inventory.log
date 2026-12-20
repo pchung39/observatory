@@ -1,0 +1,3 @@
+2026-12-18T02:19:58Z level=info service=inventory env=production deploy=dep-v3m5q0 version=8.8.1 status=healthy
+2026-12-18T06:03:31Z level=info service=inventory msg="stock sync" skus=40221
+2026-12-18T09:47:09Z level=info service=inventory env=staging deploy=dep-g1h6w2 version=8.9.0-rc2 status=healthy

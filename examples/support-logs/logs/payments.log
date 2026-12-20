@@ -1,0 +1,5 @@
+2026-12-18T08:02:11Z level=info service=payments msg="health check ok" latency_ms=41
+2026-12-18T08:10:45Z level=info service=payments env=production deploy=dep-p9x210 version=7.3.1 status=healthy
+2026-12-18T08:11:02Z level=info service=ledger msg="batch settled" count=1204
+2026-12-18T09:31:58Z level=info service=payments env=staging deploy=dep-s55k01 version=7.4.0-rc2 status=healthy
+2026-12-18T09:40:13Z level=warn service=payments msg="retrying webhook" attempt=2

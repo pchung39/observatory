@@ -1,0 +1,15 @@
+version: 1
+workloads:
+  - id: deployment-lookup
+    description: Finds the deployment ID a support engineer asks about in recent log records.
+    task_type: extraction
+    sources: [app/lookup.py:18]
+    request:
+      system: >-
+        You read deployment logs. Answer with JSON only: {"deployment_id": "<id>"}.
+        Use the record for the service and environment asked about. If no record matches,
+        or the question does not say which service, answer {"deployment_id": null}.
+      user: "Logs:\n{logs}\n\nQuestion: {question}"
+    required: {json_output: true}
+    traffic: {calls_per_day: 4000, peak_per_minute: 30}
+    critical_errors: [wrong_environment]

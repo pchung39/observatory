@@ -73,16 +73,33 @@ class Case(Strict):
     control: str | None = None  # the case this one changes, for minimal pairs
     change: str | None = None
     input: dict[str, str]
+    files: dict[str, str] = Field(default_factory=dict)  # input read from files, repo-relative
     expect: list[Check] = Field(min_length=1)
     known_wrong: list[KnownWrong] = Field(default_factory=list)
     reference: str | None = None  # baseline output at design time; never graded
     confirmed: bool
 
 
+    @model_validator(mode="after")
+    def _no_shadowing(self) -> "Case":
+        both = sorted(set(self.input) & set(self.files))
+        if both:
+            raise ValueError(f"case {self.id}: in both input and files: {', '.join(both)}")
+        return self
+
+
 class CaseFile(Strict):
     version: Literal[1]
     workload: str
     cases: list[Case]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_x_keys(cls, data: Any) -> Any:
+        """Top-level `x-` keys hold YAML anchors for reuse; they are not data."""
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if not str(k).startswith("x-")}
+        return data
 
     @model_validator(mode="after")
     def _consistent(self) -> "CaseFile":

@@ -1,0 +1,4 @@
+2026-12-18T06:12:40Z level=info service=api env=production deploy=dep-api771 version=19.2.0 status=healthy
+2026-12-18T06:13:05Z level=info service=worker env=production deploy=dep-wkr302 version=19.2.0 status=healthy
+2026-12-18T07:44:18Z level=info service=api msg="rate limit raised" limit=1200
+2026-12-18T10:20:51Z level=info service=api env=staging deploy=dep-api779 version=19.3.0-rc1 status=healthy

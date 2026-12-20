@@ -1,0 +1,17 @@
+version: 1
+deployments:
+  - id: incumbent
+    role: incumbent
+    provider: offline
+    model: frontier-model
+    script: offline/incumbent.yaml
+  - id: cand-a
+    role: candidate
+    provider: offline
+    model: open-model-a
+    script: offline/cand-a.yaml
+  - id: cand-b
+    role: candidate
+    provider: offline
+    model: open-model-b
+    script: offline/cand-b.yaml
