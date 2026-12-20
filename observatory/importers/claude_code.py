@@ -59,6 +59,23 @@ KNOWN_TYPES = frozenset(
         "system",
         "file-history-snapshot",
         "progress",
+        # Newer Claude Code bookkeeping. The api-request* records describe the
+        # exact request, but can't yet be rebuilt reliably; see
+        # docs/decisions/0001-imported-turns-not-replayable.md.
+        "api-request",
+        "api-request-blob",
+        "api-request-shape",
+        "api-request-route",
+        "call-started",
+        "tools-used",
+        "cost-state",
+        "agent-name",
+        "permission-mode",
+        "session-owner",
+        "file-history-delta",
+        "data-flow-records",
+        "atis-latch",
+        "derived-from",
     }
 )
 

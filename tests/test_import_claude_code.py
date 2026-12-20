@@ -311,3 +311,19 @@ def test_cli_import_rejects_unknown_source(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("OBSERVATORY_HOME", str(tmp_path / "home"))
     result = CliRunner().invoke(app, ["import", "cursor"])
     assert result.exit_code != 0
+
+
+def test_newer_record_types_are_known_not_unknown(tmp_path, store) -> None:
+    projects = tmp_path / "projects"
+    f = basic_session(projects)
+    newer = [
+        "api-request", "api-request-blob", "api-request-shape", "api-request-route",
+        "call-started", "tools-used", "cost-state", "agent-name", "permission-mode",
+        "session-owner", "file-history-delta", "data-flow-records", "atis-latch", "derived-from",
+    ]
+    with f.open("a") as fh:
+        for t in newer:
+            fh.write(json.dumps({"type": t, "sessionId": SID}) + "\n")
+    report = run_import(projects, store)
+    assert report.unknown_types == {}
+    assert len(store.turns(SID)) == 3
