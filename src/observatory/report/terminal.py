@@ -86,6 +86,7 @@ class RunView:
     trials: dict[str, list[Trial]]  # by deployment: each key's latest finished attempt
     results: dict[str, dict[str, CaseResult]]  # by deployment, then case
     uncertain: int  # calls sent with no recorded result
+    run_case_ids: list[str]  # the run's cases, in order
 
     @property
     def grades(self) -> dict[str, list[Grade]]:
@@ -130,7 +131,8 @@ def _load(project: Project, run_id: str) -> RunView:
             per_case.setdefault(t.case_id, []).append((t, grade(cases[t.case_id], t)))
         results[d] = {cid: _case_result(per_case[cid]) for cid in run.case_ids
                       if cid in per_case}
-    return RunView(project, run_id, run.workload_id, cases, by_dep, results, uncertain)
+    return RunView(project, run_id, run.workload_id, cases, by_dep, results, uncertain,
+                   list(run.case_ids))
 
 
 def _median(values: list[float | None]) -> float | None:

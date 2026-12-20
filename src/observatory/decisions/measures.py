@@ -10,11 +10,11 @@ Nothing here decides the disposition: that is decisions.disposition.
 
 import hashlib
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
-from observatory.contracts import Acceptance, Project, Trial
-from observatory.decisions.paired import Paired
+from observatory.contracts import Acceptance, Case, Project, Route, Trial
+from observatory.decisions.paired import Paired, compare
 from observatory.decisions.stats import (
     cases_needed_loss,
     cases_needed_quality,
@@ -56,6 +56,7 @@ class DeploymentMeasures:
     latency_calls: int
     paired: Paired | None = None
     requirements: list[Requirement] = field(default_factory=list)
+    route: Route | None = None  # set for a hybrid rule
 
     @property
     def error_share(self) -> float:
@@ -72,6 +73,8 @@ class RunMeasures:
     acceptance: Acceptance
     current: DeploymentMeasures
     finalists: dict[str, DeploymentMeasures]
+    hybrids: dict[str, DeploymentMeasures] = field(default_factory=dict)
+    skipped_routes: dict[str, str] = field(default_factory=dict)  # rule name → why
 
 
 def p95(values: list[float]) -> float | None:
@@ -87,20 +90,30 @@ def _state(interval: tuple[float, float], at_least: float) -> State:
     return "meets" if lo >= at_least else "fails" if hi < at_least else "uncertain"
 
 
-def _base(view: RunView, attempts: list[Trial], dep: str) -> DeploymentMeasures:
-    results = view.results[dep]
+def _base(view: RunView, attempts: list[Trial], name: str,
+          side: dict[str, str]) -> DeploymentMeasures:
+    """Measures for `name`, taking each case from the deployment `side` names for it: one
+    deployment for a finalist, a mix for a hybrid rule."""
+    results = {cid: view.results[dep][cid] for cid, dep in side.items()
+               if cid in view.results[dep]}
     graded = [r for r in results.values() if r.grade.outcome != "error"]
     passed = sum(r.grade.outcome == "pass" for r in graded)
-    mine = [t for t in attempts if t.deployment_id == dep and t.status != "sent"]
+    mine = [t for t in attempts if t.status != "sent" and side.get(t.case_id) == t.deployment_id]
     amounts = [t.cost_usd if t.cost_usd is not None else t.charged_usd for t in mine]
     cost = None if any(a is None for a in amounts) else sum(a for a in amounts if a)
-    times = [t.total_ms for t in view.trials[dep] if t.status == "ok" and t.total_ms]
+    times = [t.total_ms for dep in set(side.values()) for t in view.trials[dep]
+             if side.get(t.case_id) == dep and t.status == "ok" and t.total_ms]
     return DeploymentMeasures(
-        deployment_id=dep, cases=len(results), graded=len(graded), passed=passed,
+        deployment_id=name, cases=len(results), graded=len(graded), passed=passed,
         errors=sum(r.grade.outcome == "error" for r in results.values()),
         unstable=[cid for cid, r in results.items() if r.unstable], cost_usd=cost,
         cost_per_success=cost / passed if cost is not None and passed else None,
         p95_ms=p95(times), latency_calls=len(times))
+
+
+def routes_to(route: Route, case: Case) -> bool:
+    """Whether a rule sends this case to its candidate: every named input must match."""
+    return all(case.input.get(k) in values for k, values in route.when.items())
 
 
 def _seed(*parts: str) -> int:
@@ -192,13 +205,29 @@ def measure(project: Project, run_id: str) -> RunMeasures:
     inc = project.incumbent.id
     if inc not in view.results:
         raise ValueError(f"the current model ({inc}) is not in run {run_id}")
-    current = _base(view, attempts, inc)
+    every = list(view.run_case_ids)
+    current = _base(view, attempts, inc, dict.fromkeys(every, inc))
     finalists = {}
     for dep in view.results:
         if dep == inc:
             continue
-        m = _base(view, attempts, dep)
+        m = _base(view, attempts, dep, dict.fromkeys(every, dep))
         m.paired = paired_for(view, dep)
         m.requirements = _requirements(view, w.acceptance, m, current)
         finalists[dep] = m
-    return RunMeasures(run_id, w.id, w.acceptance, current, finalists)
+    hybrids, skipped = {}, {}
+    for r in w.hybrid:
+        if r.send_to not in view.results:
+            skipped[r.name] = f"{r.send_to} is not in run {run_id}"
+            continue
+        side = {cid: r.send_to if routes_to(r, view.cases[cid]) else inc for cid in every}
+        h = _base(view, attempts, f"hybrid:{r.name}", side)
+        grades = [replace(view.results[dep][cid].grade, deployment_id=h.deployment_id)
+                  for cid, dep in side.items() if cid in view.results[dep]]
+        h.paired = compare(view.grades[inc], grades,
+                           critical_cases={c.id for c in view.cases.values() if c.critical},
+                           critical_errors=set(w.critical_errors))
+        h.route = r
+        h.requirements = _requirements(view, w.acceptance, h, current)
+        hybrids[r.name] = h
+    return RunMeasures(run_id, w.id, w.acceptance, current, finalists, hybrids, skipped)
