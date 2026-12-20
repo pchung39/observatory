@@ -24,6 +24,7 @@ MARK = {"meets": ("✓ meets", GREEN), "fails": ("✗ fails", RED),
         "uncertain": ("? uncertain", YELLOW)}
 BADGE = {"pilot_open_weights": "black on green3", "pilot_hybrid": "black on cyan",
          "keep_current": "black on grey70", "insufficient_evidence": "black on gold1"}
+SHOW_CASES = 12
 ROWS = ("quality", "loss", "critical", "latency", "goal")
 
 
@@ -109,7 +110,9 @@ def provenance(view: RecView) -> list[str]:
            + (f" (version {plan.workload_hash[:8]})" if plan else "")
            + (f" · plan {plan.id}" if plan else "")
            + (f" · screen run {plan.screen_run}" if plan and plan.screen_run else ""),
-           f"{len(run.case_ids)} {run.split} cases: {', '.join(run.case_ids)}",
+           f"{len(run.case_ids)} {run.split} cases: {', '.join(run.case_ids[:SHOW_CASES])}"
+           + (f" … and {len(run.case_ids) - SHOW_CASES} more, listed in the plan"
+              if len(run.case_ids) > SHOW_CASES else ""),
            f"grader {GRADER_VERSION}: exact field checks and known wrong answers, no model "
            "judges"]
     settings = {d.id: d.settings_hash[:8] for d in plan.deployments} if plan else {}

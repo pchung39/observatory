@@ -1,0 +1,37 @@
+Observatory · deployment-lookup · verify run r-<id>
+holdout · 8 confirmed cases · finalists: Open Model A, Open Model B · current: Frontier Model
+Offline example: answers and timings are scripted, not measured.
+
+INSUFFICIENT EVIDENCE
+  Not enough evidence to choose: Open Model B fails nothing, but 3 requirements are not settled.
+  Best tested: Open Model B · runner-up: Open Model A
+
+Judged against (set before the holdout): quality ≥ 95% · loss ≤ 2 points · critical failures ≤ 5% (upper bound) · p95 ≤ 3,000 ms · cost at least 20% lower
+
+Requirements
+              Open Model B                            Open Model A
+  quality     100% [68%, 100%]  ? uncertain           75% [41%, 93%]  ✗ fails
+  loss        +12.5 pts [-21.5, +47.1]  ? uncertain   -12.5 pts [-57.1, +29.7]  ? uncertain
+  critical    0 seen, ≤31%  ? uncertain               2 failed  ✗ fails
+  latency     484 ms  ✓ meets                         344 ms  ✓ meets
+  goal        86% cheaper  ✓ meets                    93% cheaper  ✓ meets
+  cost per success  Frontier Model $0.00084 · Open Model B $0.00012 · Open Model A $0.00006
+
+Why
+  - Open Model B: quality: 8/8 passed (about 73 cases would settle it)
+  - Open Model B: loss against the current model: fixed 1, broken 0 of 8 comparable cases in 5 groups (about 20 cases would settle it)
+  - Open Model B: critical failures: none in 8 cases; the rate could still be up to 31% (about 59 cases would settle it)
+
+What would change the answer
+  - About 73 confirmed holdout cases (now 8) would settle it, if Open Model B's results held.
+
+Rejected
+  Open Model A: quality: 6/8 passed; critical failures: billing-lookalike, shipping-missing
+
+Provenance
+  workload deployment-lookup (version 9e17f38d) · plan p-<id> · screen run s
+  8 holdout cases: billing-lookalike, billing-alias, inventory-match, inventory-staging, shipping-missing, reports-alias, edge-ambiguous, edge-match
+  grader 2: exact field checks and known wrong answers, no model judges
+  Frontier Model: frontier-model · settings 36402566 · $3 in / $15 out per M tokens (illustrative price for the offline example, as of 2026-12-20)
+  Open Model A: open-model-a · settings 59bd63be · $0.2 in / $0.6 out per M tokens (illustrative price for the offline example, as of 2026-12-20)
+  Open Model B: open-model-b · settings 9fa64d03 · $0.5 in / $1.5 out per M tokens (illustrative price for the offline example, as of 2026-12-20)

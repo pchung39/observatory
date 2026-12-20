@@ -154,6 +154,12 @@ def decide(m: RunMeasures, *, names: dict[str, str],
 
     rec.disposition = "keep_current"
     rec.headline = f"Keep {current}: every tested replacement fails a requirement."
-    rec.reasons = [f"{name(o)}: {f}" for o in ranked for f in o.fails]
-    rec.would_change = [f"{name(o)} would need: {f}" for o in ranked[:2] for f in o.fails]
+    tested = len(ranked)
+    rec.reasons = [f"{tested} option{'s' if tested != 1 else ''} tested; each fails at least "
+                   "one requirement (see Rejected)"]
+    for o in ranked[:2]:
+        failed = [REQUIREMENT[r.name] for r in o.measures.requirements if r.state == "fails"]
+        rec.would_change.append(f"{name(o)} would qualify only without its "
+                                f"{' and '.join(failed)} problem"
+                                + ("s" if len(failed) > 1 else "") + ".")
     return rec
