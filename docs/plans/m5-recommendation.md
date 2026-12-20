@@ -1,6 +1,6 @@
 # Milestone 5 · Recommendation
 
-Status: approved 2026-12-20 · SPEC §7 and §11, milestone 5. Milestone 4 (investigations)
+Status: tasks 1–10 done 2026-12-20; task 11 (live verify) next · SPEC §7 and §11, milestone 5. Milestone 4 (investigations)
 moves to just before the pilots; finalists here are deployments as they are, and the
 finalist contract leaves room for an investigation variant later.
 

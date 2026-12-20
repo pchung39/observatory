@@ -220,7 +220,8 @@ def verify_plan(project: Project, plan: Plan) -> list[str]:
 
 def describe(plan: Plan, project: Project) -> str:
     """The text a developer reads before approving."""
-    what = "probe" if plan.kind == "probe" else f"{plan.split} split"
+    what = {"probe": "probe", "verify": f"verify · {plan.split} split"}.get(
+        plan.kind, f"{plan.split} split")
     out = [f"Plan {plan.id} · {plan.workload} · {what} · "
            f"{len(plan.case_ids)} cases × {plan.repeats} repeat{'s' * (plan.repeats > 1)}"
            f" · output cap {plan.max_output_tokens} tokens", ""]
