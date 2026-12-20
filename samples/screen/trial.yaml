@@ -1,0 +1,35 @@
+# Sample request trial: your frontier baseline vs. one local open model.
+# Prereqs:
+#   - Ollama running on :11434 with `ollama pull qwen3:4b`
+#   - ANTHROPIC_API_KEY exported for the baseline (without it, baseline
+#     attempts fail and are recorded as errors; the laptop still runs)
+name: screen-sample
+kind: request
+cases: cases.jsonl
+bar:
+  parity_margin: 0.05      # within 5 points of the baseline's pass rate
+  cost_per_task_max: 0.5   # at most half the baseline's cost
+  wall_clock_max: 1.5      # at most 1.5x the baseline's time
+setups:
+  - id: baseline
+    api: anthropic
+    base_url: https://api.anthropic.com
+    model: claude-opus-5-5
+    api_key_env: ANTHROPIC_API_KEY
+    # Thinking can't be turned off on Opus 5.5; effort is the dial (default: medium).
+    # Set it to match how you really use the model, e.g.:
+    # params: {output_config: {effort: low}}
+    price: {input_per_mtok: 4, output_per_mtok: 20,
+            cache_read_per_mtok: 0.2, cache_write_per_mtok: 5}
+  - id: laptop
+    api: openai
+    base_url: http://localhost:11434/v1
+    model: qwen3:4b
+    price: {input_per_mtok: 0, output_per_mtok: 0}   # local: no per-token bill
+settings:
+  warmups: 1
+  repeats: 3               # one run per case is luck; see the per-case grid
+  # qwen3:4b always thinks (no working off switch on this build), so leave room
+  # for reasoning plus the answer.
+  max_tokens: 2048
+  timeout_s: 180

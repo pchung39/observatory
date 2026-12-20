@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observatory · {{ s.name }}</title>
+<style>
+{% include "_style.html.j2" %}
+</style>
+</head>
+<body>
+<main>
+<h1>{{ s.name }} · screen</h1>
+<div class="meta">Run {{ s.run_id }} · {{ s.created_at }} · {{ s.n_cases }} cases ·
+  baseline <b>{{ s.baseline_id }}</b></div>
+
+<div class="headline{% if s.incomplete or 'Incomplete' in s.headline %} incomplete{% endif %}">
+  {{ s.headline }}
+</div>
+<div class="bar">
+  <span>Bar, set before the run:</span>
+  <span>parity margin <b>{{ (s.bar.parity_margin * 100) | round | int }} pts</b></span>
+  <span>cost per passed case <b>≤ {{ s.bar.cost_per_task_max }}x</b> baseline</span>
+  <span>median time ceiling <b>≤ {{ s.bar.wall_clock_max }}x</b> baseline</span>
+  <span>shortlist = parity and a real saving (meets the cost bar, or faster than baseline)</span>
+</div>
+
+<h2>Setups against the bar</h2>
+<div class="scroll">
+<table>
+  <thead><tr>
+    <th>Setup</th><th>Decision</th>
+    <th class="num">Passed</th><th class="num">vs baseline</th>
+    <th class="num">Answered</th><th class="num">Errors</th>
+    <th class="num">Median first</th><th class="num">Median total</th><th class="num">Time</th>
+    <th class="num">Cost total</th><th class="num">Cost / pass</th><th class="num">Cost</th>
+  </tr></thead>
+  <tbody>
+  {% for st in s.setups.values() %}
+  {% set d = s.decisions[st.id] %}
+  {% set link = "#attempts-" ~ st.id %}
+  <tr>
+    <td><b>{{ st.id }}</b><div class="sub">{{ st.model }}</div></td>
+    <td><span class="badge {{ d.status }}">{{ d.status }}</span></td>
+    <td class="num"><a href="{{ link }}">{{ st.pass_rate | pct }}</a>
+      <div class="sub">{{ st.passed }}/{{ st.n }}</div>
+      {% if s.repeats > 1 and st.pass_rate_range %}
+      <div class="sub">repeats {{ st.pass_rate_range[0] | pct }}–{{ st.pass_rate_range[1] | pct }}</div>
+      {% endif %}</td>
+    <td class="num">{{ st.pass_gap | pts if st.id != s.baseline_id else "—" }}</td>
+    <td class="num"><a href="{{ link }}">{{ st.answered }}/{{ st.n }}</a></td>
+    <td class="num"><a href="{{ link }}">{{ st.errors }}</a></td>
+    <td class="num">{{ st.median_first_ms | ms }}</td>
+    <td class="num">{{ st.median_total_ms | ms }}</td>
+    <td class="num">{% if st.id != s.baseline_id %}{{ st.time_ratio | ratio }}{% elif st.median_total_ms is not none %}1.00x{% else %}-{% endif %}</td>
+    <td class="num">{{ st.cost_total | money }}</td>
+    <td class="num">{{ st.cost_per_pass | money }}</td>
+    <td class="num">{% if st.id != s.baseline_id %}{{ st.cost_ratio | ratio }}{% elif st.cost_per_pass is not none %}1.00x{% else %}-{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="sub">On these {{ s.n_cases }} cases{% if s.repeats > 1 %} x {{ s.repeats }} repeats{% endif %}
+  only; small samples are noisy, so this is a screen, not
+  a ranking. Medians use answered attempts. Time and cost ratios compare to the baseline;
+  "-" means unknown (no price set, or nothing passed), never zero.</p>
+
+<h2 id="per-case">Per case</h2>
+<div class="scroll">
+<table>
+  <thead><tr><th>Case</th>
+    {% for st in s.setups.values() %}<th class="num">{{ st.id }}</th>{% endfor %}
+  </tr></thead>
+  <tbody>
+  {% for cid in s.case_ids %}
+  <tr><td>{{ cid }}</td>
+    {% for st in s.setups.values() %}
+    {% set pc = st.per_case.get(cid) %}
+    <td class="num">
+      {% if pc %}
+      {% set cls = "pass" if pc[0] == pc[1] else ("fail" if pc[0] == 0 else "error") %}
+      <a href="#attempts-{{ st.id }}"><span class="badge {{ cls }}">{{ pc[0] }}/{{ pc[1] }}</span></a>
+      {% if 0 < pc[0] < pc[1] %}<div class="sub">unstable</div>{% endif %}
+      {% else %}-{% endif %}
+    </td>
+    {% endfor %}
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="sub">Passed / attempts across repeats. "Unstable" means the same case passed on some
+  repeats and failed on others: one run of it would have been luck.</p>
+
+<h2>Why each setup was kept or cut</h2>
+<ul class="decisions">
+{% for sid, d in s.decisions.items() %}
+  <li><span class="badge {{ d.status }}">{{ d.status }}</span> <b>{{ sid }}</b>
+    <div class="reason">{{ d.reason }}</div></li>
+{% endfor %}
+</ul>
+
+<h2 id="failures">Failures</h2>
+{% if failures %}
+<div class="scroll">
+<table>
+  <thead><tr><th>Setup</th><th>Case</th><th>Result</th><th>What happened</th><th>Answer</th>
+    <th>Raw</th></tr></thead>
+  <tbody>
+  {% for a in failures %}
+  <tr>
+    <td><a href="#a{{ a.id }}">{{ a.setup_id }}</a></td>
+    <td>{{ a.case_id }}</td>
+    <td>{% if a.status == "error" %}<span class="badge error">error</span>
+      {% else %}<span class="badge fail">fail</span>{% endif %}</td>
+    <td>{{ a.error or a.grade_reason or "-" }}
+      {% if a.finish_reason and a.finish_reason != "stop" %}
+      <div class="sub">finish: {{ a.finish_reason }}</div>{% endif %}
+      {% if a.leaked_reasoning %}<div class="sub">reasoning leaked into the answer</div>
+      {% endif %}</td>
+    <td><div class="answer">{{ (a.text or "")[:300] }}</div></td>
+    <td><a href="{{ rel(a.raw_path) }}">json</a></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="empty">No failures.</p>
+{% endif %}
+
+<h2>All attempts</h2>
+{% for st in s.setups.values() %}
+<details id="attempts-{{ st.id }}"{% if st.errors or st.passed < st.n %} open{% endif %}>
+  <summary>{{ st.id }} · {{ st.passed }}/{{ st.n }} passed</summary>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Case</th><th>Result</th><th class="num">First</th><th class="num">Total</th>
+      <th class="num">Tokens in/out</th><th class="num">Cost</th><th>Answer</th><th>Raw</th>
+    </tr></thead>
+    <tbody>
+    {% for a in st.attempts %}
+    <tr id="a{{ a.id }}">
+      <td>{{ a.case_id }}{% if a.repeat > 1 %} <span class="sub">r{{ a.repeat }}</span>{% endif %}
+      </td>
+      <td>{% if a.status == "error" %}<span class="badge error">error</span>
+        {% elif a.passed %}<span class="badge pass">pass</span>
+        {% else %}<span class="badge fail">fail</span>{% endif %}
+        <div class="reason">{{ a.error or a.grade_reason or "" }}</div></td>
+      <td class="num">{{ a.first_content_ms | ms }}</td>
+      <td class="num">{{ a.total_ms | ms }}</td>
+      <td class="num">{{ a.prompt_tokens if a.prompt_tokens is not none else "-" }} /
+        {{ a.completion_tokens if a.completion_tokens is not none else "-" }}</td>
+      <td class="num">{{ a.cost_usd | money }}</td>
+      <td><div class="answer">{{ (a.text or "")[:300] }}</div></td>
+      <td><a href="{{ rel(a.raw_path) }}">json</a></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</details>
+{% endfor %}
+
+<h2>Method</h2>
+<dl class="method">
+  <dt>Run</dt><dd>{{ s.run_id }} ({{ s.created_at }})</dd>
+  <dt>Observatory commit</dt><dd>{{ s.git_commit or "unknown" }}</dd>
+  <dt>Cases</dt><dd>{{ s.n_cases }} x {{ s.repeats }} repeat(s); warm-ups ran first and are
+    excluded</dd>
+  <dt>Order</dt><dd>sequential; setup-case pairs shuffled per repeat{% if s.settings.seed is defined %}
+    (seed {{ s.settings.seed }}){% endif %}</dd>
+  {% if s.settings %}<dt>Settings</dt><dd>{{ s.settings | tojson_pretty }}</dd>{% endif %}
+  <dt>Grading</dt><dd>fixed rules: abstain phrases, JSON compared as data, otherwise
+    whole-word contains; reasoning stripped first</dd>
+  <dt>Timing</dt><dd>client perf_counter_ns; server timings stored separately, never added</dd>
+  <dt>Cost</dt><dd>reported usage x setup price; cost / pass = total cost / passed cases</dd>
+  {% for st in s.setups.values() %}
+  <dt>{{ st.id }}</dt>
+  <dd>{{ st.api }} · {{ st.base_url }} · {{ st.model }}
+    {% if st.params %}<br>params {{ st.params | tojson_pretty }}{% endif %}
+    <br>price {{ st.price | tojson_pretty if st.price else "not set (cost unknown)" }}</dd>
+  {% endfor %}
+</dl>
+</main>
+</body>
+</html>

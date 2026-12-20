@@ -1,0 +1,32 @@
+[project]
+name = "observatory"
+version = "0.1.0"
+description = "Can you move AI work from a frontier model to an open-weight model?"
+requires-python = ">=3.11"
+dependencies = [
+    "typer",
+    "pydantic",
+    "pyyaml",
+    "httpx",
+    "jinja2>=3.1.6",
+]
+
+[project.scripts]
+observatory = "observatory.cli:app"
+
+[dependency-groups]
+dev = ["pytest", "ruff"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

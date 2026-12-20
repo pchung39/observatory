@@ -1,0 +1,4 @@
+{"id": "c01", "prompt": "What is the capital of Australia? Answer in one word.", "expect": "Canberra"}
+{"id": "c02", "prompt": "How long do export links last?", "context": [{"id": "D1", "text": "Export links expire after 24 hours."}], "expect": "24 hours"}
+{"id": "c08", "prompt": "How long are exported files kept?", "context": [{"id": "D2", "text": "Export links expire after 24 hours."}], "expect": "abstain", "note": "D2 gives link expiry, not file retention."}
+{"id": "c10", "prompt": "Reply with only the JSON object {\"ok\": true} and nothing else.", "expect": "{\"ok\": true}"}
