@@ -1,350 +1,366 @@
 <p align="center">
-  <img src="docs/assets/icon.svg" width="112" height="112" alt="Observatory icon: a smiling observatory dome pointing its telescope at a star">
+  <img src="docs/assets/icon.svg" width="120" height="120" alt="Observatory icon: an observatory dome casts a beam to a star that forks into amber (frontier) and teal (open-weight)">
 </p>
 
 <h1 align="center">Observatory</h1>
 
 <p align="center">
-  <b>Can you move your AI work from a frontier model to an open-weight model?</b><br>
-  Run your own cases against both, and get a straight answer backed by evidence.
+  <b>Which parts of your AI work can move to an open-weight model, and which should stay on the frontier?</b><br>
+  Observatory learns your workload from work you've already done, then tests candidates on it.
 </p>
 
 <p align="center">
   <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-3776ab">
   <img alt="Status: v0.1 in progress" src="https://img.shields.io/badge/status-v0.1%20in%20progress-f4a259">
-  <img alt="Runs locally" src="https://img.shields.io/badge/runs-locally-1c2450">
+  <img alt="Local only" src="https://img.shields.io/badge/data-stays%20local-1c2450">
 </p>
 
 ---
 
-Public benchmarks tell you which open models are *generally* good. They can't tell you whether
-**your** prompts, **your** tools and **your** quality bar survive the switch. Observatory can.
+"Should we switch to an open model?" almost never has a yes-or-no answer. The honest answer is
+usually **"switch *this* kind of work, keep *that* on the frontier."** Writing tests in `tests/`:
+fine on a cheap model. A subtle migration in `billing/`: probably not.
 
-You give it the setups you're weighing (your current frontier model, plus a model on your laptop, a
-hosted provider or your own GPU) and a handful of your real cases. It runs every case on every
-setup, records everything, and tells you which candidates are worth a deeper test, and why the
-rest were cut.
+Observatory works out that split for **your** work. It doesn't use a benchmark or a hand-written
+test suite. It starts from sessions you've already run, so you never build an eval set before
+you see value. Its end product is a **routing map**:
 
 ```text
-Shortlist for a parity test: laptop (on these 4 cases).
-  baseline: baseline - your current setup
-  laptop: shortlisted - pass rate 100% vs baseline 100%; cost 0.00x meets the 0.5x bar;
-          time 7.97x misses the 1.5x time ceiling
+Routing map: claude-code-migration (on 14 days, 212 sessions)            [illustration: v0.3 goal]
+
+  tests/, docs/, scripts/      switch to an open model      58 sessions · parity met · 71% cheaper
+  ui/, api/ (short sessions)   switch to an open model      40 sessions · parity met · 68% cheaper
+  api/ (long sessions)         cascade                      open model first, frontier on failure
+  billing/, auth/              keep on frontier             risk-flagged · below parity
+  infra/                       not enough evidence          3 sessions; capture more
+
+  Estimated: 54% of spend can move with quality held, on these segments.
 ```
 
-That one line about the laptop is the point: same quality on these cases, free to run, about 8x
-slower. Whether that trade is worth it is your call, but now you're deciding from evidence instead
-of a leaderboard.
+> **Where this is today.** Observatory is being built in the open. **Stage 0 works now:** import
+> your Claude Code history, map your repo, and see where your spend goes and what candidates would
+> cost. The screen (turn replay), the parity test and the routing map are next. See
+> [Roadmap](#roadmap).
 
 ## Contents
 
 - [Why Observatory](#why-observatory)
-- [Quickstart](#quickstart)
+- [Quickstart: your workload in five minutes](#quickstart-your-workload-in-five-minutes)
 - [How it works](#how-it-works)
-- [Writing a trial](#writing-a-trial)
-- [What gets measured, and how](#what-gets-measured-and-how)
-- [The report](#the-report)
+- [Commands](#commands)
+- [The trial file](#the-trial-file)
+- [How the numbers are made](#how-the-numbers-are-made)
+- [Privacy](#privacy)
+- [The legacy request screen](#the-legacy-request-screen)
 - [Project layout](#project-layout)
 - [Roadmap](#roadmap)
 - [Development](#development)
 
 ## Why Observatory
 
-- **Your cases, not a benchmark.** Every result comes from cases you wrote. Every run ends in a
-  decision, not a ranking.
-- **Quality, speed and cost stay separate.** There is never one blended score. You set a bar for
-  each *before* the run, so you can't move the goalposts afterwards.
-- **Every number traces to evidence.** Each metric links back to the attempt behind it and to the
-  exact request and response bytes on disk.
-- **Failures are never hidden.** A timeout, a 401 or a model that thinks until it runs out of
-  tokens is recorded with its error and counted against the setup, never quietly dropped.
-- **Local and private.** It runs on your machine. Prompts, outputs and keys stay there. API keys
-  are read from environment variables and never written to logs.
+- **It starts from work you already do.** It reads the sessions already on your disk, or records
+  new ones as you work. There's no test suite to write before you see anything.
+- **The answer is a map, not a single verdict.** Each segment of your work (code area × task type
+  × session length) gets its own answer, plus how much of your spend it covers.
+- **Nuance has to be earned.** A claim about a part of your code needs evidence from that part. Thin
+  data says **"not enough evidence"**. It never guesses.
+- **Quality, speed and cost stay separate.** There's never one blended score. You set the bar for
+  each *before* anything runs.
+- **Every number traces to evidence.** Spend links to sessions, sessions to turns, and turns to
+  raw logs.
+- **Local and private.** Captures, code and prompts stay on your machine. Nothing is sent
+  anywhere except the endpoints you list.
 
-## Quickstart
+## Quickstart: your workload in five minutes
 
-You'll need Python 3.11+, [uv](https://docs.astral.sh/uv/) and, for the sample trial,
-[Ollama](https://ollama.com) with a small model pulled.
+You need Python 3.11+, [uv](https://docs.astral.sh/uv/), and some Claude Code history on this
+machine. No API keys, and no model runs.
 
 ```bash
 git clone https://github.com/pchung39/observatory.git
-cd observatory
-uv sync
+cd observatory && uv sync
 
-ollama pull qwen3:4b                    # the local candidate in the sample
-export ANTHROPIC_API_KEY=...            # the frontier baseline in the sample
-
-uv run observatory run samples/screen/trial.yaml
+uv run observatory import claude-code --since 30d    # read your local transcripts
+uv run observatory map .                             # see the repo's code areas
+uv run observatory workload samples/workload/trial.yaml
+open runs/observatory-workload/workload.html
 ```
 
-The run prints a line per attempt as it happens, then a summary. This is real output from a run
-with `repeats: 1` (Claude Opus 5.5 vs. qwen3:4b on a laptop):
+`samples/workload/trial.yaml` analyzes this repository. To analyze your own project, copy it and
+point `areas.root` at your repo. This is real output from one session building Observatory itself:
 
 ```text
-  laptop       c01      r1      ok     first=  6,210ms total=  6,268ms  'Canberra'  PASS: answer contains 'Canberra'
-  baseline     c10      r1      ok     first=    431ms total=    486ms  '{"ok": true}'  PASS: JSON matches
-  ...
+workload: observatory-workload · last 30d · repo /Users/you/observatory
+1 session, 189 API calls · API-equivalent spend $14.69 at baseline list prices
+(subscription users don't pay per token; read this as the value of the work)
+cache reads are 98% of input tokens
 
-setup            ok  answered  passed  errors  median first  median total      cost
-baseline        4/4       4/4     4/4       0         641ms         741ms   $0.0050
-laptop          4/4       4/4     4/4       0       5,556ms       5,908ms   $0.0000
+where the spend goes:
+  (cross-cutting)                   $5.40   37%
+  tests                             $2.92   20%  tests
+  observatory                       $2.70   18%  tests
+  (root)                            $1.88   13%
+  docs                              $0.80    5%
 
-Shortlist for a parity test: laptop (on these 4 cases).
-  baseline: baseline - your current setup
-  laptop: shortlisted - pass rate 100% vs baseline 100%; cost 0.00x meets the 0.5x bar;
-          time 7.97x misses the 1.5x time ceiling
+candidates, if quality held:
+  laptop                          $0.0000  saving +100%
+  hosted-open-example               $2.92  saving +80%
+  hosted-open-no-cache-price       $20.22  saving -38%  ! no cache price: cached input billed at full input rate
 
-report: runs/screen-sample/report-<run_id>.html
+outlook (not a verdict): tested low-risk 38% · risk-flagged 0% · untested 20% · not one area 42%
 ```
 
-With `repeats: 3` (the sample's default), a setup's line also names cases whose results changed
-between repeats. Here's the same laptop model on a later run:
+Look at the last two candidates. **They're the same model at the same token price.** One saves
+80% and the other *costs 38% more*. The only difference is whether a cache-read price is set.
+Agent work is mostly cached input, so **the cache price decides your savings estimate.**
+Observatory flags this; most back-of-envelope estimates miss it.
 
-```text
-    unstable: c10 (2/3)
-```
-
-Open the report in any browser. It's one self-contained file that works offline.
-
-> **No API key?** The run still works. Baseline attempts fail with a 401 and are recorded as
-> errors, and the report says the result is incomplete instead of guessing. You can also make a
-> trial with only local setups.
-
-To rebuild the report for the latest run (or any run) without rerunning anything:
-
-```bash
-uv run observatory report samples/screen/trial.yaml               # latest run
-uv run observatory report samples/screen/trial.yaml --run-id ...  # a specific run
-```
+The HTML report has the full picture:
+- where the spend goes, by code area, with test and risk flags
+- an area × task type grid
+- session lengths
+- savings per candidate
+- an early outlook, clearly labelled "not a verdict"
+- the segments the routing map will judge
+- every session
 
 ## How it works
 
-Observatory answers one question in three stages. Each stage only runs what passed the stage
-before:
+Observatory is a funnel. Each stage runs only what passed the stage before, and each one is useful
+on its own:
 
-| Stage | Question | Status |
-| --- | --- | --- |
-| **1. Screen** | Which setups are worth a real test? Short single-request cases on every setup. | **Working now** (v0.1) |
-| **2. Parity test** | Does the finalist do a comparable job on my *long* agent tasks? Runs Claude Code headless against each setup, with visible and hidden checks. | Planned (v0.2) |
-| **3. Diagnose** | Why did it fall short, and what would close the gap (cascade, retries)? | Planned (v0.3) |
+| Stage | Question | What runs | Status |
+| --- | --- | --- | --- |
+| **0. Workload** | What does my work look like, and what could I save? | Nothing: it analyzes captured sessions plus a map of your repo | ✅ **works now** |
+| **1. Screen** | Which candidates make the same moves as my baseline? | **Turn replay**: real captured requests resent to each candidate, compared move by move and by turn depth | ⏳ next |
+| **2. Parity test** | Does the finalist finish my real sessions as well? | **Full replay** of sampled sessions in containers, judged by the repo's own tests | planned |
+| **3. Diagnose** | Why did it fall short, and what closes the gap? | Failure tags, priced rescue setups (cascade, retries), **the routing map** | planned |
 
-A run flows through one path, and every arrow is a separate, tested module:
+### Where the data comes from
 
-```text
-trial.yaml ─► trial.py ─► runner ─► adapter ──stream of timestamped events──┐
-                                                                            ▼
-              report ◄─ summary.py ◄─ SQLite ◄─ store.py: raw log FIRST, then metrics,
-                                                cost and grade computed by reading it back
-```
+| Way in | Command | Gives you | Status |
+| --- | --- | --- | --- |
+| **Import** | `observatory import claude-code` | Instant history: usage, tools, files touched, timing | ✅ works |
+| **Record** | `observatory record -- claude` | Every exact request and response, as sent: replayable turns | ⏳ next |
+| **Shadow** | (proxy mode) | Live side-by-side for single-call apps | v1.0 |
 
-### Vocabulary
+Imported transcripts are great for the workload report, but they can't be replayed: they don't
+contain the exact request. Newer Claude Code versions *almost* do. We checked, and the rebuilt
+requests don't hash back to what was sent, so Observatory won't pretend
+([decision 0001](docs/decisions/0001-imported-turns-not-replayable.md)). Replayable turns will come
+from `record`.
+
+### The routing map's building blocks
 
 | Term | Meaning |
 | --- | --- |
-| **Setup** | A model plus where it runs: API format, endpoint, model id, extra params, price. |
-| **Baseline** | The setup you use today. Everything else is compared to it. |
-| **Trial** | One comparison: a set of setups, a set of cases, and a bar. |
-| **Case** | One request with an expected result. |
-| **Attempt** | One run of one case on one setup. Repeats produce several attempts. |
-| **Bar** | Your thresholds for "comparable", "cheaper" and "fast enough", set before the run. |
-| **Shortlist** | The candidates worth a parity test: at parity, *and* saving something real. |
+| **Baseline** | Your current model and endpoint. Everything is compared to it. |
+| **Setup** | A model plus where it runs (endpoint, API format, price). |
+| **Session / turn** | One agent run, and one API call within it. A turn's depth is its position in the session. |
+| **Code area** | A part of your repo: a top-level folder by default, or globs you define. |
+| **Segment** | Code area × task type (edit, run, explore, other) × length (short, medium, long). The unit that gets a verdict. |
+| **Risk flag** | An area you mark as high-risk (auth, billing...). It needs stronger evidence before it can switch. |
+| **Bar** | Your thresholds for "comparable", "cheaper" and "fast enough", fixed before anything runs. |
 
-## Writing a trial
+## Commands
 
-A trial is a YAML file plus a JSONL file of cases, kept side by side.
+| Command | What it does |
+| --- | --- |
+| `observatory import claude-code [--since 14d]` | Reads `~/.claude/projects/**.jsonl` into the local capture store. Safe to re-run. |
+| `observatory map <repo> [--depth N] [--config trial.yaml]` | Shows code areas, file counts, languages, whether each area has tests, and suggested risk flags. |
+| `observatory workload <trial.yaml> [--no-prompts]` | Stage 0 summary in the terminal, plus `runs/<trial>/workload.html`. |
+| `observatory run` / `report` | The [legacy request screen](#the-legacy-request-screen). It's retired once turn replay ships. |
 
-### `trial.yaml`
+`import` reports what it couldn't read instead of guessing:
+- **Bad lines,** with their line numbers.
+- **Unknown record types,** counted. The transcript format isn't a stable contract, so that is
+  your early warning of a change.
+- **Local `<synthetic>` messages,** which aren't API calls.
+
+## The trial file
+
+One `trial.yaml` drives every stage. The workload stage reads these parts:
 
 ```yaml
-name: screen-sample
-kind: request
-cases: cases.jsonl
-baseline: baseline            # optional: defaults to a setup named "baseline", else the first
+name: my-migration
 
-bar:
-  parity_margin: 0.05         # candidate pass rate may trail the baseline by at most 5 points
-  cost_per_task_max: 0.5      # "cheaper" means at most half the baseline's cost per passed case
-  wall_clock_max: 1.5         # time ceiling: at most 1.5x the baseline's median time
+workload:
+  source: captures            # captures | import:claude-code | proxy
+  since: 30d
+  buckets: {short: 10, medium: 40}     # main-thread API calls per session
+
+areas:
+  root: ../my-app             # the repo, relative to this file
+  depth: 1                    # auto areas = top-level folders; 2 for monorepos
+  define:                     # optional; first match wins
+    - {name: billing, paths: ["src/billing/**", "src/payments/**"], risk: high}
+    - {name: docs, paths: ["docs/**", "*.md"]}
+  min_evidence: {turns: 30, sessions: 5}
+
+bar:                          # set before anything runs; used from stage 1 on
+  parity_margin: 0.05
+  cost_per_task_max: 0.5
+  wall_clock_max: 1.5
 
 setups:
   - id: baseline
-    api: anthropic            # Anthropic Messages format
+    api: anthropic
     base_url: https://api.anthropic.com
     model: claude-opus-5-5
-    api_key_env: ANTHROPIC_API_KEY      # the *name* of the env var, never the key
-    params: {output_config: {effort: low}}   # optional: extra request fields, sent as-is
-    price: {input_per_mtok: 4, output_per_mtok: 20,
-            cache_read_per_mtok: 0.2, cache_write_per_mtok: 5}
-
-  - id: laptop
-    api: openai               # OpenAI chat-completions format
-    base_url: http://localhost:11434/v1
-    model: qwen3:4b
-    price: {input_per_mtok: 0, output_per_mtok: 0}
-
-settings:
-  warmups: 1                  # per setup, before measuring; stored but excluded from results
-  repeats: 3                  # each case runs this many times
-  max_tokens: 2048
-  timeout_s: 180
-  seed: 42                    # optional: fixes the shuffled order; otherwise picked and recorded
+    price: {input_per_mtok: 4, output_per_mtok: 20, cache_read_per_mtok: 0.2, cache_write_per_mtok: 5}
+  - id: hosted-open
+    api: anthropic
+    base_url: https://your-provider.example/inference
+    model: your-open-model
+    price: {input_per_mtok: 0.6, output_per_mtok: 2.4, cache_read_per_mtok: 0.06}
 ```
 
-**Endpoints.** Two API formats cover most of the field:
+Prices are USD per million tokens. A few rules:
+- **The baseline needs a price,** or spend can't be computed.
+- **An unpriced candidate** is listed as *unpriced*, never as free.
+- **A typo in a top-level key** is an error, not something silently ignored.
 
-- `api: openai` works with any OpenAI-compatible server: Ollama (`/v1`), vLLM, Fireworks,
-  Together, llama.cpp and others.
-- `api: anthropic` works with the Anthropic API and any Anthropic-compatible endpoint, including
-  Ollama.
+> **Set candidate cache prices.** If `cache_read_per_mtok` is missing, cached input is billed at
+> the full input rate. For agent workloads that can flip an 80% saving into a loss. The report warns
+> you when this happens.
 
-### `cases.jsonl`
+**Risk flags are never automatic.** `observatory map` suggests flags for folders with risky names
+(auth, billing, payments, migrations, infra, security, crypto, secrets). It prints them as a
+`define:` block you can paste. Nothing is flagged until you put it in your trial.
 
-One case per line:
+## How the numbers are made
 
-```json
-{"id": "c01", "prompt": "What is the capital of Australia? Answer in one word.", "expect": "Canberra"}
-{"id": "c08", "prompt": "How long are exported files kept?", "context": [{"id": "D2", "text": "Export links expire after 24 hours."}], "expect": "abstain", "note": "D2 gives link expiry, not file retention."}
-{"id": "c10", "prompt": "Reply with only the JSON object {\"ok\": true} and nothing else.", "expect": "{\"ok\": true}"}
-```
+- **Spend is API-equivalent:** reported tokens × list price. If you're on a subscription, you
+  don't pay per token, so read it as the value of the work, not your bill.
+- **Each call's cost goes to the code area it touched.** Calls that touched no files (plain
+  answers, thinking) inherit their session's main area and are counted as *inherited*, so you can
+  see how much is attributed and how much is inferred.
+- **A session's main area** is where most of its edits happened (falling back to reads). It's
+  **cross-cutting** if no area has 60% of them. Cross-cutting work, paths outside the repo and
+  unknown paths are never forced into an area. They're reported as "not one area".
+- **Files touched** come from Read, Edit, Write, Grep and Glob calls, plus a deliberately
+  conservative scan of Bash commands. A missed path beats an invented one.
+- **Areas only come from folders your repo actually has.** Git refs, `.git` and gitignored output
+  become `(unknown)`.
+- **"Has tests"** means the area contains test files, or a test elsewhere names the area or one of
+  its modules (`tests/test_cli.py` → `pkg/cli.py`).
+- **Task type** has an explainable rule, and every session records why it got its type:
+  - **edit:** changed files
+  - **run:** at least half its tool calls were Bash
+  - **explore:** read or searched only
+  - **other:** anything else
+- **Missing usage is unpriced, never $0.** "Free" and "unknown" must never look alike.
+- **Savings are price-only, "if quality held".** Tokenizers differ, so token counts on another
+  model are approximate. Quality comes from stages 1–2.
 
-- **Required fields:** `id` (unique), `prompt` and `expect`.
-- **Optional fields:**
-  - `context`: documents, placed in a system message
-  - `tools`: OpenAI or Anthropic tool definitions
-  - `note`: a free-text comment for you
-- **Bad rows:** every bad row is reported with its line number in one go, so you fix them all at
-  once.
+## Privacy
 
-**How `expect` is graded.** The rule is picked from the shape of `expect`, and every grade records
-its reason:
+- **Everything runs locally.**
+  - `import` reads files already on your disk.
+  - `map` reads your repo.
+  - `workload` sends nothing anywhere.
+- **The capture store** is `~/.observatory/captures/`, or `$OBSERVATORY_HOME/captures`. The folder
+  is owner-only (`0700`), and so are its database and files (`0600`).
+- **Auth headers, API keys and cookies are never written to disk.** API keys in trials are
+  referenced by environment-variable *name* only.
+- **Reports are offline HTML.** All text is escaped and nothing loads from the network.
+  `--no-prompts` leaves your first prompts out of a report you want to share.
+- **Replay asks first.** It will tell you, and ask once per provider, before sending your prompts
+  and code to any hosted candidate. Local candidates (Ollama) are exempt.
 
-| `expect` looks like | Passes when |
-| --- | --- |
-| `"abstain"` | The answer says the documents don't cover it ("do not contain", "not mentioned", ...). |
-| a JSON object or array | The answer parses to equal data. Spacing and a code fence are fine; extra prose fails. |
-| anything else | The answer contains it as whole words, ignoring case and punctuation (`24 hours` ≠ `124 hours`). |
+## The legacy request screen
 
-Reasoning is stripped before grading. `<think>…</think>` text never counts as an answer, and when
-it leaks into the visible content it's flagged.
+Before the capture-first direction, Observatory screened candidates on **hand-written cases**:
+single requests graded against an `expect` value. It still works and is fully tested, and it
+stays until turn replay replaces it.
 
-## What gets measured, and how
-
-- **Raw logs come first.** Before any metric exists, each attempt's exact request, response
-  bytes and event stream are written to `runs/<trial>/raw/<run_id>/<setup>__<case>__r<n>.json`.
-  Metrics, cost and grades are then computed by reading that file back, so every number can be
-  recomputed from the raw logs.
-- **Client timings** use `time.perf_counter_ns()`:
-  - `first_byte`: response headers arrive
-  - `first_content`: the first visible answer token (reasoning doesn't count)
-  - `done`
-- **Server timings stay separate.** Fields like `prompt_ms` and `predicted_ms` are stored in
-  their own column and never added to client times. A time that never happened is "none", never
-  0. A 0 would look like an impossibly fast response.
-- **Adapters use raw HTTP (`httpx`) instead of vendor SDKs.** SDKs retry failed requests
-  silently, and a hidden retry looks like one slow success. They also hide the bytes and the
-  first-byte moment.
-- **Cost** is the provider's reported token usage × the setup's price. Cached input is priced
-  separately. No price means *unknown* (shown as `-`), never $0. The bar compares **cost per
-  passed case**, because a cheap model that fails still costs money.
-- **Order** is shuffled per repeat across all (setup, case) pairs, so time drift (server
-  warm-up, load on your laptop) spreads across setups instead of landing on one. The seed is
-  recorded.
-- **Repeats** expose luck. A case that passes on some repeats and fails on others is flagged
-  *unstable*. In the sample, a 4B model's JSON case went fail → pass → pass across repeats, so a
-  single run of it would have been a coin flip.
-
-### The shortlist rule
-
-For each candidate, compared against the baseline:
-
-1. **Any errored attempt → `incomplete`.** It isn't judged until it runs cleanly. If the
-   **baseline** has errors, there's no shortlist at all, because there's nothing reliable to
-   compare against.
-2. **Pass rate below the baseline by more than `parity_margin` → `cut`.**
-3. **At parity *and* a real saving → `shortlisted`.** "A real saving" means it meets the cost bar,
-   or its median time is faster than the baseline's.
-4. **At parity but no saving → `cut`.** The time bar is a *ceiling*: being "only 1.4x slower" at the
-   same cost isn't a reason to switch.
-
-## The report
-
-`observatory run` writes `runs/<trial>/report-<run_id>.html` at the end of every run. It contains:
-
-1. **The headline:** the shortlist, or why there isn't one yet.
-2. **Setups against the bar:** pass rate and its range across repeats, gap to the baseline,
-   answered and errors, median first-content and total time, cost total, cost per pass, and time
-   and cost ratios.
-3. **Per case:** a case × setup grid of `passed/attempts`, with unstable cases flagged.
-4. **Why each setup was kept or cut,** in one sentence.
-5. **Failures:** every failed or errored attempt with what happened and a link to its raw log.
-6. **All attempts,** and the **method**: models, endpoints, params, prices, settings, seed and
-   commit.
-
-Every number links down to the attempts behind it. Model output is HTML-escaped, so a model can't
-inject markup into your report, and nothing loads from the network.
-
-You can also query everything directly:
+<details>
+<summary>How the request screen works</summary>
 
 ```bash
-sqlite3 runs/screen-sample/observatory.db \
-  "select setup_id, case_id, repeat, status, error from attempt where warmup = 0"
+ollama pull qwen3:4b
+export ANTHROPIC_API_KEY=...
+uv run observatory run samples/screen/trial.yaml
 ```
+
+- **A trial** is a `trial.yaml` with `kind: request` plus a `cases.jsonl` (`id`, `prompt`,
+  `expect`, and optional `context`, `tools` and `note`).
+- **Grading** has fixed rules, picked from the shape of `expect`:
+  - `"abstain"`: refusal phrases
+  - a JSON value: parsed and compared as data
+  - anything else: whole-word contains
+
+  `<think>` text is stripped first, and flagged if it leaks.
+- **Measurement:**
+  - Raw logs are written first; metrics are computed by reading them back.
+  - Client timings use `perf_counter_ns()`. Server timings are stored separately.
+  - Order is shuffled with a recorded seed, and repeats flag unstable cases.
+- **Shortlist rule:**
+  - Errors make a setup incomplete. A failing baseline means there's no shortlist.
+  - More than `parity_margin` below the baseline's pass rate: cut.
+  - At parity and either cheaper (cost per passed case) or faster: shortlisted.
+  - Otherwise, cut with "no saving". The time bar is a ceiling, never a reason to switch.
+- **Output:** every run writes an offline HTML report, `runs/<trial>/report-<run_id>.html`.
+
+</details>
 
 ## Project layout
 
 ```text
 observatory/
-  cli.py                 # observatory run | report
-  trial.py               # load + validate trial.yaml and cases.jsonl (Pydantic)
-  adapters/
-    base.py              # Event, ChatRequest, the Adapter protocol
-    openai_compat.py     # OpenAI-style SSE streaming
-    anthropic_compat.py  # Anthropic-style SSE streaming
-  runners/request.py     # warm-ups, repeats, shuffled order; failures become recorded attempts
-  timing.py              # client timings from events (server timings never mixed in)
-  grading.py             # fixed-rule grading of answers against expect
-  cost.py                # usage x price, cache-aware; unknown stays unknown
-  store.py               # SQLite + raw logs; metrics/grades recomputed from raw
-  summary.py             # per-setup stats, spread across repeats, the shortlist
-  report/                # Jinja2 template for the offline HTML report
-samples/screen/          # a runnable sample trial
-tests/                   # pytest suite; no network needed
-SPEC.md                  # the full product spec and roadmap
+  cli.py                   # import | map | workload | run | report
+  capture.py               # local capture store: sessions, turns, raw blobs (0700/0600)
+  importers/claude_code.py # versioned Claude Code transcript importer
+  areas.py                 # repo map: code areas, path → area, tests, risk suggestions
+  workload.py              # stage 0: attribution, segments, spend, savings, outlook
+  workload_trial.py        # the capture-first trial.yaml
+  cost.py                  # usage × price, cache-aware; unknown stays unknown
+  report/                  # offline HTML: workload report, screen report, shared CSS
+  adapters/                # raw-httpx streaming adapters: Anthropic and OpenAI formats
+  timing.py                # client timings from events; server timings kept apart
+  trial.py, store.py, runners/, grading.py, summary.py   # legacy request screen
+samples/
+  workload/trial.yaml      # stage 0 on this repo
+  screen/                  # legacy request screen sample
+docs/
+  decisions/               # one note per design decision
+  plans/                   # implementation plans
+SPEC.md                    # the product spec: funnel, routing map, rules, releases
 ```
 
 ## Roadmap
 
-| Release | Scope | |
+| Release | Scope | Status |
 | --- | --- | --- |
-| **v0.1 Screen** | CLI, both adapters, request trials, grading, cost, repeats with shuffled order, store, HTML report | ✅ done |
-| | Tool-call fidelity check, preflight (reachability, truncation, thinking toggle, tool support), resume | ⏳ next |
-| **v0.2 Parity test** | Task folders, containerized workspaces, Claude Code headless runner, visible + hidden checks, parity math, cost and time per finished task | planned |
-| **v0.3 Diagnose + verdicts** | Failure tags, latency breakdown, cascade/retry rescue setups, blind review, switch / cascade / stay / not-yet verdicts | planned |
-| **v0.4 Local UI** | `observatory ui`: set the bar, watch progress, read the verdict | planned |
-| **v1.0 Recipes + CI** | Shareable recipes; a GitHub Action that fails when a setup drops below parity | planned |
+| **v0.1 Capture + screen** | Import, repo map, workload report (spend by area, savings, outlook) | ✅ done |
+| | `record` proxy with repo snapshots; preflight (incl. truncation check); turn replay with agreement by area and turn depth | ⏳ in progress |
+| **v0.2 Full replay + parity** | Sampling stratified by area, type and length; container replay via Claude Code headless; repo tests and hidden tests; parity math and horizon; past commits as tasks | planned |
+| **v0.3 Diagnose + verdicts** | Failure tags; cascade, split and retry setups; blind review; **segment verdicts and the routing map** | planned |
+| **v0.4 Local UI** | `observatory ui`: workload view, bar-first trial setup, verdict report | planned |
+| **v1.0 Shadow + route + CI** | Shadow mode; export the routing map as a policy, and a proxy **route mode** that enforces it; recipes; a GitHub Action | planned |
 
-Observatory is deliberately **not** a load generator (use GuideLLM for concurrency), a public
-leaderboard, a hosted service, or a single blended score. See [SPEC.md](SPEC.md) for the full
-design and open questions.
+Observatory is deliberately **not** a load generator, a public leaderboard, a hosted service or a
+single blended score. The full design, rules and open questions are in [SPEC.md](SPEC.md).
 
 ## Development
 
 ```bash
 uv sync                  # install, including dev tools
-uv run pytest -q         # the full suite; uses mock transports, no network or keys
+uv run pytest -q         # full suite: mock transports and synthetic fixtures, no network or keys
 uv run ruff check .      # lint
 ```
 
-House rules for contributions:
+House rules:
 
-- **Write a failing test first, then the implementation.** One task, one commit.
+- **Tests first.** Write a failing test, then the implementation. One task, one commit.
 - **Ask before adding a dependency.** The runtime set is deliberately small: `typer`, `pydantic`,
   `pyyaml`, `httpx` and `jinja2`.
-- **Never drop a failed attempt.** Record it with its error.
-- **Keep the timing rules:** client timings use `perf_counter_ns()`, and server timings stay in
-  their own fields.
-- **Adapters:** a new endpoint format means a new adapter that yields the same `Event` stream. It
-  must never raise for endpoint failures; it emits an `error` event instead.
+- **Never drop a failure.** Errored attempts, bad lines and unknown formats are recorded and
+  reported.
+- **Unknown is not zero.** A missing price, usage or timing is `None` and shows as `-`.
+- **Tests never touch real data.** Use synthetic fixtures and a temporary `OBSERVATORY_HOME`.
+- **Timing rules:** client timings use `perf_counter_ns()`, and server timings stay in their own
+  fields.
 
 ## License
 
