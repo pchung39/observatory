@@ -352,8 +352,20 @@ def build(project: Project, run_id: str) -> Report:
 
 
 def notices(rep: Report) -> list[str]:
-    """Warnings about the run itself: paused, interrupted, or calls with unknown results."""
+    """Warnings about the run itself: paused, interrupted, calls with unknown results, and
+    calls served by a host other than the one a deployment is pinned to."""
     run, out = rep.run, []
+    pinned = {d.id: d.host for d in rep.project.deployments if d.host}
+    for dep_id, trials in rep.view.trials.items():
+        host = pinned.get(dep_id)
+        others = Counter(t.served_provider for t in trials
+                         if host and t.served_provider and t.served_provider != host)
+        if others:
+            n = sum(others.values())
+            hosts = ", ".join(h for h, _ in others.most_common())
+            out.append(f"{rep.names[dep_id]}: pinned to {host}, but {n} call"
+                       f"{'s were' if n != 1 else ' was'} served by {hosts}. "
+                       "Results describe those hosts, not the pinned one.")
     if run.status == "paused_budget":
         out.append(f"Paused: the budget (${run.budget_usd or 0.0:.4f}) could not cover the next "
                    f"call. {rep.sent} of {rep.planned} requests sent.")

@@ -24,6 +24,7 @@ class Deployment(Strict):
     provider: Provider
     model: str
     revision: str | None = None  # unknown stays None
+    host: str | None = None  # the upstream host it is pinned to, e.g. DeepInfra
     precision: str | None = None
     context: int | None = None
     base_url: str | None = None
