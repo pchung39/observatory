@@ -218,7 +218,8 @@ def build_report(project: Project, run_id: str) -> str:
         if rows[d].errors:
             steps.append(RERUN)
         if not steps:
-            add(f"  {d}: no failures on these cases; run the holdout before trusting that.")
+            later = "; run the holdout before trusting that" if run.split == "dev" else ""
+            add(f"  {d}: no failures on these {len(run.case_ids)} cases{later}.")
         for name, why in steps:
             add(f"  {d}: {name}: {why}")
     add("")
@@ -227,5 +228,8 @@ def build_report(project: Project, run_id: str) -> str:
     if run.split != "holdout":
         add(f"  This is the {run.split} split: use it to rank and investigate, not to decide.")
         add("  A switch needs a frozen finalist run against the incumbent on the holdout.")
+    else:
+        add("  Holdout results support a decision only for a finalist frozen before this run,")
+        add("  judged against quality and latency limits agreed in advance.")
     add(f"  {len(run.case_ids)} cases cannot bound a quality difference; treat counts as signals.")
     return "\n".join(out) + "\n"
