@@ -151,3 +151,37 @@ def test_declining_the_picks_still_offers_the_current_model_change(live: Path) -
     project = load_project(live / ".observatory")
     assert "response_format" in project.incumbent.params
     assert not [d for d in project.deployments if d.host]
+
+
+def pretty(repo: Path, width: int = 120) -> str:
+    r = cli.invoke(app, ["candidates", "--workload", "deployment-lookup", "--project",
+                         str(repo), "--view", "pretty"], env={"COLUMNS": str(width)})
+    assert r.exit_code == 0, r.output
+    return r.output
+
+
+def test_pretty_view_has_every_section(repo: Path) -> None:
+    out = pretty(repo)
+    for part in ("◉ Observatory", "candidates", "deployment-lookup", "THE PICKS",
+                 "STRONGEST", "BEST VALUE", "CHEAPEST", "titan-400b", "lite-9b", "seeker-200b",
+                 "If the strongest eligible model fails too", "Evidence", "Risks",
+                 "EXCLUDED", "price_ceiling", "observatory candidates --workload "
+                 "deployment-lookup --add"):
+        assert part in out, part
+    assert "\x1b[" not in out  # no colour codes when not a terminal
+
+
+def test_pretty_view_labels_evidence_by_tier(repo: Path) -> None:
+    out = pretty(repo)
+    assert "independent" in out and "proxy" in out
+
+
+def test_pretty_view_fits_a_narrow_terminal(repo: Path) -> None:
+    out = pretty(repo, width=90)
+    assert max(len(line) for line in out.splitlines()) <= 90
+    assert "titan-400b" in out
+
+
+def test_plain_view_is_unchanged(repo: Path) -> None:
+    r = candidates(repo, "--view", "plain")
+    assert r.output.startswith("Workload deployment-lookup")

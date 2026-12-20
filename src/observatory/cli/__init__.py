@@ -38,12 +38,18 @@ ViewOpt = Annotated[Literal["auto", "pretty", "plain"], typer.Option(
                    "auto: pretty in a terminal, plain otherwise or when NO_COLOR is set.")]
 
 
-def _print_report(p: Project, run_id: str, view: str) -> None:
-    pretty = view == "pretty" or (
+def _pretty(view: str) -> bool:
+    return view == "pretty" or (
         view == "auto" and sys.stdout.isatty() and not os.environ.get("NO_COLOR"))
-    if pretty:
-        width = min(shutil.get_terminal_size((116, 40)).columns, 120)
-        pretty_report(p, run_id, Console(width=width))
+
+
+def _console() -> Console:
+    return Console(width=min(shutil.get_terminal_size((116, 40)).columns, 120))
+
+
+def _print_report(p: Project, run_id: str, view: str) -> None:
+    if _pretty(view):
+        pretty_report(p, run_id, _console())
     else:
         typer.echo(build_report(p, run_id), nl=False)
 
@@ -266,6 +272,7 @@ def candidates(
     add: Annotated[bool, typer.Option(
         "--add", help="Add the picks to deployments.yaml, pinned to their host.")] = False,
     yes: Annotated[bool, typer.Option("--yes", help="Add without asking.")] = False,
+    view: ViewOpt = "auto",
 ) -> None:
     """Pick three open-weight candidates for a workload from the catalog snapshot.
 
@@ -304,7 +311,12 @@ def candidates(
         raise typer.Exit(2) from e
     elig = eligible(resolved, prof, p.workload(workload).constraints, licenses, now=now)
     sel = choose(elig, prof, licenses=licenses)
-    typer.echo(describe_selection(prof, elig, sel, staleness(cat, now)), nl=False)
+    if _pretty(view):
+        from observatory.selection.pretty import render
+        render(prof, elig, sel, _console(), current=p.incumbent.display_name,
+               fetched=cat.fetched_at, warnings=staleness(cat, now))
+    else:
+        typer.echo(describe_selection(prof, elig, sel, staleness(cat, now)), nl=False)
     if not add or not sel.picks:
         return
 
