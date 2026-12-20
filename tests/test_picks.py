@@ -150,3 +150,24 @@ def test_optional_reasoning_is_turned_off() -> None:
     models = [{**x, "reasoning": "optional"} if x["id"] == "big/titan-400b" else x for x in MODELS]
     titan = next(p for p in select(models=models).picks if p.role == "strongest")
     assert "reasoning off" in titan.settings
+
+
+def test_a_miss_that_ties_the_current_model_does_not_remove_a_model() -> None:
+    found = Finding(model="cheap/lite-9b", deployment_id="d", run_id="r2", split="dev",
+                    cases=9, passed=8, errors=0, categories={"answered_ambiguous": 1},
+                    current_passed=8)
+    sel = select(prof=replace(PROFILE, findings=[found]))
+    assert not any(s.model_id == "cheap/lite-9b" for s in sel.skipped)
+    cheap = next(p for p in sel.picks if p.role == "cheapest")
+    assert cheap.model.id == "cheap/lite-9b"
+    assert cheap.evidence[0].tier == "own"
+    assert "8/9" in cheap.evidence[0].label and "current model 8/9" in cheap.evidence[0].label
+
+
+def test_losing_to_the_current_model_removes_a_model() -> None:
+    found = Finding(model="cheap/lite-9b", deployment_id="d", run_id="r2", split="dev",
+                    cases=9, passed=6, errors=0, categories={"answered_ambiguous": 3},
+                    current_passed=8)
+    sel = select(prof=replace(PROFILE, findings=[found]))
+    skip = next(s for s in sel.skipped if s.model_id == "cheap/lite-9b")
+    assert "6/9" in skip.reason and "current model 8/9" in skip.reason

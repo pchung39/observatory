@@ -1,0 +1,48 @@
+Observatory · deployment-lookup · verify run r-<id>
+holdout · 8 confirmed cases · finalists: Open Model A, Open Model B · current: Frontier Model
+Offline example: answers and timings are scripted, not measured.
+
+INSUFFICIENT EVIDENCE
+  Open Model B is the likely switch, not yet a proven one: it is on the right side of every bar, but 8 cases cannot confirm it.
+  Leaning: Open Model B
+  Best tested: Open Model B · runner-up: Open Model A
+
+Judged against (set before the holdout): quality ≥ 95% · loss ≤ 2 points · critical failures ≤ 5% (upper bound) · p95 ≤ 3,000 ms · cost at least 20% lower
+
+Requirements
+              Open Model B                             Open Model A
+  quality     100% [68%, 100%]  ? leans pass           75% [41%, 93%]  ✗ fails
+  loss        +12.5 pts [-21.5, +47.1]  ? leans pass   -12.5 pts [-57.1, +29.7]  ? leans fail
+  critical    0 seen, ≤31%  ? leans pass               2 failed  ✗ fails
+  latency     484 ms  ✓ meets                          344 ms  ✓ meets
+  goal        86% cheaper  ✓ meets                     93% cheaper  ✓ meets
+  cost per success  Frontier Model $0.00084 · Open Model B $0.00012 · Open Model A $0.00006
+
+Misses
+  Frontier Model
+    edge-ambiguous  said 'dep-cdn218', expected null (answered_ambiguous)
+  Open Model A
+    billing-lookalike  said 'dep-b7710b', expected 'dep-b7710d' (wrong_environment)
+    shipping-missing   said 'dep-sh2p90', expected null (wrong_environment)
+  Open Model B: no misses
+
+Why
+  - Open Model B: quality: 8/8 passed
+  - Open Model B: loss against the current model: fixed 1, broken 0 of 8 comparable cases in 5 groups
+  - Open Model B: critical failures: none in 8 cases; the rate could still be up to 31%
+
+What would change the answer
+  - About 73 confirmed holdout cases (now 8) would confirm Open Model B on every bar, if its results held (quality 73; critical failures 59; loss against the current model 20).
+
+Rejected
+  Open Model A: quality: 6/8 passed; critical failures: billing-lookalike, shipping-missing
+
+Provenance
+  run       verify run r-<id> · plan p-<id> · from screen run s
+  workload  deployment-lookup, version 9e17f38d
+  cases     8 holdout cases: billing-lookalike, billing-alias, inventory-match, inventory-staging, shipping-missing, reports-alias, edge-ambiguous, edge-match
+  grader    version 2: exact field checks and known wrong answers, no model judges
+  models
+    Frontier Model  frontier-model  settings 36402566  $3 in / $15 out per M     illustrative price for the offline example, 2026-12-20
+    Open Model A    open-model-a    settings 59bd63be  $0.2 in / $0.6 out per M  illustrative price for the offline example, 2026-12-20
+    Open Model B    open-model-b    settings 9fa64d03  $0.5 in / $1.5 out per M  illustrative price for the offline example, 2026-12-20

@@ -80,4 +80,18 @@ def load_project(root: Path) -> Project:
         if cf.workload in cases:
             raise ContractError(f"{path}: a second cases file for {cf.workload!r}")
         cases[cf.workload] = cf
+    candidates = {d.id for d in deployments if d.role == "candidate"}
+    for w in workloads:
+        inputs = {k for c in (cases[w.id].cases if w.id in cases else [])
+                  for k in (*c.input, *c.files)}
+        for r in w.hybrid:
+            if r.send_to not in candidates:
+                raise ContractError(f"workload {w.id}: route {r.name!r} sends to "
+                                    f"{r.send_to!r}, which is not a candidate deployment")
+            unknown = sorted(set(r.when) - inputs)
+            if unknown:
+                raise ContractError(
+                    f"workload {w.id}: route {r.name!r} uses {', '.join(unknown)}, which is "
+                    "not a request input of its cases (routing may use only what the app "
+                    "has before the answer)")
     return Project(root=root, workloads=workloads, deployments=deployments, cases=cases)

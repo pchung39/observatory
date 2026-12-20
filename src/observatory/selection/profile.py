@@ -30,6 +30,7 @@ class Finding:
     errors: int
     categories: dict[str, int]  # failure category → count
     format_only: int = 0  # right value in the wrong format
+    current_passed: int | None = None  # the current model's passes in the same run
 
 
 @dataclass(frozen=True)
@@ -112,6 +113,9 @@ def profile(project: Project, workload_id: str) -> Profile:
     for run in runs:  # oldest first, so the latest run per model wins
         output_cap = run.max_output_tokens or output_cap
         rep = build(project, run.id)
+        inc_results = rep.view.results.get(inc.id)
+        inc_passed = (sum(cell_kind(r) == "pass" for r in inc_results.values())
+                      if inc_results else None)
         for dep_id, results in rep.view.results.items():
             trials = rep.view.trials[dep_id]
             if dep_id == inc.id:
@@ -131,7 +135,8 @@ def profile(project: Project, workload_id: str) -> Profile:
             findings_by_model[d.model] = Finding(
                 model=d.model, deployment_id=dep_id, run_id=run.id, split=run.split,
                 cases=len(results), passed=kinds.count("pass"), errors=kinds.count("error"),
-                categories=dict(cats), format_only=kinds.count("format"))
+                categories=dict(cats), format_only=kinds.count("format"),
+                current_passed=inc_passed)
 
     if inc_costs is not None:
         cost, source = inc_costs, "measured"

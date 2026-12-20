@@ -38,6 +38,16 @@ def _settings_hash(d: Deployment) -> str:
     return hashlib.sha256(d.model_dump_json(exclude={"name"}).encode()).hexdigest()
 
 
+class Finalist(BaseModel):
+    """A deployment to verify. `variant` is reserved for an investigation's change
+    (milestone 4); until then finalists run as they are."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    deployment_id: str
+    variant: str | None = None
+
+
 class PlanDeployment(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -68,7 +78,13 @@ class Plan(BaseModel):
     deployments: list[PlanDeployment]
     files_sent: list[str]  # file inputs whose contents go into prompts
     warnings: list[str]
-    kind: Literal["screen", "probe"] = "screen"
+    kind: Literal["screen", "probe", "verify"] = "screen"
+    # verify only: what it verifies and the bar it is judged against, frozen here
+    screen_run: str | None = None
+    finalists: list[Finalist] = []
+    acceptance: dict | None = None
+    request_hash: str | None = None
+    holdout_spent: list[str] = []  # why earlier holdout results may have shaped this run
 
     @property
     def requests(self) -> int:
@@ -102,7 +118,7 @@ def build_plan(project: Project, workload_id: str, *, split: Split = "dev",
                deployment_ids: list[str] | None = None, repeats: int = 1,
                max_output_tokens: int = 512, budget_usd: float | None = None,
                case_ids: list[str] | None = None,
-               kind: Literal["screen", "probe"] = "screen") -> Plan:
+               kind: Literal["screen", "probe", "verify"] = "screen") -> Plan:
     workload: Workload = project.workload(workload_id)
     if workload_id not in project.cases:
         raise PlanError(f"no cases file for {workload_id}")
@@ -204,7 +220,8 @@ def verify_plan(project: Project, plan: Plan) -> list[str]:
 
 def describe(plan: Plan, project: Project) -> str:
     """The text a developer reads before approving."""
-    what = "probe" if plan.kind == "probe" else f"{plan.split} split"
+    what = {"probe": "probe", "verify": f"verify · {plan.split} split"}.get(
+        plan.kind, f"{plan.split} split")
     out = [f"Plan {plan.id} · {plan.workload} · {what} · "
            f"{len(plan.case_ids)} cases × {plan.repeats} repeat{'s' * (plan.repeats > 1)}"
            f" · output cap {plan.max_output_tokens} tokens", ""]

@@ -120,6 +120,25 @@ fallbacks. `observatory probe` then checks each pin on the shortest and longest 
 pinned host served it, the JSON matches your schema, and no hidden reasoning ran. A failed
 probe rules the deployment out in reports, with the reason.
 
+## Deciding
+
+When screening has a finalist, verify it against the current model on the untouched holdout:
+
+```sh
+uv run observatory verify --run <screen-run> --finalist <deployment> --project .
+```
+
+- **The bar comes first.** `acceptance` in `workloads.yaml` sets minimum quality, the most
+  you will lose against the current model, a bound on critical failures, a latency limit
+  and what a switch must improve. Verify refuses to run without it.
+- **Every requirement meets, fails or is uncertain.** Quality has a Wilson interval, the
+  difference from the current model a paired interval that resamples related cases
+  together, and zero critical failures still get an upper bound (8 clean cases: up to 31%).
+- **Four answers:** pilot open weights, pilot a hybrid routing rule, keep the current model,
+  or insufficient evidence, with how many cases would settle it.
+- **The holdout is spent once.** If a finalist, the prompt or the bar changed after an earlier
+  holdout run, the report asks for a fresh holdout instead of recommending a pilot.
+
 ## What makes a result trustworthy
 
 - **Your cases, confirmed by you.** Cases come from your fixtures and real examples. A case the
@@ -164,8 +183,8 @@ sourced catalog, `candidates`, pinning and probes.
 | 1 | Golden example, offline | ✅ |
 | 2 | Real inference: hosted providers, budget caps, resume | ✅ |
 | 3 | Model selection: a sourced open-weight catalog and `candidates` | ✅ |
-| 4 | Investigations: position, distractor and retrieval tests | next |
-| 5 | Recommendation: holdout runs, confidence intervals, four dispositions | |
+| 4 | Investigations: position, distractor and retrieval tests | before pilots |
+| 5 | Recommendation: holdout runs, confidence intervals, four dispositions | done |
 | 6 | The skill: from "investigate my app" to a decision in your coding agent | |
 | 7 | Pilots and private alpha | |
 
