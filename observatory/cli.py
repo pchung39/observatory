@@ -12,6 +12,8 @@ import typer
 from observatory.adapters.anthropic_compat import AnthropicCompatAdapter
 from observatory.adapters.base import Adapter
 from observatory.adapters.openai_compat import OpenAICompatAdapter
+from observatory.capture import CaptureStore
+from observatory.importers.claude_code import import_claude_code, parse_since
 from observatory.report import latest_run_id, render_report
 from observatory.runners.request import AttemptInfo, run_request_trial
 from observatory.store import Store
@@ -151,3 +153,51 @@ def report(
         typer.echo(f"error: {e.args[0]}", err=True)
         raise typer.Exit(2) from e
     typer.echo(f"report: {path}")
+
+
+@app.command("import")
+def import_(
+    source: Annotated[str, typer.Argument(help="Where to import from: claude-code")],
+    since: Annotated[str, typer.Option(help="How far back: 14d, 12h, 2w.")] = "14d",
+    projects_dir: Annotated[
+        Path | None, typer.Option(help="Claude Code projects folder (default ~/.claude/projects).")
+    ] = None,
+) -> None:
+    """Import existing sessions into the local capture store. Nothing is sent anywhere."""
+    if source != "claude-code":
+        typer.echo(f"error: unknown source {source!r}; supported: claude-code", err=True)
+        raise typer.Exit(2)
+    try:
+        window = parse_since(since)
+    except ValueError as e:
+        typer.echo(f"error: {e}", err=True)
+        raise typer.Exit(2) from e
+    store = CaptureStore()
+    try:
+        r = import_claude_code(store, projects_dir=projects_dir, since=window)
+    except FileNotFoundError as e:
+        typer.echo(f"error: {e}", err=True)
+        raise typer.Exit(2) from e
+    finally:
+        store.close()
+
+    typer.echo(
+        f"imported {r.sessions} sessions, {r.turns} turns "
+        f"({r.sidechain_turns} from subagents) from the last {since}"
+    )
+    typer.echo(f"read {r.files} transcript files; {r.too_old} older sessions skipped")
+    if r.synthetic_skipped or r.no_request_id:
+        typer.echo(
+            f"skipped {r.synthetic_skipped} local (synthetic) messages, "
+            f"{r.no_request_id} assistant entries without a request id"
+        )
+    if r.unknown_types:
+        kinds = ", ".join(f"{k} ×{n}" for k, n in sorted(r.unknown_types.items()))
+        typer.echo(f"ignored unknown entry types (format may have changed): {kinds}")
+    for b in r.bad_lines[:10]:
+        typer.echo(f"bad line: {b.file}:{b.line}: {b.reason}", err=True)
+    if len(r.bad_lines) > 10:
+        typer.echo(f"... and {len(r.bad_lines) - 10} more bad lines", err=True)
+    typer.echo("turns are not replayable (transcripts lack the exact request); "
+               "use `observatory record` for replayable turns")
+    typer.echo(f"store: {store.root}")
