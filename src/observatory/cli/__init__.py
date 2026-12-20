@@ -102,16 +102,7 @@ def run(
         typer.echo("error: the project changed since the plan was made:\n  "
                    + "\n  ".join(problems) + "\nMake a new plan.", err=True)
         raise typer.Exit(2)
-    if the_plan.remote and not yes:
-        typer.echo(describe(the_plan, p))
-        hosts = ", ".join(sorted({d.destination for d in the_plan.remote}))
-        n = sum(d.requests for d in the_plan.remote)
-        question = (f"Send {n} requests to {hosts}, worst case "
-                    f"${sum(d.ceiling_usd for d in the_plan.remote):.4f}, "
-                    f"budget ${the_plan.budget_usd:.2f}?")
-        if not typer.confirm(question, default=False):
-            typer.echo("Nothing was sent.")
-            raise typer.Exit(1)
+    _approve(p, the_plan, yes)
     rid = run_id or new_run_id()
     try:
         run_plan(p, the_plan, run_id=rid)
@@ -119,6 +110,65 @@ def run(
         typer.echo(f"\nInterrupted. Continue with: observatory resume {rid} --project {p.repo}")
         raise typer.Exit(130) from None
     _print_report(p, rid, view)
+
+
+def _approve(p: Project, the_plan: Plan, yes: bool) -> None:
+    """Show the plan and ask before anything is sent to a provider."""
+    if not the_plan.remote or yes:
+        return
+    typer.echo(describe(the_plan, p))
+    hosts = ", ".join(sorted({d.destination for d in the_plan.remote}))
+    n = sum(d.requests for d in the_plan.remote)
+    question = (f"Send {n} requests to {hosts}, worst case "
+                f"${sum(d.ceiling_usd for d in the_plan.remote):.4f}, "
+                f"budget ${the_plan.budget_usd:.2f}?")
+    if not typer.confirm(question, default=False):
+        typer.echo("Nothing was sent.")
+        raise typer.Exit(1)
+
+
+@app.command()
+def probe(
+    workload: Annotated[str, typer.Option(help="Workload id from workloads.yaml.")],
+    deployment: Annotated[list[str], typer.Option(
+        help="Deployment id to probe; repeat for more.")],
+    project: ProjectOpt = Path("."),
+    budget_usd: Annotated[float | None, typer.Option(
+        help="Spend cap. Required for real providers.")] = None,
+    yes: Annotated[bool, typer.Option("--yes", help="Approve without asking.")] = False,
+) -> None:
+    """Check pinned deployments on the shortest and longest cases before screening.
+
+    Fixed checks: the call works with the pinned settings, the pinned host served it,
+    the answer is strict JSON matching the case schema, and no hidden reasoning when it is
+    turned off. A failure rules the deployment out, with the reason, in later reports.
+    """
+    from observatory.selection.probes import probe_plan, probe_results, record_measured
+
+    p = _project(project)
+    try:
+        the_plan = probe_plan(p, workload, deployment, budget_usd=budget_usd)
+    except (PlanError, ContractError) as e:
+        typer.echo(f"error: {e}", err=True)
+        raise typer.Exit(2) from e
+    _approve(p, the_plan, yes)
+    rid = new_run_id()
+    try:
+        run_plan(p, the_plan, run_id=rid)
+    except KeyboardInterrupt:
+        typer.echo(f"\nInterrupted. Continue with: observatory resume {rid} --project {p.repo}")
+        raise typer.Exit(130) from None
+    names = {d.id: d.display_name for d in p.deployments}
+    typer.echo(f"Probe {rid} · {workload} · cases {', '.join(the_plan.case_ids)}")
+    for dep_id, r in probe_results(p, rid).items():
+        verdict = {True: "passed", False: "rule out", None: "not probed"}[r.ok]
+        detail = f": {'; '.join(r.problems)}" if r.problems else ""
+        typer.echo(f"  {names[dep_id]}: {verdict}{detail}")
+    facts = record_measured(p, rid)
+    if facts:
+        typer.echo(f"Recorded {len(facts)} measured fact{'s' if len(facts) != 1 else ''} "
+                   f"in {p.root / 'catalog' / 'measured.yaml'}.")
+    typer.echo(f"Raw requests and responses: {p.root / 'runs' / rid / 'raw'}")
 
 
 @app.command()
