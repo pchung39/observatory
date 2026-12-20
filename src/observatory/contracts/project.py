@@ -24,6 +24,11 @@ class Project:
     cases: dict[str, CaseFile]  # by workload id
 
     @property
+    def repo(self) -> Path:
+        """The developer's repository: file inputs are relative to it."""
+        return self.root.parent
+
+    @property
     def incumbent(self) -> Deployment:
         return next(d for d in self.deployments if d.role == "incumbent")
 
