@@ -12,6 +12,7 @@ from typing import Any, Literal
 from observatory.contracts import Case, FieldEquals, Project, Trial
 from observatory.decisions.paired import Paired, compare
 from observatory.grading import Grade, grade
+from observatory.runner.run import latest_attempts
 from observatory.runner.store import Store
 
 INCOMPLETE_ERROR_SHARE = 0.10  # more errored attempts than this: too few results to judge
@@ -66,8 +67,9 @@ class RunView:
     run_id: str
     workload_id: str
     cases: dict[str, Case]
-    trials: dict[str, list[Trial]]  # by deployment
+    trials: dict[str, list[Trial]]  # by deployment: the latest finished attempt per case
     grades: dict[str, list[Grade]]  # by deployment
+    uncertain: int  # calls sent with no recorded result
 
 
 def _load(project: Project, run_id: str) -> RunView:
@@ -79,10 +81,14 @@ def _load(project: Project, run_id: str) -> RunView:
         store.close()
     cases = {c.id: c for c in project.cases[run.workload_id].cases}
     by_dep: dict[str, list[Trial]] = {d: [] for d in run.deployment_ids}
-    for t in trials:
+    uncertain = 0
+    for t in latest_attempts(trials).values():  # grade only each key's latest attempt
+        if t.status == "sent":
+            uncertain += 1
+            continue
         by_dep[t.deployment_id].append(t)
     grades = {d: [grade(cases[t.case_id], t) for t in ts] for d, ts in by_dep.items()}
-    return RunView(project, run_id, run.workload_id, cases, by_dep, grades)
+    return RunView(project, run_id, run.workload_id, cases, by_dep, grades, uncertain)
 
 
 def _median(values: list[float | None]) -> float | None:
@@ -176,6 +182,15 @@ def build_report(project: Project, run_id: str) -> str:
         budget = run.budget_usd or 0.0
         add(f"Paused: the budget (${budget:.4f}) could not cover the next call. "
             f"{sent} of {planned} requests sent.")
+    if run.status == "interrupted":
+        add(f"Interrupted: {sent} of {planned} requests sent. "
+            f"Continue with: observatory resume {run.id}")
+    if view.uncertain:
+        n = view.uncertain
+        add(f"Uncertain: {n} call{' was' if n == 1 else 's were'} sent but "
+            f"{'has' if n == 1 else 'have'} no recorded result; "
+            f"{'it' if n == 1 else 'they'} may have been billed. "
+            "Resume with --retry-uncertain to send again.")
     add("")
 
     add("Screen")

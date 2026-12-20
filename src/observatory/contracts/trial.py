@@ -16,6 +16,8 @@ class Trial(BaseModel):
     attempt: int = 1
     status: Literal["sent", "ok", "error"]  # "sent": dispatched, no result recorded yet
     error: str | None = None
+    # provider | unavailable | interrupted | uncertain (task 7 refines provider errors)
+    error_kind: str | None = None
     output_text: str | None = None  # the full answer text; None when the attempt failed
     served_model: str | None = None  # what the server says it ran; None if not reported
     served_provider: str | None = None  # e.g. the host OpenRouter routed to
@@ -54,7 +56,7 @@ class Run(BaseModel):
     created_at: str
     observatory_version: str
     plan_id: str | None = None
-    status: Literal["running", "done", "paused_budget", "interrupted"] = "running"
+    status: Literal["running", "done", "paused_budget", "interrupted", "uncertain"] = "running"
     repeats: int = 1
     max_output_tokens: int = 512
     budget_usd: float | None = None

@@ -7,6 +7,7 @@ import typer
 
 from observatory.contracts import ContractError, Project, load_project
 from observatory.plan import (
+    Plan,
     PlanError,
     build_plan,
     describe,
@@ -15,7 +16,8 @@ from observatory.plan import (
     write_plan,
 )
 from observatory.report.terminal import build_report
-from observatory.runner.run import run_plan
+from observatory.runner.run import new_run_id, remaining, resume_run, run_plan
+from observatory.runner.store import Store
 
 app = typer.Typer(
     help="Observatory: test open-weight models on one workload of your app, with evidence.",
@@ -89,8 +91,61 @@ def run(
         if not typer.confirm(question, default=False):
             typer.echo("Nothing was sent.")
             raise typer.Exit(1)
-    rid = run_plan(p, the_plan, run_id=run_id)
+    rid = run_id or new_run_id()
+    try:
+        run_plan(p, the_plan, run_id=rid)
+    except KeyboardInterrupt:
+        typer.echo(f"\nInterrupted. Continue with: observatory resume {rid} --project {p.repo}")
+        raise typer.Exit(130) from None
     typer.echo(build_report(p, rid), nl=False)
+
+
+@app.command()
+def resume(
+    run_id: str,
+    project: ProjectOpt = Path("."),
+    retry_uncertain: Annotated[bool, typer.Option(
+        "--retry-uncertain",
+        help="Resend calls that were sent but have no result. They may have been billed.")]
+        = False,
+    yes: Annotated[bool, typer.Option("--yes", help="Approve without asking.")] = False,
+) -> None:
+    """Continue an interrupted or paused run without repeating finished calls."""
+    p = _project(project)
+    try:
+        todo = remaining(p, run_id, retry_uncertain)
+        store_plan = _run_plan_of(p, run_id)
+    except (KeyError, PlanError) as e:
+        typer.echo(f"error: {e}", err=True)
+        raise typer.Exit(2) from e
+    remote = {d.id: d.destination for d in store_plan.remote}
+    n = sum(v for k, v in todo.items() if k in remote)
+    if n and not yes:
+        hosts = ", ".join(sorted({remote[k] for k, v in todo.items() if k in remote and v}))
+        if not typer.confirm(f"Resume {run_id}: send up to {n} requests to {hosts}, "
+                             f"within the remaining budget?", default=False):
+            typer.echo("Nothing was sent.")
+            raise typer.Exit(1)
+    try:
+        resume_run(p, run_id, retry_uncertain=retry_uncertain)
+    except PlanError as e:
+        typer.echo(f"error: {e}", err=True)
+        raise typer.Exit(2) from e
+    except KeyboardInterrupt:
+        typer.echo(f"\nInterrupted. Continue with: observatory resume {run_id} --project {p.repo}")
+        raise typer.Exit(130) from None
+    typer.echo(build_report(p, run_id), nl=False)
+
+
+def _run_plan_of(p: Project, run_id: str) -> Plan:
+    store = Store(p.root / "runs" / "observatory.db")
+    try:
+        run = store.get_run(run_id)
+    finally:
+        store.close()
+    if run.plan_id is None:
+        raise PlanError(f"run {run_id} has no plan to resume from")
+    return load_plan(p.root / "plans" / f"{run.plan_id}.yaml")
 
 
 @app.command()
