@@ -29,6 +29,7 @@ class Finding:
     passed: int
     errors: int
     categories: dict[str, int]  # failure category → count
+    format_only: int = 0  # right value in the wrong format
 
 
 @dataclass(frozen=True)
@@ -129,7 +130,7 @@ def profile(project: Project, workload_id: str) -> Profile:
             findings_by_model[d.model] = Finding(
                 model=d.model, deployment_id=dep_id, run_id=run.id, split=run.split,
                 cases=len(results), passed=kinds.count("pass"), errors=kinds.count("error"),
-                categories=dict(cats))
+                categories=dict(cats), format_only=kinds.count("format"))
 
     if inc_costs is not None:
         cost, source = inc_costs, "measured"
