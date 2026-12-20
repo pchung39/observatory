@@ -62,14 +62,49 @@ class ScreenRow:
 
 
 @dataclass(frozen=True)
+class CaseResult:
+    """One case on one deployment, across its repeats."""
+
+    grade: Grade  # the case's verdict: pass only if every repeat passed
+    trial: Trial  # the trial behind that verdict
+    passes: int
+    graded: int  # repeats with an answer to grade
+    reps: int
+
+    @property
+    def unstable(self) -> bool:
+        return 0 < self.passes < self.graded
+
+
+@dataclass(frozen=True)
 class RunView:
     project: Project
     run_id: str
     workload_id: str
     cases: dict[str, Case]
-    trials: dict[str, list[Trial]]  # by deployment: the latest finished attempt per case
-    grades: dict[str, list[Grade]]  # by deployment
+    trials: dict[str, list[Trial]]  # by deployment: each key's latest finished attempt
+    results: dict[str, dict[str, CaseResult]]  # by deployment, then case
     uncertain: int  # calls sent with no recorded result
+
+    @property
+    def grades(self) -> dict[str, list[Grade]]:
+        """One verdict per case, by deployment."""
+        return {d: [r.grade for r in rs.values()] for d, rs in self.results.items()}
+
+
+def _case_result(pairs: list[tuple[Trial, Grade]]) -> CaseResult:
+    """Pass only if every repeat passed; a failure wins over an error; errors stay errors."""
+    graded = [(t, g) for t, g in pairs if g.outcome != "error"]
+    passes = sum(g.outcome == "pass" for _, g in graded)
+    failing = [(t, g) for t, g in graded if g.outcome == "fail"]
+    errored = [(t, g) for t, g in pairs if g.outcome == "error"]
+    if failing:
+        t, g = failing[0]
+    elif errored:
+        t, g = errored[0]
+    else:
+        t, g = graded[0]
+    return CaseResult(g, t, passes, len(graded), len(pairs))
 
 
 def _load(project: Project, run_id: str) -> RunView:
@@ -87,8 +122,14 @@ def _load(project: Project, run_id: str) -> RunView:
             uncertain += 1
             continue
         by_dep[t.deployment_id].append(t)
-    grades = {d: [grade(cases[t.case_id], t) for t in ts] for d, ts in by_dep.items()}
-    return RunView(project, run_id, run.workload_id, cases, by_dep, grades, uncertain)
+    results: dict[str, dict[str, CaseResult]] = {}
+    for d, ts in by_dep.items():
+        per_case: dict[str, list[tuple[Trial, Grade]]] = {}
+        for t in sorted(ts, key=lambda t: t.repetition):
+            per_case.setdefault(t.case_id, []).append((t, grade(cases[t.case_id], t)))
+        results[d] = {cid: _case_result(per_case[cid]) for cid in run.case_ids
+                      if cid in per_case}
+    return RunView(project, run_id, run.workload_id, cases, by_dep, results, uncertain)
 
 
 def _median(values: list[float | None]) -> float | None:
@@ -97,20 +138,22 @@ def _median(values: list[float | None]) -> float | None:
 
 
 def _row(view: RunView, dep_id: str) -> ScreenRow:
-    trials, grades = view.trials[dep_id], view.grades[dep_id]
-    errors = sum(g.outcome == "error" for g in grades)
-    passed = sum(g.outcome == "pass" for g in grades)
+    trials, results = view.trials[dep_id], view.results[dep_id]
+    errors = sum(t.status == "error" for t in trials)
+    passed = sum(r.grade.outcome == "pass" for r in results.values())
     costs = [t.cost_usd for t in trials if t.cost_usd is not None]
     total_cost = sum(costs) if costs else None
     if dep_id == view.project.incumbent.id:
         status: Status = "baseline"
     elif trials and errors / len(trials) > INCOMPLETE_ERROR_SHARE:
         status = "incomplete"
+    elif any(r.unstable for r in results.values()):
+        status = "retest"
     else:
         status = "advance"
     return ScreenRow(
-        deployment_id=dep_id, status=status, cases=len(trials), passed=passed,
-        graded=len(trials) - errors, errors=errors,
+        deployment_id=dep_id, status=status, cases=len(results), passed=passed,
+        graded=sum(r.grade.outcome != "error" for r in results.values()), errors=errors,
         p50_first_content_ms=_median([t.first_content_ms for t in trials]),
         p50_total_ms=_median([t.total_ms for t in trials]),
         cost_per_case=total_cost / len(costs) if costs and total_cost is not None else None,
@@ -135,18 +178,21 @@ def _v(value: Any) -> str:
     return "null" if value is None else repr(value)
 
 
-def _fail_line(case: Case, g: Grade, trial: Trial) -> str:
+def _fail_line(case: Case, r: CaseResult) -> str:
+    g, trial = r.grade, r.trial
+    note = f" (passed {r.passes}/{r.reps})" if r.reps > 1 else ""
     if g.outcome == "error":
-        return f"{case.id}: {g.detail}"
-    failed = next(r for r in g.checks if r.status in ("fail", "unknown"))
+        tries = f" ({trial.attempt} attempts)" if trial.attempt > 1 else ""
+        return f"{case.id}: {g.detail}{tries}{note}"
+    failed = next(x for x in g.checks if x.status in ("fail", "unknown"))
     check = case.expect[failed.index]
     if isinstance(check, FieldEquals) and isinstance(g.answer, dict):
         got = g.answer.get(check.field)
-        return f"{case.id}: answered {_v(got)}, expected {_v(check.value)}"
+        return f"{case.id}: answered {_v(got)}, expected {_v(check.value)}{note}"
     if g.category == "bad_format" and "expected value appears" in g.detail:
         excerpt = (trial.output_text or "")[:60]
-        return f"{case.id}: right value in the wrong format: {excerpt!r}"
-    return f"{case.id}: {g.detail}"
+        return f"{case.id}: right value in the wrong format: {excerpt!r}{note}"
+    return f"{case.id}: {g.detail}{note}"
 
 
 def _ms(v: float | None) -> str:
@@ -200,6 +246,12 @@ def build_report(project: Project, run_id: str) -> str:
         add(f"  {r.deployment_id:<12} {r.status:<11} {f'{r.passed}/{r.cases}':>7} {r.errors:>7} "
             f"{_ms(r.p50_first_content_ms):>15} {_ms(r.p50_total_ms):>10} "
             f"{_usd(r.cost_per_case):>10} {_usd(r.cost_per_pass):>10}")
+    if run.repeats > 1:
+        add(f"  {run.repeats} repeats per case; a case passes only if it passed every time.")
+    for d, rs in view.results.items():
+        unstable = [cid for cid, r in rs.items() if r.unstable]
+        if unstable:
+            add(f"  Unstable: {d}: {', '.join(unstable)}")
     add("")
 
     candidates = [d for d in view.trials if d != project.incumbent.id]
@@ -218,7 +270,6 @@ def build_report(project: Project, run_id: str) -> str:
 
     add("What went wrong")
     for d in view.trials:
-        trials = {t.case_id: t for t in view.trials[d]}
         failing = [g for g in view.grades[d] if g.outcome != "pass"]
         if not view.trials[d]:
             add(f"  {d}: no results")
@@ -233,7 +284,8 @@ def build_report(project: Project, run_id: str) -> str:
             add(f"    {category} ×{n}{suffix}")
             for g in failing:
                 if g.category == category:
-                    add(f"      {_fail_line(view.cases[g.case_id], g, trials[g.case_id])}")
+                    r = view.results[d][g.case_id]
+                    add(f"      {_fail_line(view.cases[g.case_id], r)}")
     add("")
 
     add("Next tests")

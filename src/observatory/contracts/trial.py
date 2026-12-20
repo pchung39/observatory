@@ -16,8 +16,10 @@ class Trial(BaseModel):
     attempt: int = 1
     status: Literal["sent", "ok", "error"]  # "sent": dispatched, no result recorded yet
     error: str | None = None
-    # provider | unavailable | interrupted | uncertain (task 7 refines provider errors)
+    # rate_limit | server_error | connection | timeout | client_error | stream_error
+    # | unavailable | interrupted | uncertain
     error_kind: str | None = None
+    http_status: int | None = None
     output_text: str | None = None  # the full answer text; None when the attempt failed
     served_model: str | None = None  # what the server says it ran; None if not reported
     served_provider: str | None = None  # e.g. the host OpenRouter routed to

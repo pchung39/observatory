@@ -25,8 +25,8 @@ What went wrong
       payments-alias: right value in the wrong format: 'The live payments deployment is dep-p9x210.'
       auth-alias: right value in the wrong format: '```json\n{"deployment_id": "dep-a0b1c8"}\n```'
     infrastructure_failure ×2 (not graded)
-      notifications-lookalike: offline script: rate_limit
-      platform-match: offline script: timeout
+      notifications-lookalike: offline script: rate_limit (3 attempts)
+      platform-match: offline script: timeout (3 attempts)
 
 Next tests
   cand-a: distractor: replace the lookalike records with unrelated ones, holding length, position and question fixed. If accuracy recovers, the lookalikes cause the errors.

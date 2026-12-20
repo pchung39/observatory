@@ -53,7 +53,8 @@ def test_run_records_every_trial_with_raw_files(project) -> None:
     run_id = run_workload(project, "deployment-lookup", split="dev", run_id="r-test")
     store = Store(project.root / "runs" / "observatory.db")
     trials = store.trials(run_id)
-    assert len(trials) == 9 * 3
+    assert len({t.key for t in trials}) == 9 * 3
+    assert len(trials) == 9 * 3 + 4  # cand-b's timeout and rate limit, retried twice each
     for t in trials:
         assert (project.root / t.raw_request_path).is_file(), t.key
         assert (project.root / t.raw_response_path).is_file(), t.key

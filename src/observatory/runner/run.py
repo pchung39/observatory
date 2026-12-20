@@ -12,6 +12,7 @@ Every attempt keeps its own raw files and row. Nothing is dropped.
 
 import json
 import secrets
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -72,7 +73,8 @@ def _trial_from_events(base: dict, events: list[Event], d: Deployment) -> Trial:
         **base,
         status="ok" if ok else "error",
         error=None if ok else str(end.data.get("message", "unknown error")),
-        error_kind=None if ok else "provider",
+        error_kind=None if ok else classify(events),
+        http_status=_status(events),
         output_text=end.data.get("text") if ok else None,
         served_model=end.data.get("served_model"),
         served_provider=end.data.get("served_provider"),
@@ -97,7 +99,37 @@ def _charge(trial: Trial, events: list[Event], reserved: float) -> float:
 
 ProviderFactory = Callable[[Deployment, Path], Adapter]
 Key = tuple[str, str, str, int]
-RESEND = {"interrupted", "unavailable"}
+RESEND = {"interrupted", "unavailable"}  # we stopped it, or it never left: send again
+RETRYABLE = {"rate_limit", "server_error", "connection", "timeout"}  # worth another try
+MAX_ATTEMPTS = 3
+BACKOFF_S = (1, 4)  # wait before attempts 2 and 3; offline deployments never wait
+
+
+def _status(events: list[Event]) -> int | None:
+    for e in reversed(events):
+        status = e.data.get("status")
+        if isinstance(status, int):
+            return status
+    return None
+
+
+def classify(events: list[Event]) -> str:
+    """Why a call failed, from its events. Decides whether a retry makes sense."""
+    end = events[-1].data
+    if end.get("error") == "timeout":
+        return "timeout"
+    status = _status(events)
+    if status == 429 or end.get("error") == "rate_limit":
+        return "rate_limit"
+    if status is not None and status >= 500:
+        return "server_error"
+    if status is not None and status >= 400:
+        return "client_error"
+    if any(e.kind == "first_content" for e in events):
+        return "stream_error"  # output started: a retry could be billed twice
+    if not any(e.kind == "first_byte" for e in events):
+        return "connection"
+    return "stream_error"
 
 
 def latest_attempts(trials: list[Trial]) -> dict[Key, Trial]:
@@ -115,6 +147,8 @@ def _next_attempt(prev: Trial | None, retry_uncertain: bool) -> int | None:
     if prev.status == "sent":
         return prev.attempt + 1 if retry_uncertain else None
     if prev.status == "error" and prev.error_kind in RESEND:
+        return prev.attempt + 1
+    if prev.status == "error" and prev.error_kind in RETRYABLE and prev.attempt < MAX_ATTEMPTS:
         return prev.attempt + 1
     return None
 
@@ -140,7 +174,8 @@ def _paths(raw: Path, case_id: str, rep: int, attempt: int) -> tuple[Path, Path]
 
 
 def _execute(project: Project, plan: Plan, run: Run, store: Store,
-             factory: ProviderFactory, retry_uncertain: bool) -> None:
+             factory: ProviderFactory, retry_uncertain: bool,
+             sleep: Callable[[float], None]) -> None:
     workload = project.workload(plan.workload)
     cases = {c.id: c for c in project.cases[plan.workload].cases}
     deployments = {d.id: d for d in project.deployments}
@@ -173,50 +208,58 @@ def _execute(project: Project, plan: Plan, run: Run, store: Store,
                         provider = factory(d, project.root)
                     except ProviderUnavailable as e:
                         unavailable = str(e)
-                request, digest = render(workload, c, d, project.repo,
-                                         max_tokens=plan.max_output_tokens)
-                base = {"run_id": run.id, "case_id": c.id, "deployment_id": d.id,
-                        "repetition": rep, "attempt": attempt, "input_hash": digest}
-                req_path, resp_path = _paths(raw, c.id, rep, attempt)
-                if provider is None:
-                    _write(req_path, json.dumps({"model": request.model,
-                                                 "messages": request.messages}, indent=2))
-                    _write(resp_path, "")
-                    store.add_trial(Trial(**base, status="error", error=unavailable,
-                                          error_kind="unavailable", reserved_usd=0.0,
-                                          charged_usd=0.0, raw_request_path=rel(req_path),
-                                          raw_response_path=rel(resp_path)))
-                    continue
-                reserved = estimate(request, d).ceiling_usd or 0.0
-                if not store.reserve(Trial(**base, status="sent", reserved_usd=reserved),
-                                     plan.budget_usd):
-                    run.status = "paused_budget"
-                    return
-                try:
-                    events = list(provider.stream(request))
-                except KeyboardInterrupt:
+                while True:
+                    request, digest = render(workload, c, d, project.repo,
+                                             max_tokens=plan.max_output_tokens)
+                    base = {"run_id": run.id, "case_id": c.id, "deployment_id": d.id,
+                            "repetition": rep, "attempt": attempt, "input_hash": digest}
+                    req_path, resp_path = _paths(raw, c.id, rep, attempt)
+                    if provider is None:
+                        _write(req_path, json.dumps({"model": request.model,
+                                                     "messages": request.messages}, indent=2))
+                        _write(resp_path, "")
+                        store.add_trial(Trial(**base, status="error", error=unavailable,
+                                              error_kind="unavailable", reserved_usd=0.0,
+                                              charged_usd=0.0, raw_request_path=rel(req_path),
+                                              raw_response_path=rel(resp_path)))
+                        break
+                    reserved = estimate(request, d).ceiling_usd or 0.0
+                    if not store.reserve(Trial(**base, status="sent", reserved_usd=reserved),
+                                         plan.budget_usd):
+                        run.status = "paused_budget"
+                        return
+                    try:
+                        events = list(provider.stream(request))
+                    except KeyboardInterrupt:
+                        _write(req_path, json.dumps(provider.raw_request, indent=2))
+                        _write(resp_path, provider.raw_response)
+                        store.finish_trial(Trial(
+                            **base, status="error", error="interrupted by the user",
+                            error_kind="interrupted", reserved_usd=reserved, charged_usd=reserved,
+                            raw_request_path=rel(req_path), raw_response_path=rel(resp_path)))
+                        run.status = "interrupted"
+                        store.update_run(run)
+                        raise
                     _write(req_path, json.dumps(provider.raw_request, indent=2))
                     _write(resp_path, provider.raw_response)
-                    store.finish_trial(Trial(
-                        **base, status="error", error="interrupted by the user",
-                        error_kind="interrupted", reserved_usd=reserved, charged_usd=reserved,
-                        raw_request_path=rel(req_path), raw_response_path=rel(resp_path)))
-                    run.status = "interrupted"
-                    store.update_run(run)
-                    raise
-                _write(req_path, json.dumps(provider.raw_request, indent=2))
-                _write(resp_path, provider.raw_response)
-                trial = _trial_from_events(base, events, d)
-                trial.reserved_usd = reserved
-                trial.charged_usd = _charge(trial, events, reserved)
-                trial.raw_request_path = rel(req_path)
-                trial.raw_response_path = rel(resp_path)
-                store.finish_trial(trial)
+                    trial = _trial_from_events(base, events, d)
+                    trial.reserved_usd = reserved
+                    trial.charged_usd = _charge(trial, events, reserved)
+                    trial.raw_request_path = rel(req_path)
+                    trial.raw_response_path = rel(resp_path)
+                    store.finish_trial(trial)
+                    if (trial.error_kind in RETRYABLE and attempt < MAX_ATTEMPTS):
+                        if d.provider != "offline":
+                            sleep(BACKOFF_S[attempt - 1])
+                        attempt += 1
+                        continue
+                    break
     run.status = "uncertain" if uncertain_left else "done"
 
 
 def run_plan(project: Project, plan: Plan, *, run_id: str | None = None,
-             provider_factory: ProviderFactory | None = None) -> str:
+             provider_factory: ProviderFactory | None = None,
+             sleep: Callable[[float], None] = time.sleep) -> str:
     """Run exactly what the plan froze. Refuses if anything changed since it was made."""
     problems = verify_plan(project, plan)
     if problems:
@@ -237,7 +280,7 @@ def run_plan(project: Project, plan: Plan, *, run_id: str | None = None,
     store = Store(project.root / "runs" / "observatory.db")
     try:
         store.add_run(run)
-        _execute(project, plan, run, store, provider_factory or make_provider, False)
+        _execute(project, plan, run, store, provider_factory or make_provider, False, sleep)
         store.update_run(run)
     finally:
         store.close()
@@ -245,7 +288,8 @@ def run_plan(project: Project, plan: Plan, *, run_id: str | None = None,
 
 
 def resume_run(project: Project, run_id: str, *, retry_uncertain: bool = False,
-               provider_factory: ProviderFactory | None = None) -> str:
+               provider_factory: ProviderFactory | None = None,
+               sleep: Callable[[float], None] = time.sleep) -> str:
     """Continue a run from its plan without repeating finished calls."""
     store = Store(project.root / "runs" / "observatory.db")
     try:
@@ -259,7 +303,8 @@ def resume_run(project: Project, run_id: str, *, retry_uncertain: bool = False,
                             + "\n  ".join(problems))
         run.status = "running"
         store.update_run(run)
-        _execute(project, plan, run, store, provider_factory or make_provider, retry_uncertain)
+        _execute(project, plan, run, store, provider_factory or make_provider, retry_uncertain,
+                 sleep)
         store.update_run(run)
     finally:
         store.close()

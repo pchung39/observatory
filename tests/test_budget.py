@@ -13,6 +13,7 @@ from observatory.runner.offline import OfflineProvider, load_script
 from observatory.runner.run import run_plan
 from observatory.runner.store import Store
 
+NO_WAIT = lambda seconds: None  # noqa: E731  retries in tests do not sleep
 EXAMPLE = Path(__file__).parent.parent / "examples" / "support-logs"
 PAID = {"id": "paid", "role": "candidate", "provider": "openai_compat", "model": "x/y",
         "base_url": "https://openrouter.ai/api/v1", "api_key_env": "OPENROUTER_API_KEY",
@@ -65,7 +66,7 @@ def trials(project, run_id):
 def test_a_budget_below_one_call_sends_nothing(project) -> None:
     plan = build_plan(project, "deployment-lookup", deployment_ids=["paid"], budget_usd=1e-9,
                       max_output_tokens=64)
-    run_id = run_plan(project, plan, run_id="r", provider_factory=scripted)
+    run_id = run_plan(project, plan, run_id="r", provider_factory=scripted, sleep=NO_WAIT)
     s, ts = trials(project, run_id)
     assert ts == []
     assert s.get_run(run_id).status == "paused_budget"
@@ -78,7 +79,7 @@ def test_spend_never_exceeds_the_budget(project) -> None:
     budget = per_call * 1.5
     plan = build_plan(project, "deployment-lookup", deployment_ids=["paid"],
                       budget_usd=budget, max_output_tokens=64)
-    run_id = run_plan(project, plan, run_id="r", provider_factory=scripted)
+    run_id = run_plan(project, plan, run_id="r", provider_factory=scripted, sleep=NO_WAIT)
     s, ts = trials(project, run_id)
     assert 1 <= len(ts) < 9  # settled costs are below the ceilings, so more than one fits
     assert all(t.status == "ok" for t in ts)
@@ -89,7 +90,7 @@ def test_spend_never_exceeds_the_budget(project) -> None:
 def test_completed_calls_are_charged_their_reported_cost(project) -> None:
     plan = build_plan(project, "deployment-lookup", deployment_ids=["paid"], budget_usd=10.0,
                       max_output_tokens=64)
-    run_id = run_plan(project, plan, run_id="r", provider_factory=scripted)
+    run_id = run_plan(project, plan, run_id="r", provider_factory=scripted, sleep=NO_WAIT)
     s, ts = trials(project, run_id)
     assert s.get_run(run_id).status == "done"
     for t in ts:
@@ -101,7 +102,8 @@ def test_completed_calls_are_charged_their_reported_cost(project) -> None:
 def test_a_cut_off_stream_is_charged_its_full_reservation(project) -> None:
     plan = build_plan(project, "deployment-lookup", deployment_ids=["paid"], budget_usd=10.0,
                       max_output_tokens=64)
-    run_id = run_plan(project, plan, run_id="r", provider_factory=lambda d, r: CutOff())
+    run_id = run_plan(project, plan, run_id="r", provider_factory=lambda d, r: CutOff(),
+                      sleep=NO_WAIT)
     _, ts = trials(project, run_id)
     assert all(t.status == "error" and t.charged_usd == t.reserved_usd > 0 for t in ts)
 
@@ -109,7 +111,8 @@ def test_a_cut_off_stream_is_charged_its_full_reservation(project) -> None:
 def test_a_refused_connection_costs_nothing(project) -> None:
     plan = build_plan(project, "deployment-lookup", deployment_ids=["paid"], budget_usd=10.0,
                       max_output_tokens=64)
-    run_id = run_plan(project, plan, run_id="r", provider_factory=lambda d, r: Refused())
+    run_id = run_plan(project, plan, run_id="r", provider_factory=lambda d, r: Refused(),
+                      sleep=NO_WAIT)
     _, ts = trials(project, run_id)
     assert all(t.status == "error" and t.charged_usd == 0 for t in ts)
 
@@ -117,7 +120,7 @@ def test_a_refused_connection_costs_nothing(project) -> None:
 def test_report_says_the_run_paused(project) -> None:
     plan = build_plan(project, "deployment-lookup", deployment_ids=["paid"], budget_usd=1e-9,
                       max_output_tokens=64)
-    run_plan(project, plan, run_id="r", provider_factory=scripted)
+    run_plan(project, plan, run_id="r", provider_factory=scripted, sleep=NO_WAIT)
     text = build_report(project, "r")
     assert "Paused: the budget ($0.0000) could not cover the next call" in text
     assert "0 of 9 requests sent" in text
