@@ -119,3 +119,21 @@ responses:
     first_byte_ms: 107
     first_content_ms: 262
     total_ms: 484
+# Investigations. With native schema enforcement the format failures go away; the rate limit
+# and timeout do not (no entries: it answers as before).
+variants:
+  schema_mode:
+    payments-alias:
+      text: '{"deployment_id": "dep-p9x210"}'
+      input_tokens: 240
+      output_tokens: 8
+      first_byte_ms: 88
+      first_content_ms: 205
+      total_ms: 371
+    auth-alias:
+      text: '{"deployment_id": "dep-a0b1c8"}'
+      input_tokens: 213
+      output_tokens: 8
+      first_byte_ms: 90
+      first_content_ms: 211
+      total_ms: 380
