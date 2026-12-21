@@ -65,3 +65,11 @@ def test_an_apparent_winner_with_weak_evidence(tmp_path: Path) -> None:
                  "--project", str(repo), "--view", "plain")
     assert "INSUFFICIENT EVIDENCE" in out and "Open Model B" in out
     check("insufficient", out)
+
+
+def test_the_same_evidence_gives_the_same_interval_in_any_run(synthetic: Path) -> None:
+    def loss_row() -> str:
+        out = invoke("verify", "--run", "s", "--finalist", "split", "--project",
+                     str(synthetic), "--view", "plain")
+        return next(line for line in out.splitlines() if line.strip().startswith("loss"))
+    assert len({loss_row() for _ in range(4)}) == 1

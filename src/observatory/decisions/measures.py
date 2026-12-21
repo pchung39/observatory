@@ -141,7 +141,9 @@ def _requirements(view: RunView, a: Acceptance, m: DeploymentMeasures,
         for c in comparable:
             step = {"fixed": 1, "broken": -1}.get(c.change, 0)
             by_group.setdefault(view.cases[c.case_id].group, []).append(step)
-        boot = grouped_bootstrap(by_group, seed=_seed(view.run_id, m.deployment_id), conf=conf)
+        boot = grouped_bootstrap(by_group, seed=_seed(view.workload_id, m.deployment_id,
+                                                      *sorted(by_group)),
+                                 conf=conf)  # same evidence, same interval
         interval = (min(newcombe[0], boot[0]), max(newcombe[1], boot[1]))
         est = p.net / len(comparable)
         out.append(Requirement(

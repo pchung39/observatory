@@ -85,3 +85,12 @@ def test_a_run_without_saved_inputs_says_so(repo: Path) -> None:
 
 def test_an_untouched_project_reports_no_changes(repo: Path) -> None:
     assert build_view(project(repo), "v").notes == []
+
+
+def test_the_same_evidence_gives_the_same_interval_in_any_run(repo: Path) -> None:
+    p = project(repo)
+    again = build_verify_plan(p, "s", [Finalist(deployment_id="cand-b")], budget_usd=None)
+    run_plan(p, again, run_id="v-again")
+    first = build_view(project(repo), "v").measures.finalists["cand-b"].requirement("loss")
+    second = build_view(project(repo), "v-again").measures.finalists["cand-b"]
+    assert first.interval == second.requirement("loss").interval
