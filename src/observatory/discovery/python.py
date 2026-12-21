@@ -462,6 +462,8 @@ class After:
     effects: list[str] = field(default_factory=list)
     effect_cites: list[str] = field(default_factory=list)
     handled: list[str] = field(default_factory=list)
+    nulls: list[str] = field(default_factory=list)  # checks for a missing or null answer
+    null_cites: list[str] = field(default_factory=list)
     returned: bool = False
 
 
@@ -500,13 +502,48 @@ def follow(call: ast.Call, frame: Frame, out: After) -> None:
                 if last in VALIDATORS:
                     add(out.validation, out.validation_cites, f"validated with {last}", here)
                 if last in SIDE_EFFECTS and n is not stmt:
-                    add(out.effects, out.effect_cites, f"{unparse(x.func, 40)}()", here)
+                    add(out.effects, out.effect_cites, unparse(x, 60), here)
+                if (last == "get" and isinstance(x.func, ast.Attribute)
+                        and (dotted(x.func.value) or "").split(".")[0] in tracked):
+                    add(out.nulls, out.null_cites,
+                        f"reads with {unparse(x, 50)} (a missing key gives None)", here)
+            if isinstance(x, ast.Compare) and _is_none_check(x, tracked):
+                add(out.nulls, out.null_cites, f"checks {unparse(x, 50)}", here)
+            if (isinstance(x, ast.If) and isinstance(x.test, ast.UnaryOp)
+                    and isinstance(x.test.op, ast.Not) and isinstance(x.test.operand, ast.Name)
+                    and x.test.operand.id in tracked):
+                add(out.nulls, out.null_cites, f"checks {unparse(x.test, 50)}", here)
             if (isinstance(x, ast.Subscript) and isinstance(x.slice, ast.Constant)
                     and isinstance(x.slice.value, str)):
                 add(out.steps, out.cites, f"reads {x.slice.value}", here)
         if isinstance(n, ast.Return) or (n is stmt and isinstance(n, ast.Return)):
             out.returned = True
             add(out.steps, out.cites, "returned to the caller", here)
+
+
+def _is_none_check(node: ast.Compare, tracked: set[str]) -> bool:
+    sides = [node.left, *node.comparators]
+    none = any(isinstance(x, ast.Constant) and x.value is None for x in sides)
+    ops = all(isinstance(o, (ast.Is, ast.IsNot, ast.Eq, ast.NotEq)) for o in node.ops)
+    names = {n.id for side in sides for n in ast.walk(side) if isinstance(n, ast.Name)}
+    return none and ops and bool(names & tracked)
+
+
+def after_call(f: "Found", frame: Frame) -> After:
+    """Follow the answer out of the call and back up through wrappers, while it is returned."""
+    after = After()
+    inner = frame
+    current_call: ast.Call = f.call
+    while True:
+        follow(current_call, inner, after)
+        parent = inner.caller
+        if parent is None or not after.returned:
+            break
+        expr, outer = parent
+        after.returned = False
+        after.steps = [s for s in after.steps if s != "returned to the caller"]
+        inner, current_call = outer, expr
+    return after
 
 
 def add(items: list[str], cites: list[str], text: str, where: str) -> None:
@@ -665,18 +702,7 @@ def call_site(f: Found, frame: Frame, modules: dict[str, Module]) -> CallSite:
                   cite=list(dict.fromkeys(p.input_cites)),
                   note=("loaded at runtime: " + "; ".join(p.loaded)) if p.loaded else None)
     fmt = keyword_fact(f.call, FORMAT_ARGS, frame, here, "not set: free text")
-    after = After()
-    inner = frame
-    current_call: ast.Call = f.call
-    while True:
-        follow(current_call, inner, after)
-        parent = inner.caller
-        if parent is None or not after.returned:
-            break
-        expr, outer = parent
-        after.returned = False
-        after.steps = [s for s in after.steps if s != "returned to the caller"]
-        inner, current_call = outer, expr
+    after = after_call(f, frame)
     order = {"parsed as JSON": 0, "returned to the caller": 2}
     steps = sorted(after.steps, key=lambda x: order.get(x, 1))
     downstream = Fact(value="; ".join(steps) or "not used after the call",

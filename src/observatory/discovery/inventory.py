@@ -70,3 +70,30 @@ class Inventory(_Model):
     other_calls: list[CallSite]  # tests, mocks and examples: not workloads
     possible: list[Possible]
     notes: list[str] = Field(default_factory=list)
+
+
+class Caller(_Model):
+    """A production call of the workload's entry function."""
+    path: str
+    line: int
+    function: str | None
+    passes: Fact  # what it passes in
+    uses: Fact  # what it does with the answer
+
+
+class Profile(_Model):
+    """One workload followed upstream and downstream (M6.2). Read-only, like the inventory."""
+    model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
+
+    version: Literal["1"] = VERSION
+    root: str
+    workload: Workload
+    upstream: Fact  # who calls the entry, or that nothing in the repo does
+    callers: list[Caller]
+    schema_: Fact = Field(alias="schema")  # the answer's structure
+    null_handling: Fact
+    on_bad_output: Fact  # what happens when the answer is malformed
+    fallback: Fact
+    retries: Fact  # through callers
+    side_effects: Fact  # through callers
+    unknowns: list[str]  # what the repo cannot answer
