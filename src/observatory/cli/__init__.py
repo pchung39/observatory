@@ -47,7 +47,12 @@ def _console() -> Console:
     return Console(width=min(shutil.get_terminal_size((116, 40)).columns, 120))
 
 
-def _print_report(p: Project, run_id: str, view: str, revised: bool = False) -> None:
+def _print_report(p: Project, run_id: str, view: str, revised: bool = False,
+                  as_json: bool = False) -> None:
+    if as_json:
+        from observatory.report.machine import report_json
+        typer.echo(report_json(p, run_id, revised=revised), nl=False)
+        return
     store = Store(p.root / "runs" / "observatory.db")
     try:
         kind = store.get_run(run_id).kind
@@ -64,6 +69,11 @@ def _print_report(p: Project, run_id: str, view: str, revised: bool = False) -> 
         pretty_report(p, run_id, _console())
     else:
         typer.echo(build_report(p, run_id), nl=False)
+
+
+JsonOpt = Annotated[bool, typer.Option(
+    "--json", help="Print versioned JSON for agents. Never asks: a plan that sends data "
+    "needs --yes, given only after the developer approved the plan.")]
 
 
 @app.callback()
@@ -95,6 +105,7 @@ def run(
         "--yes", help="Approve without asking. Only after the plan was reviewed.")] = False,
     run_id: Annotated[str | None, typer.Option(help="Name the run (default: generated).")] = None,
     view: ViewOpt = "auto",
+    as_json: JsonOpt = False,
 ) -> None:
     """Run a plan's cases on its deployments, then print the report.
 
@@ -120,20 +131,26 @@ def run(
         typer.echo("error: the project changed since the plan was made:\n  "
                    + "\n  ".join(problems) + "\nMake a new plan.", err=True)
         raise typer.Exit(2)
-    _approve(p, the_plan, yes)
+    _approve(p, the_plan, yes, as_json)
     rid = run_id or new_run_id()
     try:
         run_plan(p, the_plan, run_id=rid)
     except KeyboardInterrupt:
         typer.echo(f"\nInterrupted. Continue with: observatory resume {rid} --project {p.repo}")
         raise typer.Exit(130) from None
-    _print_report(p, rid, view)
+    _print_report(p, rid, view, as_json=as_json)
 
 
-def _approve(p: Project, the_plan: Plan, yes: bool) -> None:
+def _approve(p: Project, the_plan: Plan, yes: bool, as_json: bool = False) -> None:
     """Show the plan and ask before anything is sent to a provider."""
     if not the_plan.remote or yes:
         return
+    if as_json:
+        hosts = ", ".join(sorted({d.destination for d in the_plan.remote}))
+        typer.echo(f"error: this plan sends data to {hosts}, and --json never asks. Show the "
+                   f"developer the plan (observatory plan ... --json), and pass --yes only "
+                   "after they approve it. Nothing was sent.", err=True)
+        raise typer.Exit(2)
     typer.echo(describe(the_plan, p))
     hosts = ", ".join(sorted({d.destination for d in the_plan.remote}))
     n = sum(d.requests for d in the_plan.remote)
@@ -154,6 +171,9 @@ def probe(
     budget_usd: Annotated[float | None, typer.Option(
         help="Spend cap. Required for real providers.")] = None,
     yes: Annotated[bool, typer.Option("--yes", help="Approve without asking.")] = False,
+    dry_run: Annotated[bool, typer.Option(
+        "--dry-run", help="Show what the probe would send, and its cost, then stop.")] = False,
+    as_json: JsonOpt = False,
 ) -> None:
     """Check pinned deployments on the shortest and longest cases before screening.
 
@@ -169,7 +189,18 @@ def probe(
     except (PlanError, ContractError) as e:
         typer.echo(f"error: {e}", err=True)
         raise typer.Exit(2) from e
-    _approve(p, the_plan, yes)
+    if dry_run:
+        again = " ".join(["observatory probe --workload", workload,
+                          *(f"--deployment {d}" for d in deployment),
+                          *([f"--budget-usd {budget_usd:g}"] if budget_usd is not None else []),
+                          "--project", str(p.repo), "--yes"])
+        if as_json:
+            from observatory.report.machine import plan_out
+            typer.echo(plan_out(the_plan, p, path=None, next=[again]).model_dump_json(indent=2))
+        else:
+            typer.echo(describe(the_plan, p) + f"\nNothing was sent. To run it: {again}")
+        return
+    _approve(p, the_plan, yes, as_json)
     rid = new_run_id()
     try:
         run_plan(p, the_plan, run_id=rid)
@@ -177,6 +208,20 @@ def probe(
         typer.echo(f"\nInterrupted. Continue with: observatory resume {rid} --project {p.repo}")
         raise typer.Exit(130) from None
     names = {d.id: d.display_name for d in p.deployments}
+    if as_json:
+        from observatory.report.machine import ProbeOut, ProbeResultOut
+        verdicts = {True: "passed", False: "rule_out", None: "not_probed"}
+        results = probe_results(p, rid)
+        facts = record_measured(p, rid)
+        typer.echo(ProbeOut(
+            run_id=rid, workload=workload, cases=the_plan.case_ids,
+            results=[ProbeResultOut(deployment_id=d, name=names[d], verdict=verdicts[r.ok],
+                                    problems=r.problems, schema_checked=r.schema_checked)
+                     for d, r in results.items()],
+            measured_facts=len(facts),
+            measured_path=str(p.root / "catalog" / "measured.yaml"),
+            raw=str(p.root / "runs" / rid / "raw")).model_dump_json(indent=2))
+        return
     typer.echo(f"Probe {rid} · {workload} · cases {', '.join(the_plan.case_ids)}")
     for dep_id, r in probe_results(p, rid).items():
         verdict = {True: "passed", False: "rule out", None: "not probed"}[r.ok]
@@ -199,6 +244,7 @@ def verify(
         help="Spend cap. Required for real providers.")] = None,
     yes: Annotated[bool, typer.Option("--yes", help="Approve without asking.")] = False,
     view: ViewOpt = "auto",
+    as_json: JsonOpt = False,
 ) -> None:
     """Run finalists and the current model on the untouched holdout, then recommend.
 
@@ -214,14 +260,14 @@ def verify(
         typer.echo(f"error: {e}", err=True)
         raise typer.Exit(2) from e
     write_plan(p, the_plan)
-    _approve(p, the_plan, yes)
+    _approve(p, the_plan, yes, as_json)
     rid = new_run_id()
     try:
         run_plan(p, the_plan, run_id=rid)
     except KeyboardInterrupt:
         typer.echo(f"\nInterrupted. Continue with: observatory resume {rid} --project {p.repo}")
         raise typer.Exit(130) from None
-    _print_report(p, rid, view)
+    _print_report(p, rid, view, as_json=as_json)
 
 
 @app.command()
@@ -277,11 +323,12 @@ def _run_plan_of(p: Project, run_id: str) -> Plan:
 def report(run_id: str, project: ProjectOpt = Path("."), view: ViewOpt = "auto",
            revised: Annotated[bool, typer.Option(
                "--revised", help="Judge a verify run by today's files instead of the inputs it "
-               "was made with. Labelled as a revised analysis.")] = False) -> None:
+               "was made with. Labelled as a revised analysis.")] = False,
+           as_json: JsonOpt = False) -> None:
     """Print the report for a finished run."""
     p = _project(project)
     try:
-        _print_report(p, run_id, view, revised)
+        _print_report(p, run_id, view, revised, as_json)
     except KeyError as e:
         typer.echo(f"error: {e.args[0]}", err=True)
         raise typer.Exit(2) from e
@@ -471,6 +518,7 @@ def plan(
     max_output_tokens: Annotated[int, typer.Option(help="Output cap per call.")] = 512,
     budget_usd: Annotated[float | None, typer.Option(
         help="Spend cap for the run. Required when any deployment is a real provider.")] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the plan as JSON.")] = False,
 ) -> None:
     """Freeze what a run will do, show its cost and where data goes, and save it."""
     if split not in ("dev", "holdout", "all"):
@@ -484,6 +532,11 @@ def plan(
         typer.echo(f"error: {e}", err=True)
         raise typer.Exit(2) from e
     path = write_plan(p, made)
+    if as_json:
+        from observatory.report.machine import plan_out
+        typer.echo(plan_out(made, p, path=str(path),
+                            next=[f"observatory run --plan {path}"]).model_dump_json(indent=2))
+        return
     typer.echo(describe(made, p), nl=False)
     typer.echo(f"\nSaved: {path}\nTo approve and run: observatory run --plan {path}")
 
@@ -496,6 +549,9 @@ def candidates(
         "--add", help="Add the picks to deployments.yaml, pinned to their host.")] = False,
     yes: Annotated[bool, typer.Option("--yes", help="Add without asking.")] = False,
     view: ViewOpt = "auto",
+    as_json: Annotated[bool, typer.Option(
+        "--json", help="Print the picks as JSON. Read-only: cannot be combined with --add.")]
+        = False,
 ) -> None:
     """Pick three open-weight candidates for a workload from the catalog snapshot.
 
@@ -517,6 +573,10 @@ def candidates(
     from observatory.selection.profile import profile
     from observatory.selection.view import describe_selection
 
+    if as_json and add:
+        typer.echo("error: --json only lists the picks. Show them to the developer, then "
+                   "add the approved ones with --add.", err=True)
+        raise typer.Exit(2)
     p = _project(project)
     snapshot = p.root / "catalog" / "snapshot.json"
     cat = load_snapshot(snapshot)
@@ -534,6 +594,11 @@ def candidates(
         raise typer.Exit(2) from e
     elig = eligible(resolved, prof, p.workload(workload).constraints, licenses, now=now)
     sel = choose(elig, prof, licenses=licenses)
+    if as_json:
+        from observatory.report.machine import candidates_out
+        typer.echo(candidates_out(prof, elig, sel, staleness(cat, now),
+                                  schema=case_schema(p, workload)).model_dump_json(indent=2))
+        return
     if _pretty(view):
         from observatory.selection.pretty import render
         render(prof, elig, sel, _console(), current=p.incumbent.display_name,
