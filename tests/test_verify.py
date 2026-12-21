@@ -108,3 +108,44 @@ def test_cli_verify_runs_and_records_a_verify_run(repo: Path) -> None:
     finally:
         s.close()
     assert "verify" in kinds
+
+
+def test_a_holdout_screen_warns_that_it_spends_those_groups(repo: Path) -> None:
+    from observatory.plan import build_plan
+    plan = build_plan(project(repo), "deployment-lookup", split="holdout")
+    assert any("holdout" in w and "verify" in w for w in plan.warnings)
+
+
+def test_groups_seen_before_are_left_out_of_verification(repo: Path) -> None:
+    run_workload(project(repo), "deployment-lookup", split="holdout",
+                 deployment_ids=["incumbent"], run_id="peek")
+    with pytest.raises(PlanError, match="no unseen holdout groups"):
+        build_verify_plan(project(repo), "s", [Finalist(deployment_id="cand-b")],
+                          budget_usd=None)
+
+
+def test_one_exposed_case_removes_its_whole_group(repo: Path) -> None:
+    from observatory.plan import build_plan
+    p = project(repo)
+    peek = build_plan(p, "deployment-lookup", split="holdout", case_ids=["reports-alias"],
+                      kind="probe")
+    run_plan(p, peek, run_id="peek")
+    plan = build_verify_plan(project(repo), "s", [Finalist(deployment_id="cand-b")],
+                             budget_usd=None)
+    assert "reports-alias" not in plan.case_ids and len(plan.case_ids) == 7
+    assert plan.exposed == {"reports": "reports-alias in probe run peek"}
+    assert any("left out" in w and "reports" in w for w in plan.warnings)
+    assert plan.holdout_spent == []
+
+
+def test_a_verify_run_after_exposure_is_contaminated(repo: Path) -> None:
+    from observatory.decisions.verify import contamination
+    from observatory.plan import build_plan
+    p = project(repo)
+    plan = build_verify_plan(p, "s", [Finalist(deployment_id="cand-b")], budget_usd=None)
+    peek = build_plan(p, "deployment-lookup", split="holdout", case_ids=["edge-match"],
+                      kind="probe")
+    run_plan(p, peek, run_id="peek")
+    run_plan(project(repo), plan, run_id="v")
+    found = contamination(project(repo), "v")
+    assert found == ["group edge was seen before this run: edge-match in probe run peek"]

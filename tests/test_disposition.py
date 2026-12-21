@@ -106,3 +106,11 @@ def test_would_change_has_no_duplicates() -> None:
            leans={"quality": "fails"})
     r = decide(run([a]), names=NAMES)
     assert len(r.would_change) == len(set(r.would_change))
+
+
+def test_exposed_groups_only_suggest_verifying_again() -> None:
+    a = dm("a", {"quality": "meets"})
+    r = decide(run([a]), names=NAMES,
+               holdout_spent=["group reports was seen before this run: x in probe run p"])
+    assert r.disposition == "insufficient_evidence"
+    assert any("verify again" in x.lower() and "left out" in x for x in r.would_change)

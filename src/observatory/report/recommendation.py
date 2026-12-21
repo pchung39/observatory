@@ -18,6 +18,7 @@ from rich.text import Text
 from observatory.contracts import Acceptance, FieldEquals, Project, Run
 from observatory.decisions.disposition import REQUIREMENT, Recommendation, decide
 from observatory.decisions.measures import DeploymentMeasures, Requirement, RunMeasures, measure
+from observatory.decisions.verify import contamination
 from observatory.grading.grade import GRADER_VERSION
 from observatory.plan import Plan, load_plan
 from observatory.report.pretty import CYAN, GREEN, GREY, RED, YELLOW
@@ -107,7 +108,8 @@ def build_view(project: Project, run_id: str) -> RecView:
     plan = load_plan(path) if path and path.exists() else None
     names = {d.id: d.display_name for d in project.deployments}
     m = measure(project, run_id)
-    rec = decide(m, names=names, holdout_spent=plan.holdout_spent if plan else None)
+    spent = [*(plan.holdout_spent if plan else []), *contamination(project, run_id)]
+    rec = decide(m, names=names, holdout_spent=spent or None)
     return RecView(project, run, plan, m, rec, names, load_view(project, run_id))
 
 

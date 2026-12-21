@@ -42,9 +42,12 @@ class ProbeResult:
 
 
 def probe_cases(project: Project, workload_id: str) -> list[str]:
-    """The shortest and the longest confirmed case, by rendered prompt length."""
+    """The shortest and the longest confirmed dev case, by rendered prompt length.
+
+    Never a holdout case: a probe that saw one would spend its group.
+    """
     w = project.workload(workload_id)
-    cases = [c for c in project.cases[workload_id].cases if c.confirmed]
+    cases = [c for c in project.cases[workload_id].cases if c.confirmed and c.split == "dev"]
     sized = sorted(cases, key=lambda c: (sum(len(m["content"])
                                              for m in messages_for(w, c, project.repo)), c.id))
     return list(dict.fromkeys([sized[0].id, sized[-1].id])) if sized else []

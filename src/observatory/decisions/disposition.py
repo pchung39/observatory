@@ -132,7 +132,12 @@ def decide(m: RunMeasures, *, names: dict[str, str],
         rec.headline = (f"Not enough evidence: the holdout may have shaped what is being "
                         f"tested, so it cannot verify {name(best)}.")
         rec.reasons = [f"holdout spent: {s}" for s in holdout_spent]
-        rec.would_change = ["Collect a fresh holdout of confirmed cases and verify again."]
+        if all(x.startswith("group ") for x in holdout_spent):
+            rec.would_change = ["Verify again: groups seen before are now left out, and the "
+                                "unseen ones still count. Add fresh holdout groups if too few "
+                                "remain."]
+        else:
+            rec.would_change = ["Collect a fresh holdout of confirmed cases and verify again."]
         return rec
     if m.current.error_share > MAX_ERROR_SHARE:
         rec.headline = f"Not enough evidence: {current} had too many errors to compare with."
