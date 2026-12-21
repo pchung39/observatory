@@ -295,7 +295,8 @@ def retries_fact(own: Fact, rows: list[tuple[Caller, After, Frame, ast.Call]]) -
                 texts.append(f"{frame.func.name} calls it inside a loop")
                 cites.append(cite(frame.mod.path, node))
     if not texts:
-        return Fact(value=own.value, status=own.status, cite=own.cite,
+        return Fact(value="none found in the call's function, its wrappers or its callers",
+                    status=own.status, cite=own.cite,
                     note="the SDK client may retry by default; its wrappers and callers in "
                          "this repo add no retries")
     return Fact(value="; ".join(texts), status="observed", cite=cites)

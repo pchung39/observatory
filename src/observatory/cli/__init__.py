@@ -311,6 +311,34 @@ def discover(
 
 
 @app.command()
+def profile(
+    entry: Annotated[str, typer.Argument(help="The workload's entry function, from discover.")],
+    path: Annotated[Path, typer.Argument(help="The app's repository.")] = Path("."),
+    as_json: Annotated[bool, typer.Option(
+        "--json", help="Print the profile as JSON, for the skill.")] = False,
+    view: ViewOpt = "auto",
+) -> None:
+    """Follow one workload upstream and downstream: callers, schema, null and bad answers,
+    fallbacks, retries and side effects. Read-only: nothing is run, sent or written."""
+    from observatory.discovery import profile as follow
+    from observatory.report.discovery import profile_text, render_profile
+    if not path.is_dir():
+        typer.echo(f"error: {path} is not a folder", err=True)
+        raise typer.Exit(2)
+    try:
+        p = follow(path, entry)
+    except LookupError as e:
+        typer.echo(f"error: {e.args[0]}", err=True)
+        raise typer.Exit(2) from e
+    if as_json:
+        typer.echo(p.model_dump_json(indent=2, by_alias=True))
+    elif _pretty(view):
+        render_profile(p, _console())
+    else:
+        typer.echo(profile_text(p), nl=False)
+
+
+@app.command()
 def plan(
     workload: Annotated[str, typer.Option(help="Workload id from workloads.yaml.")],
     project: ProjectOpt = Path("."),
