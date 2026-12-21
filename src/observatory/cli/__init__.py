@@ -47,7 +47,7 @@ def _console() -> Console:
     return Console(width=min(shutil.get_terminal_size((116, 40)).columns, 120))
 
 
-def _print_report(p: Project, run_id: str, view: str) -> None:
+def _print_report(p: Project, run_id: str, view: str, revised: bool = False) -> None:
     store = Store(p.root / "runs" / "observatory.db")
     try:
         kind = store.get_run(run_id).kind
@@ -56,9 +56,9 @@ def _print_report(p: Project, run_id: str, view: str) -> None:
     if kind == "verify":
         from observatory.report.recommendation import recommendation_text, render_recommendation
         if _pretty(view):
-            render_recommendation(p, run_id, _console())
+            render_recommendation(p, run_id, _console(), revised=revised)
         else:
-            typer.echo(recommendation_text(p, run_id), nl=False)
+            typer.echo(recommendation_text(p, run_id, revised=revised), nl=False)
         return
     if _pretty(view):
         pretty_report(p, run_id, _console())
@@ -274,11 +274,14 @@ def _run_plan_of(p: Project, run_id: str) -> Plan:
 
 
 @app.command()
-def report(run_id: str, project: ProjectOpt = Path("."), view: ViewOpt = "auto") -> None:
+def report(run_id: str, project: ProjectOpt = Path("."), view: ViewOpt = "auto",
+           revised: Annotated[bool, typer.Option(
+               "--revised", help="Judge a verify run by today's files instead of the inputs it "
+               "was made with. Labelled as a revised analysis.")] = False) -> None:
     """Print the report for a finished run."""
     p = _project(project)
     try:
-        _print_report(p, run_id, view)
+        _print_report(p, run_id, view, revised)
     except KeyError as e:
         typer.echo(f"error: {e.args[0]}", err=True)
         raise typer.Exit(2) from e
