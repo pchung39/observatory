@@ -353,3 +353,99 @@ class ProbeOut(_Model):
     measured_facts: int
     measured_path: str
     raw: str
+
+
+class ProfileOut(_Model):
+    task_type: str
+    confirmed_cases: int
+    dev_cases: int
+    holdout_cases: int
+    needs_json: bool
+    needs_schema: bool
+    needs_tools: bool
+    context_needed: int
+    current_model: str
+    current_cost_per_call: float | None
+    current_cost_source: str | None
+    calls_per_day: int | None
+    monthly_cost: float | None
+    failure_modes: dict[str, int]
+
+
+class EvidenceOut(_Model):
+    tier: str  # own, independent, self_reported or proxy
+    label: str
+    value: float
+
+
+class PickOut(_Model):
+    role: str
+    model_id: str
+    name: str
+    host: str
+    precision: str | None
+    input_per_mtok: float | None
+    output_per_mtok: float | None
+    other_hosts: int
+    monthly_cost: float | None
+    monthly_savings: float | None
+    hypothesis: str
+    reasons: list[str]
+    evidence: list[EvidenceOut]
+    risks: list[str]
+    settings: list[str]
+    deployment_id: str  # the id `candidates --add` would write
+
+
+class SkippedOut(_Model):
+    model_id: str
+    reason: str
+
+
+class CandidatesOut(_Model):
+    version: Literal["1"] = VERSION
+    kind: Literal["candidates"] = "candidates"
+    workload: str
+    profile: ProfileOut
+    eligible: int
+    excluded: int
+    excluded_by_rule: dict[str, int]
+    picks: list[PickOut]
+    skipped: list[SkippedOut]
+    shortfall: list[str]
+    warnings: list[str]
+    next: list[str]
+
+
+def candidates_out(prof, elig, sel, warnings: list[str], *, schema: dict | None) -> CandidatesOut:
+    from observatory.selection.deploy import deployment_for
+    picks = []
+    for p in sel.picks:
+        e = p.candidate.endpoint
+        picks.append(PickOut(
+            role=p.role, model_id=p.model.id, name=p.model.name, host=e.provider,
+            precision=e.precision, input_per_mtok=e.input_per_mtok,
+            output_per_mtok=e.output_per_mtok, other_hosts=p.other_hosts,
+            monthly_cost=p.monthly_cost, monthly_savings=p.monthly_savings,
+            hypothesis=p.hypothesis, reasons=p.reasons,
+            evidence=[EvidenceOut(tier=x.tier, label=x.label, value=x.value)
+                      for x in p.evidence],
+            risks=p.risks, settings=p.settings,
+            deployment_id=deployment_for(p, prof, schema=schema).id))
+    return CandidatesOut(
+        workload=prof.workload_id,
+        profile=ProfileOut(
+            task_type=prof.task_type, confirmed_cases=prof.confirmed_cases,
+            dev_cases=prof.dev_cases, holdout_cases=prof.holdout_cases,
+            needs_json=prof.needs_json, needs_schema=prof.needs_schema,
+            needs_tools=prof.needs_tools, context_needed=prof.context_needed,
+            current_model=prof.incumbent_model,
+            current_cost_per_call=prof.incumbent_cost_per_call,
+            current_cost_source=prof.incumbent_cost_source,
+            calls_per_day=prof.calls_per_day, monthly_cost=prof.monthly_cost,
+            failure_modes=prof.failure_modes),
+        eligible=len(elig.eligible), excluded=len(elig.excluded),
+        excluded_by_rule=elig.by_rule(), picks=picks,
+        skipped=[SkippedOut(model_id=x.model_id, reason=x.reason) for x in sel.skipped],
+        shortfall=sel.shortfall, warnings=warnings,
+        next=[f"observatory candidates --workload {prof.workload_id} --add"] if picks else [])

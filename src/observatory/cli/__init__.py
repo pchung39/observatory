@@ -549,6 +549,9 @@ def candidates(
         "--add", help="Add the picks to deployments.yaml, pinned to their host.")] = False,
     yes: Annotated[bool, typer.Option("--yes", help="Add without asking.")] = False,
     view: ViewOpt = "auto",
+    as_json: Annotated[bool, typer.Option(
+        "--json", help="Print the picks as JSON. Read-only: cannot be combined with --add.")]
+        = False,
 ) -> None:
     """Pick three open-weight candidates for a workload from the catalog snapshot.
 
@@ -570,6 +573,10 @@ def candidates(
     from observatory.selection.profile import profile
     from observatory.selection.view import describe_selection
 
+    if as_json and add:
+        typer.echo("error: --json only lists the picks. Show them to the developer, then "
+                   "add the approved ones with --add.", err=True)
+        raise typer.Exit(2)
     p = _project(project)
     snapshot = p.root / "catalog" / "snapshot.json"
     cat = load_snapshot(snapshot)
@@ -587,6 +594,11 @@ def candidates(
         raise typer.Exit(2) from e
     elig = eligible(resolved, prof, p.workload(workload).constraints, licenses, now=now)
     sel = choose(elig, prof, licenses=licenses)
+    if as_json:
+        from observatory.report.machine import candidates_out
+        typer.echo(candidates_out(prof, elig, sel, staleness(cat, now),
+                                  schema=case_schema(p, workload)).model_dump_json(indent=2))
+        return
     if _pretty(view):
         from observatory.selection.pretty import render
         render(prof, elig, sel, _console(), current=p.incumbent.display_name,
