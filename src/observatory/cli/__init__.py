@@ -58,6 +58,15 @@ def _print_report(p: Project, run_id: str, view: str, revised: bool = False,
         kind = store.get_run(run_id).kind
     finally:
         store.close()
+    if kind == "investigate":
+        from observatory.investigations.report import investigation_report
+        from observatory.report.investigation import investigation_text, render_investigation
+        r = investigation_report(p, run_id)
+        if _pretty(view):
+            render_investigation(r, _console())
+        else:
+            typer.echo(investigation_text(r), nl=False)
+        return
     if kind == "verify":
         from observatory.report.recommendation import recommendation_text, render_recommendation
         if _pretty(view):
@@ -232,6 +241,70 @@ def probe(
         typer.echo(f"Recorded {len(facts)} measured fact{'s' if len(facts) != 1 else ''} "
                    f"in {p.root / 'catalog' / 'measured.yaml'}.")
     typer.echo(f"Raw requests and responses: {p.root / 'runs' / rid / 'raw'}")
+
+
+@app.command()
+def investigate(
+    run: Annotated[str, typer.Option("--run", help="The dev screen run to investigate.")],
+    test: Annotated[str, typer.Option(
+        help="input_integrity (sends nothing), position, distractor, retrieval or "
+        "schema_mode.")],
+    deployment: Annotated[str, typer.Option(help="The deployment whose failures to test.")],
+    field: Annotated[str | None, typer.Option(
+        help="retrieval: the request field that identifies the right records.")] = None,
+    project: ProjectOpt = Path("."),
+    budget_usd: Annotated[float | None, typer.Option(
+        help="Spend cap. Required for real providers.")] = None,
+    yes: Annotated[bool, typer.Option("--yes", help="Approve without asking.")] = False,
+    dry_run: Annotated[bool, typer.Option(
+        "--dry-run", help="Show what it would send, and its cost, then stop.")] = False,
+    view: ViewOpt = "auto",
+    as_json: JsonOpt = False,
+) -> None:
+    """Test one hypothesis about a candidate's failures: change one thing, replay the same
+    dev cases unchanged and changed, and report what was fixed, broken or unchanged."""
+    p = _project(project)
+    if test == "input_integrity":
+        from observatory.investigations.integrity import integrity_report
+        from observatory.report.investigation import integrity_text
+        try:
+            r = integrity_report(p, run, deployment)
+        except KeyError as e:
+            typer.echo(f"error: {e.args[0]}", err=True)
+            raise typer.Exit(2) from e
+        if as_json:
+            typer.echo(r.model_dump_json(indent=2))
+        else:
+            typer.echo(integrity_text(r), nl=False)
+        return
+    from observatory.investigations.plan import build_investigation_plan
+    try:
+        the_plan = build_investigation_plan(p, run, test, deployment, field=field,
+                                            budget_usd=budget_usd)
+    except (PlanError, ContractError) as e:
+        typer.echo(f"error: {e}", err=True)
+        raise typer.Exit(2) from e
+    if dry_run:
+        again = " ".join(["observatory investigate --run", run, "--test", test,
+                          "--deployment", deployment,
+                          *([f"--field {field}"] if field else []),
+                          *([f"--budget-usd {budget_usd:g}"] if budget_usd is not None else []),
+                          "--project", str(p.repo), "--yes"])
+        if as_json:
+            from observatory.report.machine import plan_out
+            typer.echo(plan_out(the_plan, p, path=None, next=[again]).model_dump_json(indent=2))
+        else:
+            typer.echo(describe(the_plan, p) + f"\nNothing was sent. To run it: {again}")
+        return
+    write_plan(p, the_plan)
+    _approve(p, the_plan, yes, as_json)
+    rid = new_run_id()
+    try:
+        run_plan(p, the_plan, run_id=rid)
+    except KeyboardInterrupt:
+        typer.echo(f"\nInterrupted. Continue with: observatory resume {rid} --project {p.repo}")
+        raise typer.Exit(130) from None
+    _print_report(p, rid, view, as_json=as_json)
 
 
 @app.command()

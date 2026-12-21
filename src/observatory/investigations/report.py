@@ -36,8 +36,8 @@ KEY_USE = {
 }
 READING = {
     ("distractor", "supports"): "Without the lookalike records it fixed {fixed} of {failing} "
-                                "failing cases and broke none: the lookalikes cause these "
-                                "errors.",
+                                "failing cases and broke none: this points to the lookalikes "
+                                "as the cause of these errors.",
     ("distractor", "no_effect"): "Removing the lookalike records did not change any result: "
                                  "the lookalikes do not explain these errors.",
     ("retrieval", "supports"): "Keeping only the records that match the request's {field} "

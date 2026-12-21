@@ -301,6 +301,21 @@ def describe(plan: Plan, project: Project) -> str:
         dep_id, case_id, messages = sample
         out += ["", f"Sample payload ({names[dep_id]}, {case_id}):"]
         out += [f"  {role}: {content}" for role, content in messages]
+    inv = plan.investigation
+    if inv is not None:
+        out += ["", f"Investigation: {inv.test}" + (f" on {inv.field}" if inv.field else "")
+                + f" · {names.get(inv.deployment, inv.deployment)} · from screen run "
+                f"{inv.source_run}",
+                "  Each case runs unchanged and changed, in the same run:"]
+        for arm in inv.arms:
+            if arm.intervention != "none":
+                out.append(f"  {arm.intervention}: {len(arm.case_ids)} cases")
+        first = next(a for a in inv.arms if a.intervention != "none")
+        cid = first.case_ids[0]
+        out.append(f"  e.g. {cid}: {inv.what[first.intervention][cid]}")
+        if inv.not_applicable:
+            out.append(f"  Not changed, not sent: {len(inv.not_applicable)} cases "
+                       f"({', '.join(inv.not_applicable)})")
     for w in plan.warnings:
         out += ["", f"Warning: {w}"]
     return "\n".join(out) + "\n"

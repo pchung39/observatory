@@ -252,6 +252,9 @@ def report_json(project: Project, run_id: str, *, revised: bool = False) -> str:
         kind = store.get_run(run_id).kind
     finally:
         store.close()
+    if kind == "investigate":
+        from observatory.investigations.report import investigation_report
+        return investigation_report(project, run_id).model_dump_json(indent=2) + "\n"
     out = (verify_report(project, run_id, revised=revised) if kind == "verify"
            else screen_report(project, run_id))
     return out.model_dump_json(indent=2) + "\n"
@@ -309,6 +312,7 @@ class PlanOut(_Model):
     warnings: list[str]
     path: str | None
     next: list[str]
+    investigation: dict | None = None  # test, arms, what changes per case, cases not changed
 
 
 def plan_out(plan, project: Project, *, path: str | None, next: list[str]) -> PlanOut:
@@ -332,7 +336,8 @@ def plan_out(plan, project: Project, *, path: str | None, next: list[str]) -> Pl
         sample_payload=None if sample is None else SamplePayload(
             deployment=sample[0], case=sample[1],
             messages=[Message(role=r, content=c) for r, c in sample[2]]),
-        warnings=plan.warnings, path=path, next=next)
+        warnings=plan.warnings, path=path, next=next,
+        investigation=plan.investigation.model_dump() if plan.investigation else None)
 
 
 class ProbeResultOut(_Model):
