@@ -338,6 +338,36 @@ def profile(
         typer.echo(profile_text(p), nl=False)
 
 
+cases_app = typer.Typer(help="Test cases as evidence: review coverage, confirm drafts.",
+                        no_args_is_help=True)
+app.add_typer(cases_app, name="cases")
+
+
+@cases_app.command("review")
+def cases_review(
+    workload: Annotated[str, typer.Argument(help="The workload id.")],
+    project: ProjectOpt = Path("."),
+    as_json: Annotated[bool, typer.Option("--json", help="Print the review as JSON.")] = False,
+    view: ViewOpt = "auto",
+) -> None:
+    """What the cases cover by split, origin, tag and group, and which are still drafts.
+    Read-only."""
+    from observatory.cases.review import review
+    from observatory.report.cases import render_review, review_text
+    p = _project(project)
+    if workload not in {w.id for w in p.workloads}:
+        known = ", ".join(w.id for w in p.workloads)
+        typer.echo(f"error: no workload {workload!r}; workloads: {known}", err=True)
+        raise typer.Exit(2)
+    r = review(p, workload)
+    if as_json:
+        typer.echo(r.model_dump_json(indent=2))
+    elif _pretty(view):
+        render_review(r, _console())
+    else:
+        typer.echo(review_text(r), nl=False)
+
+
 @app.command()
 def plan(
     workload: Annotated[str, typer.Option(help="Workload id from workloads.yaml.")],
