@@ -23,11 +23,11 @@ guesses, never change the engine's verdict, and never invent facts about models.
 | 5. Investigate | Explain a failure pattern, propose one controlled change | Approval before replay |
 | 6. Decide | Run the approved verification, explain the engine's verdict | The developer decides on a pilot |
 
-**This version covers step 1 only.** After the developer chooses a workload, say what you
-found, say that the next steps (cases, candidates, screening) come in a later version of this
-skill, and stop. Do not improvise the later steps.
+**This version covers step 1 only:** discovery, then a profile of the chosen workload. After
+the profile, say that the next steps (cases, candidates, screening) come in a later version of
+this skill, and stop. Do not improvise the later steps.
 
-## Step 1: Discover
+## Step 1: Discover, then profile the chosen workload
 
 Follow `references/discovery.md`. In short:
 
@@ -37,6 +37,12 @@ Follow `references/discovery.md`. In short:
 2. Read the inventory, then read only the code it cites to confirm each fact and fill gaps.
 3. Present a short inventory, recommend one workload to test first and explain why, then ask
    the developer to choose.
+
+When the developer has chosen, follow `references/harness.md`:
+
+4. Run `observatory profile ENTRY . --json` for the chosen entry function.
+5. Confirm the profile in the cited code, then present what the app depends on in the answer,
+   what breaks it, and what the repo cannot tell you. These become the checks in step 2.
 
 ## Rules for every step
 
