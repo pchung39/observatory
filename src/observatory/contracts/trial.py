@@ -60,7 +60,7 @@ class Run(BaseModel):
     observatory_version: str
     plan_id: str | None = None
     status: Literal["running", "done", "paused_budget", "interrupted", "uncertain"] = "running"
-    kind: Literal["screen", "probe", "verify", "investigate"] = "screen"
+    kind: Literal["screen", "probe", "verify", "investigate"] = "screen"  # older runs
     repeats: int = 1
     max_output_tokens: int = 512
     budget_usd: float | None = None

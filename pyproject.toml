@@ -1,21 +1,21 @@
 [project]
 name = "observatory"
 version = "0.2.0.dev0"
-description = "An open-weight inference engineer inside your coding agent."
+description = "Can an open-weight model do your frontier model's job? A local app that finds out."
 requires-python = ">=3.11"
 dependencies = [
-    "typer",
     "pydantic",
     "pyyaml",
     "httpx",
     "jsonschema>=4.26.0",
-    "rich>=15.0.0",
     "tree-sitter>=0.27.0",
     "tree-sitter-typescript>=0.23.2",
+    "fastapi>=0.168.3",
+    "uvicorn>=0.58.0",
 ]
 
 [project.scripts]
-observatory = "observatory.cli:app"
+observatory = "observatory.web.server:main"
 
 [dependency-groups]
 dev = ["pytest", "ruff"]

@@ -14,7 +14,6 @@ from observatory.decisions.paired import Paired, compare
 from observatory.grading import Grade, grade
 from observatory.runner.run import latest_attempts
 from observatory.runner.store import Store
-from observatory.selection.probes import ruled_out
 
 INCOMPLETE_ERROR_SHARE = 0.10  # more errored attempts than this: too few results to judge
 
@@ -168,7 +167,7 @@ def _row(view: RunView, dep_id: str, ruled_out: bool = False) -> ScreenRow:
 
 def screen(project: Project, run_id: str) -> dict[str, ScreenRow]:
     view = _load(project, run_id)
-    out = ruled_out(project)
+    out: dict[str, list[str]] = {}
     return {d: _row(view, d, d in out) for d in view.trials}
 
 
@@ -356,7 +355,7 @@ def build(project: Project, run_id: str) -> Report:
         spent = store.spent(run_id)
     finally:
         store.close()
-    probe_failures = ruled_out(project)
+    probe_failures: dict[str, list[str]] = {}
     rows = {d: _row(view, d, d in probe_failures) for d in view.trials}
     offline = all(d.provider == "offline" for d in project.deployments
                   if d.id in run.deployment_ids)

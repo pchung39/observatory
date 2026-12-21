@@ -21,7 +21,6 @@ from typing import Literal
 from observatory import __version__
 from observatory.contracts import Deployment, Project, Run, Trial
 from observatory.plan import Plan, PlanError, build_plan, load_plan, verify_plan, write_plan
-from observatory.runner.inputs import save_inputs
 
 from .anthropic_compat import AnthropicCompatAdapter
 from .cost import trial_cost
@@ -155,13 +154,9 @@ def _next_attempt(prev: Trial | None, retry_uncertain: bool) -> int | None:
     return None
 
 
-def arms(plan: Plan | None, case_ids: list[str],
-         deployment_id: str) -> list[tuple[str, list[str]]]:
-    """What a run sends to one deployment: the unchanged cases, or an investigation's arms."""
-    if plan is None or plan.investigation is None:
-        return [("none", case_ids)]
-    return [(a.intervention, a.case_ids) for a in plan.investigation.arms
-            if a.deployment_ids is None or deployment_id in a.deployment_ids]
+def arms(plan: Plan | None, case_ids: list[str], deployment_id: str) -> list[tuple[str, list[str]]]:
+    """What a run sends to one deployment: every case, unchanged."""
+    return [("none", case_ids)]
 
 
 def remaining(project: Project, run_id: str, retry_uncertain: bool = False) -> dict[str, int]:
@@ -197,10 +192,6 @@ def _execute(project: Project, plan: Plan, run: Run, store: Store,
     deployments = {d.id: d for d in project.deployments}
     latest = latest_attempts(store.trials(run.id))
     uncertain_left = 0
-    built = {}
-    if plan.investigation is not None:
-        from observatory.investigations.plan import arm_changes
-        built = arm_changes(project, plan)
 
     def rel(path: Path) -> str:
         return str(path.relative_to(project.root))
@@ -214,7 +205,6 @@ def _execute(project: Project, plan: Plan, run: Run, store: Store,
         for rep in range(plan.repeats):
             for iv, case_id in todo:
                 c = cases[case_id]
-                change = built.get((iv, case_id))
                 prev = latest.get((c.id, d.id, iv, rep))
                 attempt = _next_attempt(prev, retry_uncertain)
                 if attempt is None:
@@ -233,8 +223,7 @@ def _execute(project: Project, plan: Plan, run: Run, store: Store,
                 while True:
                     request, digest = render(
                         workload, c, d, project.repo, max_tokens=plan.max_output_tokens,
-                        inputs=change.inputs if change else None,
-                        params=change.params if change else None, intervention=iv)
+                        intervention=iv)
                     base = {"run_id": run.id, "case_id": c.id, "deployment_id": d.id,
                             "intervention": iv, "repetition": rep, "attempt": attempt,
                             "input_hash": digest}
@@ -305,7 +294,6 @@ def run_plan(project: Project, plan: Plan, *, run_id: str | None = None,
     store = Store(project.root / "runs" / "observatory.db")
     try:
         store.add_run(run)
-        save_inputs(project, run)
         _execute(project, plan, run, store, provider_factory or make_provider, False, sleep)
         store.update_run(run)
     finally:

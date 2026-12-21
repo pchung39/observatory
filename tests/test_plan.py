@@ -3,9 +3,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from typer.testing import CliRunner
 
-from observatory.cli import app
 from observatory.contracts import load_project
 from observatory.plan import PlanError, build_plan, load_plan, verify_plan, write_plan
 
@@ -86,17 +84,6 @@ def test_changed_case_or_deployment_is_detected(repo: Path) -> None:
     assert "case checkout-lookalike changed since the plan" in problems
     assert "case checkout-staging changed since the plan" in problems
     assert "deployment cand-a changed since the plan" in problems
-
-
-def test_cli_plan_prints_destinations_and_writes_the_file(repo: Path) -> None:
-    add_deployment(repo, OPENROUTER)
-    r = CliRunner().invoke(app, ["plan", "--project", str(repo), "--workload",
-                                 "deployment-lookup", "--deployment", "incumbent",
-                                 "--deployment", "cand-or", "--budget-usd", "1"])
-    assert r.exit_code == 0, r.output
-    assert "openrouter.ai" in r.output and "18 requests" in r.output
-    assert "logs/checkout.log" in r.output
-    assert len(list((repo / ".observatory" / "plans").glob("*.yaml"))) == 1
 
 
 def test_describe_keeps_columns_aligned_for_long_names(repo: Path) -> None:

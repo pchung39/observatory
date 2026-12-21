@@ -15,7 +15,7 @@ from typing import Literal
 from urllib.parse import urlparse
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from observatory.contracts import ContractError, Deployment, Project, Workload
 from observatory.runner.estimate import estimate
@@ -36,42 +36,6 @@ def _hash(model: BaseModel) -> str:
 def _settings_hash(d: Deployment) -> str:
     """Everything that can change a result. The display name cannot, so it is left out."""
     return hashlib.sha256(d.model_dump_json(exclude={"name"}).encode()).hexdigest()
-
-
-class Finalist(BaseModel):
-    """A deployment to verify, as it is or with an investigated change (`variant`, e.g.
-    schema_mode or retrieval:service)."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    deployment_id: str
-    variant: str | None = None
-
-
-class Arm(BaseModel):
-    """One side of an investigation: "none" is the unchanged baseline."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    intervention: str
-    case_ids: list[str]
-    deployment_ids: list[str] | None = None  # None: every deployment in the plan
-
-
-class Investigation(BaseModel):
-    """What an investigation changes, frozen in its plan (M4)."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    test: str
-    source_run: str
-    deployment: str
-    field: str | None = None  # retrieval: the request field records are filtered on
-    arms: list[Arm]
-    what: dict[str, dict[str, str]]  # intervention -> case -> exactly what changed
-    not_applicable: dict[str, str] = Field(default_factory=dict)  # case -> why not
-    target_dropped: dict[str, list[str]] = Field(default_factory=dict)  # intervention -> cases
-    evidence_run: str | None = None  # verify: the investigation run that motivated the change
 
 
 class PlanDeployment(BaseModel):
@@ -104,15 +68,7 @@ class Plan(BaseModel):
     deployments: list[PlanDeployment]
     files_sent: list[str]  # file inputs whose contents go into prompts
     warnings: list[str]
-    kind: Literal["screen", "probe", "verify", "investigate"] = "screen"
-    investigation: Investigation | None = None
-    # verify only: what it verifies and the bar it is judged against, frozen here
-    screen_run: str | None = None
-    finalists: list[Finalist] = []
-    acceptance: dict | None = None
-    request_hash: str | None = None
-    holdout_spent: list[str] = []  # why earlier holdout results may have shaped this run
-    exposed: dict[str, str] = Field(default_factory=dict)  # holdout group -> where seen
+    kind: Literal["screen"] = "screen"
 
     @property
     def requests(self) -> int:
@@ -146,7 +102,7 @@ def build_plan(project: Project, workload_id: str, *, split: Split = "dev",
                deployment_ids: list[str] | None = None, repeats: int = 1,
                max_output_tokens: int = 512, budget_usd: float | None = None,
                case_ids: list[str] | None = None,
-               kind: Literal["screen", "probe", "verify", "investigate"] = "screen") -> Plan:
+               kind: Literal["screen"] = "screen") -> Plan:
     workload: Workload = project.workload(workload_id)
     if workload_id not in project.cases:
         raise PlanError(f"no cases file for {workload_id}")
@@ -155,11 +111,6 @@ def build_plan(project: Project, workload_id: str, *, split: Split = "dev",
         cases = [c for c in cases if c.id in case_ids]
     if not cases:
         raise PlanError(f"no confirmed {split} cases for {workload_id}")
-    from observatory.cases.confirm import changed
-    edited = changed(project, workload_id, cases)
-    if edited:
-        raise PlanError(f"{', '.join(edited)} changed after it was confirmed; check it again "
-                        f"with observatory cases confirm {workload_id} {' '.join(edited)}")
     known = {d.id: d for d in project.deployments}
     missing = [i for i in deployment_ids or [] if i not in known]
     if missing:
@@ -190,7 +141,7 @@ def build_plan(project: Project, workload_id: str, *, split: Split = "dev",
 
     warnings = []
     seen = sorted({c.group for c in cases if c.split == "holdout"})
-    if kind != "verify" and seen:
+    if seen:
         warnings.append(f"this sends holdout cases: group{'s' if len(seen) > 1 else ''} "
                         f"{', '.join(seen)} cannot be used to verify afterwards")
     total_ceiling = sum(p.ceiling_usd for p in planned)
@@ -279,8 +230,7 @@ def sample_payload(plan: Plan, project: Project) -> tuple[str, str, list[tuple[s
 
 def describe(plan: Plan, project: Project) -> str:
     """The text a developer reads before approving."""
-    what = {"probe": "probe", "verify": f"verify · {plan.split} split"}.get(
-        plan.kind, f"{plan.split} split")
+    what = f"{plan.split} split"
     out = [f"Plan {plan.id} · {plan.workload} · {what} · "
            f"{len(plan.case_ids)} cases × {plan.repeats} repeat{'s' * (plan.repeats > 1)}"
            f" · output cap {plan.max_output_tokens} tokens", ""]
@@ -303,21 +253,6 @@ def describe(plan: Plan, project: Project) -> str:
         dep_id, case_id, messages = sample
         out += ["", f"Sample payload ({names[dep_id]}, {case_id}):"]
         out += [f"  {role}: {content}" for role, content in messages]
-    inv = plan.investigation
-    if inv is not None:
-        out += ["", f"Investigation: {inv.test}" + (f" on {inv.field}" if inv.field else "")
-                + f" · {names.get(inv.deployment, inv.deployment)} · from screen run "
-                f"{inv.source_run}",
-                "  Each case runs unchanged and changed, in the same run:"]
-        for arm in inv.arms:
-            if arm.intervention != "none":
-                out.append(f"  {arm.intervention}: {len(arm.case_ids)} cases")
-        first = next(a for a in inv.arms if a.intervention != "none")
-        cid = first.case_ids[0]
-        out.append(f"  e.g. {cid}: {inv.what[first.intervention][cid]}")
-        if inv.not_applicable:
-            out.append(f"  Not changed, not sent: {len(inv.not_applicable)} cases "
-                       f"({', '.join(inv.not_applicable)})")
     for w in plan.warnings:
         out += ["", f"Warning: {w}"]
     return "\n".join(out) + "\n"
