@@ -41,3 +41,19 @@ def test_the_skill_holds_no_fixture_answers() -> None:
 def test_references_named_in_the_skill_exist() -> None:
     for ref in re.findall(r"references/[a-z-]+\.md", text()):
         assert (SKILL / ref).exists(), ref
+
+
+def test_yaml_templates_in_the_skill_match_the_contracts() -> None:
+    from observatory.contracts.case import CaseFile
+    from observatory.contracts.deployment import DeploymentsFile
+    from observatory.contracts.workload import WorkloadsFile
+
+    blocks = re.findall(r"```yaml\n(.*?)```", text(), re.S)
+    models = {"workloads": WorkloadsFile, "deployments": DeploymentsFile, "cases": CaseFile}
+    seen = set()
+    for block in blocks:
+        data = yaml.safe_load(block)
+        key = next(k for k in models if k in data)
+        models[key].model_validate(data)
+        seen.add(key)
+    assert seen == set(models)
