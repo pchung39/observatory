@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, type Call, type Fact, type Scan } from "../api";
-import { Icon, LogoMark, Spinner, Sure } from "../ui";
+import { Bar, Icon, LogoMark, Provider, Spinner, Sure } from "../ui";
 
 type Props = { scan: Scan | null; onScan: (s: Scan) => void; onChoose: (c: Call) => void; onSaved: (workload: string) => void };
 
@@ -28,35 +28,34 @@ export default function Project({ scan, onScan, onChoose, onSaved }: Props) {
 
   const box = (
     <form className="stack" style={{ gap: 10 }} onSubmit={(e) => { e.preventDefault(); open(); }}>
-      <div className="omnibox">
+      <div className="omni">
+        <span className="muted"><Icon name="folder" size={18} /></span>
         <label htmlFor="src" style={{ position: "absolute", left: -9999 }}>A local folder or a GitHub URL</label>
         <input id="src" value={source} onChange={(e) => setSource(e.target.value)} autoComplete="off" spellCheck={false} autoFocus
-          placeholder="A folder or a GitHub URL" />
-        <button className="btn" disabled={!source.trim() || busy}>{busy ? <><Spinner />Reading</> : <>Analyze<Icon name="arrow" /></>}</button>
+          placeholder="~/code/my-app or https://github.com/org/repo" />
+        <button className="btn lg" disabled={!source.trim() || busy}>{busy ? <><Spinner />Reading</> : <>Analyze<Icon name="arrow" /></>}</button>
       </div>
-      <span className="small muted">Read on this machine. Nothing is sent anywhere until you approve it.</span>
       {error && <p className="error" role="alert">{error}</p>}
     </form>
   );
 
   if (!scan) {
     return (
-      <div className="stack" style={{ gap: 72, paddingTop: 24 }}>
-        <section className="stack" style={{ gap: 28 }}>
-          <LogoMark size={36} />
-          <h1 className="xl" style={{ maxWidth: 820 }}>Can an open-weight model do your frontier model's job?</h1>
-          <p className="lede">Point Observatory at your app. It finds every AI call, tests cheaper open-weight models on the exact job each
-            one does, and tells you what you can switch.</p>
-          {box}
-        </section>
-        <ol className="how" aria-label="How it works">
-          {HOW.map(([k, v], i) => (
-            <li key={k}>
-              <span className="mono faint">0{i + 1}</span><h3>{k}</h3><span className="small muted">{v}</span>
-            </li>
-          ))}
-        </ol>
-      </div>
+      <>
+        <Bar crumb={<b>New project</b>} />
+        <div className="content" style={{ gap: 56, paddingTop: 64 }}>
+          <section className="stack" style={{ gap: 24 }}>
+            <LogoMark size={34} />
+            <h1 className="hero" style={{ maxWidth: 780 }}>Can an open-weight model do your frontier model's job?</h1>
+            <p className="lede">Point Observatory at your app. It finds every AI call, tests cheaper open-weight models on the exact job each
+              one does, and tells you what you can switch.</p>
+            {box}
+          </section>
+          <ol className="how" aria-label="How it works">
+            {HOW.map(([k, v], i) => <li key={k}><span className="mono faint">0{i + 1}</span><h3>{k}</h3><span className="small muted">{v}</span></li>)}
+          </ol>
+        </div>
+      </>
     );
   }
 
@@ -67,87 +66,75 @@ export default function Project({ scan, onScan, onChoose, onSaved }: Props) {
 
   return (
     <>
-      <header className="head">
-        <div className="stack">
-          <span className="kicker">Project</span>
-          <h1>{name}</h1>
-          <div className="meta">
-            <span><b>{scan.files_read}</b> files read</span>
-            <span><b>{scan.calls.length}</b> AI call{scan.calls.length === 1 ? "" : "s"}</span>
-            <span><b>{providers.size}</b> provider{providers.size === 1 ? "" : "s"}</span>
-            <span><b>{scan.possible.length}</b> unclear</span>
-          </div>
-          <span className="mono faint">{scan.root}</span>
-        </div>
-        <button className="btn link" onClick={() => setChanging((c) => !c)}>{changing ? "Cancel" : "Change project"}</button>
-      </header>
-      {changing && <div style={{ paddingBottom: 40 }}>{box}</div>}
+      <Bar crumb={<><span>Project</span><Icon name="chev" size={12} /><b>{name}</b>{call && <><Icon name="chev" size={12} /><b>{call.id}</b></>}</>}>
+        {call && saved.includes(call.id) && <button className="btn ghost" onClick={() => onSaved(call.id)}>Use saved tests</button>}
+        {call && <button className="btn accent" onClick={() => onChoose(call)}><Icon name="spark" />Draft tests</button>}
+      </Bar>
+      <div className="content">
+        <section className="intro">
+          <div className="stack"><h1>{name}</h1><span className="mono muted">{scan.root}</span></div>
+          <button className="btn ghost" onClick={() => setChanging((c) => !c)}>{changing ? "Cancel" : "Change project"}</button>
+        </section>
+        {changing && box}
 
-      <section className="sec">
-        <div className="sl"><b>AI calls</b>Choose the one to test. Each is a separate job a cheaper model might take over.</div>
+        <section className="panel stats">
+          <div className="stat"><span className="k">AI calls</span><span className="v">{scan.calls.length}</span><span className="d">jobs a model does</span></div>
+          <div className="stat"><span className="k">Providers</span><span className="v">{providers.size}</span><span className="d">{[...providers].join(", ") || "none"}</span></div>
+          <div className="stat"><span className="k">Files read</span><span className="v">{scan.files_read}</span><span className="d">never run</span></div>
+          <div className="stat"><span className="k">Unclear</span><span className="v" style={{ color: scan.possible.length ? "var(--warn)" : undefined }}>{scan.possible.length}</span>
+            <span className="d">{scan.possible.length ? "could not be traced" : "everything traced"}</span></div>
+        </section>
+
         {scan.calls.length === 0 ? (
-          <p className="muted">No AI calls found. Observatory recognises the OpenAI, Anthropic, Mistral and OpenRouter SDKs, clients passed
-            through wrappers, and plain HTTP calls to them, in Python and TypeScript.</p>
+          <section className="panel"><div className="pb stack">
+            <h2>No AI calls found</h2>
+            <p className="muted">Observatory recognises the OpenAI, Anthropic, Mistral and OpenRouter SDKs, clients passed through wrappers, and plain HTTP
+              calls to them, in Python and TypeScript.</p></div></section>
         ) : (
-          <div className="list" role="radiogroup" aria-label="AI calls">
-            {scan.calls.map((c, i) => {
-              const w = c.workload.call;
-              return (
-                <button key={c.id} className={`item ${i === sel ? "on" : ""}`} role="radio" aria-checked={i === sel} onClick={() => setSel(i)}>
-                  <span className="radio" />
-                  <span className="stack" style={{ gap: 4 }}>
-                    <span className="title">{c.id}</span>
-                    <span className="mono muted">{w.path}:{w.line}</span>
-                    <span className="row" style={{ gap: 14, marginTop: 4 }}>
-                      {/json/i.test(w.response_format.value) && <span className="tag">JSON answer</span>}
-                      {c.agent && <span className="tag warn">Agent loop</span>}
-                      {saved.includes(c.id) && <span className="tag good">Tests saved</span>}
-                    </span>
-                  </span>
-                  <span className="right">
-                    <span className="small" style={{ fontWeight: 500 }}>{w.provider.value}</span>
-                    <span className="mono muted">{w.model.status === "unknown" ? "set at runtime" : w.model.value}</span>
-                  </span>
-                </button>
-              );
-            })}
+          <div className="grid2">
+            <section className="panel sticky">
+              <div className="ph"><div className="stack"><h2>AI calls</h2><p>Each is a job a cheaper model might take over.</p></div></div>
+              <div className="list" role="radiogroup" aria-label="AI calls">
+                {scan.calls.map((c, i) => {
+                  const w = c.workload.call;
+                  return (
+                    <button key={c.id} className={`li ${i === sel ? "on" : ""}`} role="radio" aria-checked={i === sel} onClick={() => setSel(i)}>
+                      <span className="row between"><Provider name={w.provider.value} /><span className="mono faint">{w.path}:{w.line}</span></span>
+                      <span className="t">{c.id}</span>
+                      <span className="row" style={{ gap: 6 }}>
+                        <span className="badge outline mono" style={{ fontSize: 11.5 }}>{w.model.status === "unknown" ? "model set at runtime" : w.model.value}</span>
+                        {/json/i.test(w.response_format.value) && <span className="badge">JSON</span>}
+                        {c.agent && <span className="badge warn">Agent loop</span>}
+                        {saved.includes(c.id) && <span className="badge good">Tests saved</span>}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              {scan.possible.length > 0 && (
+                <div className="pf" style={{ display: "block" }}>
+                  <span className="small muted">Unclear</span>
+                  <ul className="plain small" style={{ marginTop: 6 }}>{scan.possible.map((p) => <li key={`${p.path}:${p.line}`}><span className="mono">{p.path}:{p.line}</span> · {p.why}</li>)}</ul>
+                </div>
+              )}
+            </section>
+            {call && <Detail call={call} />}
           </div>
         )}
-      </section>
-
-      {scan.possible.length > 0 && (
-        <section className="sec">
-          <div className="sl"><b>Unclear</b>Calls that may reach a model through code Observatory cannot follow.</div>
-          <ul className="plain">{scan.possible.map((p) => <li key={`${p.path}:${p.line}`}><span className="mono">{p.path}:{p.line}</span> · {p.why}</li>)}</ul>
-        </section>
-      )}
-
-      {call && <Harness call={call} />}
-
-      {call && (
-        <section className="sec">
-          <div />
-          <div className="row between">
-            <span className="muted small">Next, a frontier model drafts tests for <b style={{ color: "var(--ink)" }}>{call.id}</b>. You see what is sent first.</span>
-            <div className="row">
-              {saved.includes(call.id) && <button className="btn ghost" onClick={() => onSaved(call.id)}>Use saved tests</button>}
-              <button className="btn" onClick={() => onChoose(call)}>Draft tests<Icon name="arrow" /></button>
-            </div>
-          </div>
-        </section>
-      )}
+      </div>
     </>
   );
 }
 
 const clip = (s: string, n = 140) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
-function Harness({ call }: { call: Call }) {
+function Detail({ call }: { call: Call }) {
+  const [tab, setTab] = useState<"flow" | "code">("flow");
   const w = call.workload, h = call.harness;
   const parse: Fact = h?.on_bad_output && h.on_bad_output.status !== "unknown" ? h.on_bad_output : w.call.validation;
   const flow: [string, Fact][] = [
     ["Input", h?.upstream ?? w.call.inputs], ["Prompt", w.call.prompt], ["Model", w.call.model],
-    ["Parse and check", parse], ["Used by", w.call.downstream],
+    ["Parse & check", parse], ["Used by", w.call.downstream],
   ];
   const facts: [string, Fact | undefined][] = [
     ["Answer format", h?.schema ?? w.call.response_format], ["Retries", h?.retries ?? w.call.retries], ["Fallback", h?.fallback],
@@ -156,49 +143,60 @@ function Harness({ call }: { call: Call }) {
   const show = (f: Fact) => (f.status === "unknown" && f.note && /^(None|unknown)$/.test(f.value) ? f.note : clip(f.value));
 
   return (
-    <section className="sec fade" key={call.id}>
-      <div className="sl">
-        <b>Harness</b>What surrounds the call, read from the code.
-        <div className="stack small" style={{ gap: 6, marginTop: 16 }}>
-          <span className="row" style={{ gap: 8 }}><Sure status="observed" />Seen in code</span>
-          <span className="row" style={{ gap: 8 }}><Sure status="inferred" />Inferred</span>
-          <span className="row" style={{ gap: 8 }}><Sure status="unknown" />Unknown</span>
+    <section className="panel fade" key={call.id}>
+      <div className="ph">
+        <div className="stack"><h2>Harness</h2><p>What surrounds <span className="mono">{call.id}</span>, read from the code.</p></div>
+        <div className="seg" role="group" aria-label="View">
+          <button aria-pressed={tab === "flow"} onClick={() => setTab("flow")}>Flow</button>
+          <button aria-pressed={tab === "code"} onClick={() => setTab("code")}>Code</button>
         </div>
       </div>
-      <div className="stack" style={{ gap: 28 }}>
-        {call.agent && <p className="note warn">This is an agent loop: {call.agent}. Tests check whether a model takes the right step, not a whole run.</p>}
-        <div className="flow" role="list" aria-label="How the call flows through the app">
-          {flow.map(([k, f]) => (
-            <div key={k} role="listitem" className={`step ${f.status}`}>
-              <span className="k"><Sure status={f.status} />{k}</span>
-              <span className="v">{show(f)}</span>
-              {f.note && f.status === "inferred" && <span className="small muted">{clip(f.note, 110)}</span>}
-              {f.cite[0] && <span className="mono faint" style={{ fontSize: 11.5 }}>{f.cite[0]}</span>}
-            </div>
-          ))}
-        </div>
-        <dl className="dl">
-          {facts.filter(([, f]) => f).map(([k, f]) => (
-            <div key={k} style={{ display: "contents" }}>
-              <dt>{k}</dt>
-              <dd className="row" style={{ gap: 10, flexWrap: "nowrap", alignItems: "baseline" }}>
-                <Sure status={f!.status} /><span>{f!.value}{f!.cite[0] && <span className="mono faint"> · {f!.cite[0]}</span>}</span></dd>
-            </div>
-          ))}
-        </dl>
-        {h && h.unknowns.length > 0 && (
-          <div className="stack" style={{ gap: 6 }}>
-            <span className="small muted">What the code cannot tell us</span>
-            <ul className="plain">{h.unknowns.map((u) => <li key={u}>{u}</li>)}</ul>
+      {tab === "flow" ? (
+        <div className="pb stack" style={{ gap: 20 }}>
+          {call.agent && <div className="callout warn"><Icon name="warn" />
+            <span><b>Agent loop.</b> Observatory found that {call.agent}. Tests check whether a model takes the right step, not a whole run.</span></div>}
+          <div className="flow" role="list" aria-label="How the call flows through the app">
+            {flow.map(([k, f]) => (
+              <div key={k} role="listitem" className={`node ${f.status}`}>
+                <span className="pin"><Sure status={f.status} /></span>
+                <span className="k">{k}</span>
+                <div className="body">
+                  <span className="v">{show(f)}</span>
+                  {f.note && f.status === "inferred" && <span className="small muted">{clip(f.note, 160)}</span>}
+                  {f.cite[0] && <span className="mono faint" style={{ fontSize: 11.5 }}>{f.cite.join(", ")}</span>}
+                </div>
+              </div>
+            ))}
           </div>
-        )}
-        <div className="code" aria-label={`${call.snippet.path} around line ${call.snippet.focus}`}>
-          {call.snippet.lines.map((l, i) => {
-            const n = call.snippet.start + i;
-            return <div key={n} className={n === call.snippet.focus ? "focus" : ""}><span className="n">{n}</span>{l}</div>;
-          })}
+          <div className="row small muted" style={{ gap: 16 }}>
+            <span className="row" style={{ gap: 6 }}><Sure status="observed" />Seen in code</span>
+            <span className="row" style={{ gap: 6 }}><Sure status="inferred" />Inferred</span>
+            <span className="row" style={{ gap: 6 }}><Sure status="unknown" />Unknown</span>
+          </div>
+          <dl className="dl" style={{ borderTop: "1px solid var(--line-2)" }}>
+            {facts.filter(([, f]) => f).map(([k, f]) => (
+              <div key={k} style={{ display: "contents" }}>
+                <dt>{k}</dt>
+                <dd className="row" style={{ gap: 8, flexWrap: "nowrap", alignItems: "baseline" }}><Sure status={f!.status} />
+                  <span>{f!.value}{f!.cite[0] && <span className="mono faint"> · {f!.cite[0]}</span>}</span></dd>
+              </div>
+            ))}
+          </dl>
+          {h && h.unknowns.length > 0 && (
+            <div className="callout plain"><Icon name="info" />
+              <div><b>What the code cannot tell us</b><ul className="plain" style={{ marginTop: 4 }}>{h.unknowns.map((u) => <li key={u}>{u}</li>)}</ul></div></div>
+          )}
         </div>
-      </div>
+      ) : (
+        <div className="pb">
+          <div className="code" aria-label={`${call.snippet.path} around line ${call.snippet.focus}`}>
+            {call.snippet.lines.map((l, i) => {
+              const n = call.snippet.start + i;
+              return <div key={n} className={n === call.snippet.focus ? "focus" : ""}><span className="n">{n}</span>{l}</div>;
+            })}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

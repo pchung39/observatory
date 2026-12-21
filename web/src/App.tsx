@@ -5,9 +5,7 @@ import Models from "./pages/Models";
 import Project from "./pages/Project";
 import Run from "./pages/Run";
 import Tests from "./pages/Tests";
-import { Logo, Stepper } from "./ui";
-
-const STEPS = ["Project", "Tests", "Models", "Run", "Results"] as const;
+import { Sidebar } from "./ui";
 
 export default function App() {
   const link = new URLSearchParams(window.location.search);
@@ -20,16 +18,20 @@ export default function App() {
 
   const go = (n: number) => { setStep(n); setReached((r) => Math.max(r, n)); window.scrollTo(0, 0); };
   const root = scan?.root ?? link.get("path") ?? "";
+  const project = root ? root.split("/").filter(Boolean).pop() ?? root : null;
+
+  const steps = [
+    { label: "Project", sub: scan ? `${scan.calls.length} AI call${scan.calls.length === 1 ? "" : "s"} found` : "Find the AI calls" },
+    { label: "Tests", sub: workload ?? "Draft and approve" },
+    { label: "Models", sub: "Pick open-weight models" },
+    { label: "Run", sub: "Every test, every model" },
+    { label: "Results", sub: runId ? "Verdict ready" : "What can switch" },
+  ];
 
   return (
-    <>
-      <header className="topbar">
-        <div className="topbar-in">
-          <Logo onClick={() => setStep(0)} />
-          <Stepper steps={STEPS} step={step} reached={reached} onStep={setStep} />
-        </div>
-      </header>
-      <main className="page fade" key={step}>
+    <div className="app">
+      <Sidebar steps={steps} step={step} reached={reached} project={project} onStep={setStep} onHome={() => setStep(0)} />
+      <div className="main fade" key={step}>
         {step === 0 && <Project scan={scan} onScan={(s) => { setScan(s); setCall(null); setReached(0); }}
           onChoose={(c) => { setCall(c); setWorkload(c.id); go(1); }}
           onSaved={(w) => { setWorkload(w); go(2); }} />}
@@ -37,7 +39,7 @@ export default function App() {
         {step === 2 && workload && <Models root={root} workload={workload} onUsed={() => go(3)} />}
         {step === 3 && workload && <Run root={root} workload={workload} onDone={(id) => { setRunId(id); go(4); }} />}
         {step === 4 && runId && <Assessment root={root} runId={runId} />}
-      </main>
-    </>
+      </div>
+    </div>
   );
 }
