@@ -97,8 +97,11 @@ def test_insufficient_but_leaning_fail_says_keep_the_current_model_for_now() -> 
 def test_insufficient_and_leaning_pass_names_the_finalist() -> None:
     a = dm("a", {"quality": "uncertain", "critical": "uncertain"}, needed=73)
     r = decide(run([a]), names=NAMES)
-    assert r.leaning == "a" and "Model A" in r.headline
-    assert any("73" in x and "confirm" in x for x in r.would_change)
+    assert r.leaning == "a"
+    assert r.headline.startswith("Keep Current for now") and "Model A" in r.headline
+    assert "still allows" in r.headline
+    assert any("fresh, independent examples" in x for x in r.would_change)
+    assert any("73" in x and "not a guarantee" in x for x in r.would_change)
 
 
 def test_would_change_has_no_duplicates() -> None:

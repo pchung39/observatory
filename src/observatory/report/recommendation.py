@@ -254,7 +254,7 @@ def recommendation_text(project: Project, run_id: str, *, revised: bool = False)
     out += [f"Note: {n}" for n in v.notes]
     out += ["", f"{rec.label.upper()}", f"  {rec.headline}"]
     if v.leaning:
-        out.append(f"  Leaning: {v.leaning}")
+        out.append(f"  Leaning (advisory): {v.leaning}")
     if rec.best:
         out.append(f"  Best tested: {v.name(rec.best)}"
                    + (f" · runner-up: {v.name(rec.runner_up)}" if rec.runner_up else ""))
@@ -336,7 +336,7 @@ def render_recommendation(project: Project, run_id: str, console: Console, *,
         title.append(" OFFLINE · scripted, not measured ", style="black on grey70")
     verdict = Text.assemble((f" {rec.label.upper()} ", BADGE[rec.disposition] + " bold"))
     if v.leaning:
-        verdict.append_text(Text.assemble(("   leaning  ", GREY),
+        verdict.append_text(Text.assemble(("   leaning (advisory)  ", GREY),
                                           (v.leaning, "bold " + (ORANGE if rec.leaning ==
                                                                  "keep_current" else GREEN))))
     parts: list = [title, Text(""), verdict, Text(rec.headline, style="bold")]
