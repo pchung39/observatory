@@ -288,6 +288,29 @@ def report(run_id: str, project: ProjectOpt = Path("."), view: ViewOpt = "auto",
 
 
 @app.command()
+def discover(
+    path: Annotated[Path, typer.Argument(help="The app's repository.")] = Path("."),
+    as_json: Annotated[bool, typer.Option(
+        "--json", help="Print the inventory as JSON, for the skill.")] = False,
+    view: ViewOpt = "auto",
+) -> None:
+    """List the app's model calls and what the code shows about each. Read-only: nothing is
+    run, sent or written."""
+    from observatory.discovery import discover as find
+    from observatory.report.discovery import discovery_text, render_discovery
+    if not path.is_dir():
+        typer.echo(f"error: {path} is not a folder", err=True)
+        raise typer.Exit(2)
+    inv = find(path)
+    if as_json:
+        typer.echo(inv.model_dump_json(indent=2))
+    elif _pretty(view):
+        render_discovery(inv, _console())
+    else:
+        typer.echo(discovery_text(inv), nl=False)
+
+
+@app.command()
 def plan(
     workload: Annotated[str, typer.Option(help="Workload id from workloads.yaml.")],
     project: ProjectOpt = Path("."),

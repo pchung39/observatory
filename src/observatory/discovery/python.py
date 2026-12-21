@@ -1,0 +1,733 @@
+"""Find model calls in Python source and the facts around them, by reading the syntax tree.
+
+Nothing is imported or run. A call is recognised by its method chain (for example
+`client.chat.completions.create`) and traced to a client built from a known SDK. Facts are
+resolved through the code that is visible: constants, environment reads (by variable name
+only), local assignments, function parameters and, for wrappers, the arguments their
+callers pass. Whatever cannot be read statically is reported as unknown, never guessed.
+"""
+
+import ast
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from observatory.discovery.inventory import CallSite, Fact, Kind, Possible
+
+SDKS = {
+    "openai": "OpenAI", "anthropic": "Anthropic", "google.genai": "Google Gemini",
+    "google.generativeai": "Google Gemini", "litellm": "LiteLLM", "mistralai": "Mistral",
+    "cohere": "Cohere", "groq": "Groq", "together": "Together", "ollama": "Ollama",
+}
+CLIENTS = {
+    "OpenAI": "OpenAI", "AsyncOpenAI": "OpenAI", "AzureOpenAI": "Azure OpenAI",
+    "AsyncAzureOpenAI": "Azure OpenAI", "Anthropic": "Anthropic", "AsyncAnthropic": "Anthropic",
+    "AnthropicBedrock": "Anthropic on Bedrock", "AnthropicVertex": "Anthropic on Vertex",
+    "Mistral": "Mistral", "Groq": "Groq", "AsyncGroq": "Groq", "Together": "Together",
+    "Cohere": "Cohere", "ClientV2": "Cohere",
+}
+# Method chains that call a model, longest first. "Distinctive" chains are reported even when
+# the client cannot be traced; ambiguous ones (Twilio also has messages.create) only when the
+# repo imports a matching SDK.
+METHODS: list[tuple[tuple[str, ...], bool]] = [
+    (("beta", "chat", "completions", "parse"), True),
+    (("chat", "completions", "create"), True),
+    (("chat", "completions", "parse"), True),
+    (("ChatCompletion", "create"), True),
+    (("responses", "create"), True),
+    (("responses", "parse"), True),
+    (("models", "generate_content"), True),
+    (("messages", "create"), False),
+    (("messages", "stream"), False),
+    (("chat", "complete"), False),
+    (("completions", "create"), False),
+]
+FUNCTIONS = {"litellm.completion", "litellm.acompletion", "ollama.chat", "ollama.generate"}
+PROMPT_ARGS = ("system", "messages", "input", "instructions", "prompt", "contents")
+FORMAT_ARGS = ("response_format", "text_format", "response_model", "tools", "tool_choice",
+               "response_mime_type", "response_schema")
+VALIDATORS = {"model_validate", "model_validate_json", "parse_obj", "parse_raw",
+              "validate_python", "validate_json", "validate"}
+SIDE_EFFECTS = {"write", "write_text", "write_bytes", "save", "commit", "execute",
+                "executemany", "insert", "insert_one", "insert_many", "update", "update_one",
+                "delete", "post", "put", "patch", "send", "publish"}
+TEST_PARTS = {"tests", "test", "__tests__", "spec", "specs"}
+EXAMPLE_PARTS = {"examples", "example", "samples", "sample", "demo", "demos"}
+
+
+def cite(path: str, node: ast.AST) -> str:
+    first = getattr(node, "lineno", 0)
+    last = getattr(node, "end_lineno", first) or first
+    return f"{path}:{first}" if last == first else f"{path}:{first}-{last}"
+
+
+def unparse(node: ast.AST, limit: int = 80) -> str:
+    text = re.sub(r"\s+", " ", ast.unparse(node))
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def dotted(node: ast.AST) -> str | None:
+    """`a.b.c` for a chain of names and attributes, else None."""
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name):
+        parts.append(node.id)
+        return ".".join(reversed(parts))
+    return None
+
+
+def kind_of(path: str, tree: ast.Module) -> Kind:
+    parts = Path(path).parts
+    name = Path(path).name
+    if (TEST_PARTS & set(parts[:-1]) or name.startswith("test_") or name.endswith("_test.py")
+            or name == "conftest.py"):
+        return "test"
+    if EXAMPLE_PARTS & set(parts[:-1]):
+        return "example"
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module in ("unittest.mock", "mock"):
+            return "mock"
+        if isinstance(node, ast.Import) and any(a.name in ("unittest.mock", "mock")
+                                                for a in node.names):
+            return "mock"
+    return "production"
+
+
+@dataclass
+class Module:
+    path: str
+    name: str  # dotted module name, from the path
+    tree: ast.Module
+    source: str
+    kind: Kind
+    imports: dict[str, tuple[str, int]] = field(default_factory=dict)  # local -> (target, line)
+    consts: dict[str, ast.Assign] = field(default_factory=dict)  # module-level assignments
+    clients: dict[str, tuple[str, ast.Call]] = field(default_factory=dict)  # name -> provider
+    functions: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = field(default_factory=dict)
+
+    def sdk_imports(self) -> dict[str, tuple[str, int]]:
+        """Provider -> (imported module, line) for SDKs this file imports."""
+        out: dict[str, tuple[str, int]] = {}
+        for target, line in self.imports.values():
+            for mod, provider in SDKS.items():
+                if target == mod or target.startswith(mod + "."):
+                    out.setdefault(provider, (target, line))
+        return out
+
+
+def module_name(path: str) -> str:
+    parts = list(Path(path).with_suffix("").parts)
+    if parts and parts[-1] == "__init__":
+        parts.pop()
+    return ".".join(parts)
+
+
+def load(root: Path, rel: str) -> Module:
+    source = (root / rel).read_text(encoding="utf-8", errors="replace")
+    tree = ast.parse(source, filename=rel)
+    mod = Module(rel, module_name(rel), tree, source, kind_of(rel, tree))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                mod.imports[a.asname or a.name.split(".")[0]] = (
+                    a.name if a.asname else a.name.split(".")[0], node.lineno)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for a in node.names:
+                mod.imports[a.asname or a.name] = (f"{node.module}.{a.name}", node.lineno)
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for t in node.targets:
+                if isinstance(t, ast.Name):
+                    mod.consts[t.id] = node
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            mod.functions[node.name] = node
+        elif isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    mod.functions.setdefault(item.name, item)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+            provider = client_provider(mod, node.value)
+            if provider:
+                for t in node.targets:
+                    name = dotted(t)
+                    if name:
+                        mod.clients[name] = (provider, node.value)
+    return mod
+
+
+def client_provider(mod: Module, call: ast.Call) -> str | None:
+    """The provider of a client constructor call such as OpenAI(...) or anthropic.Anthropic()."""
+    name = dotted(call.func)
+    if not name:
+        return None
+    head, _, last = name.rpartition(".")
+    if last not in CLIENTS:
+        return None
+    target = mod.imports.get(head or last, ("", 0))[0]
+    if any(target == m or target.startswith(m + ".") for m in SDKS):
+        return CLIENTS[last]
+    return None
+
+
+# --- frames: a function, and what its parameters are bound to by a caller ------------------
+
+@dataclass
+class Frame:
+    mod: Module
+    func: ast.FunctionDef | ast.AsyncFunctionDef | None
+    bindings: dict[str, tuple[ast.expr, "Frame"]] = field(default_factory=dict)
+    caller: tuple[ast.Call, "Frame"] | None = None  # the call into this function, for wrappers
+    upto: int = 10**9  # only assignments before this line count
+
+    @property
+    def params(self) -> list[ast.arg]:
+        if self.func is None:
+            return []
+        a = self.func.args
+        return [*a.posonlyargs, *a.args, *a.kwonlyargs]
+
+    def default(self, name: str) -> ast.expr | None:
+        if self.func is None:
+            return None
+        a = self.func.args
+        positional = [*a.posonlyargs, *a.args]
+        for arg, d in zip(positional[len(positional) - len(a.defaults):], a.defaults,
+                          strict=True):
+            if arg.arg == name:
+                return d
+        for arg, d in zip(a.kwonlyargs, a.kw_defaults, strict=True):
+            if arg.arg == name:
+                return d
+        return None
+
+    def local(self, name: str) -> ast.Assign | None:
+        if self.func is None:
+            return None
+        found = None
+        for node in ast.walk(self.func):
+            if (isinstance(node, ast.Assign) and node.lineno < self.upto
+                    and any(isinstance(t, ast.Name) and t.id == name for t in node.targets)):
+                if found is None or node.lineno > found.lineno:
+                    found = node
+        return found
+
+
+def bind(callee: ast.FunctionDef | ast.AsyncFunctionDef, call: ast.Call,
+         caller: Frame) -> dict[str, tuple[ast.expr, Frame]]:
+    params = [*callee.args.posonlyargs, *callee.args.args]
+    if params and params[0].arg in ("self", "cls"):
+        params = params[1:]
+    out: dict[str, tuple[ast.expr, Frame]] = {}
+    for p, a in zip(params, call.args, strict=False):
+        out[p.arg] = (a, caller)
+    for kw in call.keywords:
+        if kw.arg:
+            out[kw.arg] = (kw.value, caller)
+    return out
+
+
+ENV_GETS = {"os.environ.get", "os.getenv", "environ.get", "getenv"}
+
+
+def env_read(node: ast.expr) -> tuple[str, str | None] | None:
+    """(variable, fallback) for os.environ.get("X", "d"), os.getenv, os.environ["X"]."""
+    if isinstance(node, ast.Call) and dotted(node.func) in ENV_GETS and node.args:
+        var = node.args[0]
+        if isinstance(var, ast.Constant) and isinstance(var.value, str):
+            fallback = node.args[1] if len(node.args) > 1 else None
+            text = (fallback.value if isinstance(fallback, ast.Constant)
+                    and isinstance(fallback.value, str) else None)
+            return var.value, text
+    if (isinstance(node, ast.Subscript) and dotted(node.value) in ("os.environ", "environ")
+            and isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str)):
+        return node.slice.value, None
+    return None
+
+
+def model_fact(node: ast.expr | None, frame: Frame, call_cite: str,
+               modules: dict[str, Module], note: str | None = None) -> Fact:
+    if node is None:
+        return Fact(value="not set in the call", status="unknown", cite=[call_cite],
+                    note="no model argument")
+    here = cite(frame.mod.path, node)
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return Fact(value=node.value, status="observed", cite=[here], note=note)
+    env = env_read(node)
+    if env:
+        var, fallback = env
+        if fallback is not None:
+            return Fact(value=fallback, status="unknown", cite=[here],
+                        note=f"the environment variable {var} decides at runtime; "
+                             f"'{fallback}' is only the fallback")
+        return Fact(value="unknown", status="unknown", cite=[here],
+                    note=f"set at runtime by the environment variable {var}")
+    if isinstance(node, ast.Name):
+        name = node.id
+        if name in frame.bindings:
+            expr, outer = frame.bindings[name]
+            return model_fact(expr, outer, call_cite, modules, note)
+        if any(p.arg == name for p in frame.params):
+            d = frame.default(name)
+            if d is not None:
+                return model_fact(d, frame, call_cite, modules,
+                                  f"default of parameter `{name}`; a caller may pass another")
+            return Fact(value="unknown", status="unknown", cite=[here],
+                        note=f"passed in by the caller as `{name}`")
+        local = frame.local(name)
+        if local is not None:
+            return model_fact(local.value, frame, call_cite, modules, note)
+        const = resolve_const(name, frame.mod, modules)
+        if const is not None:
+            m, assign = const
+            return model_fact(assign.value, Frame(m, None), call_cite, modules, note)
+    return Fact(value=unparse(node), status="unknown", cite=[here], note="computed at runtime")
+
+
+def resolve_const(name: str, mod: Module,
+                  modules: dict[str, Module]) -> tuple[Module, ast.Assign] | None:
+    if name in mod.consts:
+        return mod, mod.consts[name]
+    target = mod.imports.get(name, ("", 0))[0]
+    source, _, attr = target.rpartition(".")
+    other = modules.get(source)
+    if other is not None and attr in other.consts:
+        return other, other.consts[attr]
+    return None
+
+
+@dataclass
+class Prompt:
+    parts: list[str] = field(default_factory=list)
+    inputs: list[str] = field(default_factory=list)
+    cites: list[str] = field(default_factory=list)
+    input_cites: list[str] = field(default_factory=list)
+    loaded: list[str] = field(default_factory=list)
+    status: str = "observed"
+
+    def worse(self, status: str) -> None:
+        order = ["observed", "inferred", "unknown"]
+        if order.index(status) > order.index(self.status):
+            self.status = status
+
+
+def describe_value(role: str, node: ast.expr, frame: Frame, out: Prompt,
+                   modules: dict[str, Module]) -> None:
+    path = frame.mod.path
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        out.parts.append(f"{role}: fixed text")
+        out.cites.append(cite(path, node))
+    elif isinstance(node, ast.JoinedStr):
+        names = list(dict.fromkeys(n.id for v in node.values if isinstance(v, ast.FormattedValue)
+                                   for n in ast.walk(v.value) if isinstance(n, ast.Name)))
+        out.parts.append(f"{role}: built from {', '.join(names)}" if names else f"{role}: text")
+        out.cites.append(cite(path, node))
+        for n in names:
+            describe_input(n, frame, out, modules)
+    elif isinstance(node, ast.Name):
+        name = node.id
+        if name in frame.bindings:
+            expr, outer = frame.bindings[name]
+            describe_value(role, expr, outer, out, modules)
+            return
+        const = resolve_const(name, frame.mod, modules)
+        is_param = any(p.arg == name for p in frame.params)
+        if not is_param and frame.local(name) is None and const is not None:
+            m, assign = const
+            out.parts.append(f"{role}: fixed text {name}")
+            out.cites.append(cite(m.path, assign))
+            return
+        out.parts.append(f"{role}: {name}")
+        out.cites.append(cite(path, node))
+        describe_input(name, frame, out, modules)
+    else:
+        out.parts.append(f"{role}: {unparse(node, 60)}")
+        out.cites.append(cite(path, node))
+        out.worse("inferred")
+
+
+def describe_input(name: str, frame: Frame, out: Prompt, modules: dict[str, Module]) -> None:
+    if name in frame.bindings:
+        expr, outer = frame.bindings[name]
+        if isinstance(expr, ast.Name):
+            describe_input(expr.id, outer, out, modules)
+        else:
+            out.inputs.append(f"{name} = {unparse(expr)}")
+            out.input_cites.append(cite(outer.mod.path, expr))
+        return
+    if any(p.arg == name for p in frame.params) and frame.func is not None:
+        out.inputs.append(f"{name} (parameter of {frame.func.name})")
+        out.input_cites.append(f"{frame.mod.path}:{frame.func.lineno}")
+        return
+    local = frame.local(name)
+    if local is not None:
+        text = f"{name} = {unparse(local.value)}"
+        out.inputs.append(text)
+        out.input_cites.append(cite(frame.mod.path, local))
+        if isinstance(local.value, ast.Call):
+            out.loaded.append(text)
+        return
+    out.inputs.append(f"{name} (not traced)")
+    out.worse("inferred")
+
+
+def prompt_fact(call: ast.Call, frame: Frame, modules: dict[str, Module]) -> Prompt:
+    out = Prompt()
+    kwargs = {kw.arg: kw.value for kw in call.keywords if kw.arg}
+    found = False
+    for arg in PROMPT_ARGS:
+        node = kwargs.get(arg)
+        if node is None:
+            continue
+        found = True
+        messages(arg, node, frame, out, modules)
+    if not found:
+        out.parts.append("no prompt argument found")
+        out.worse("unknown")
+    return out
+
+
+def messages(arg: str, node: ast.expr, frame: Frame, out: Prompt,
+             modules: dict[str, Module]) -> None:
+    if arg != "messages" and not isinstance(node, (ast.List, ast.Name)):
+        describe_value(arg, node, frame, out, modules)
+        return
+    if isinstance(node, ast.List):
+        for elt in node.elts:
+            if isinstance(elt, ast.Dict):
+                fields = {k.value: v for k, v in zip(elt.keys, elt.values, strict=True)
+                          if isinstance(k, ast.Constant)}
+                role = fields.get("role")
+                role_text = role.value if isinstance(role, ast.Constant) else "message"
+                content = fields.get("content")
+                if content is not None:
+                    describe_value(str(role_text), content, frame, out, modules)
+            else:
+                out.parts.append(f"message: {unparse(elt, 60)}")
+                out.cites.append(cite(frame.mod.path, elt))
+                out.worse("inferred")
+        return
+    if isinstance(node, ast.Name):
+        if node.id in frame.bindings:
+            expr, outer = frame.bindings[node.id]
+            messages(arg, expr, outer, out, modules)
+            return
+        if any(p.arg == node.id for p in frame.params):
+            out.parts.append(f"{arg}: passed in by the caller as `{node.id}`")
+            out.cites.append(cite(frame.mod.path, node))
+            out.worse("unknown")
+            return
+        local = frame.local(node.id)
+        if local is not None:
+            messages(arg, local.value, frame, out, modules)
+            return
+    describe_value(arg, node, frame, out, modules)
+
+
+def keyword_fact(call: ast.Call, names: tuple[str, ...], frame: Frame, call_cite: str,
+                 missing: str) -> Fact:
+    for kw in call.keywords:
+        if kw.arg in names:
+            value = kw.value
+            if isinstance(value, ast.Name) and value.id in frame.bindings:
+                expr, outer = frame.bindings[value.id]
+                return Fact(value=f"{kw.arg}={unparse(expr)}", status="observed",
+                            cite=[cite(outer.mod.path, expr)])
+            text = unparse(value) if kw.arg == "response_format" else f"{kw.arg}={unparse(value)}"
+            return Fact(value=text, status="observed", cite=[cite(frame.mod.path, value)])
+    return Fact(value=missing, status="observed", cite=[call_cite])
+
+
+# --- after the call: parsing, validation, side effects --------------------------------------
+
+def statement_of(func: ast.AST, call: ast.Call) -> ast.stmt | None:
+    best = None
+    for node in ast.walk(func):
+        if isinstance(node, ast.stmt) and node is not func and any(
+                n is call for n in ast.walk(node)):
+            if best is None or (node.lineno, -(node.end_lineno or 0)) >= (
+                    best.lineno, -(best.end_lineno or 0)):
+                best = node
+    return best
+
+
+@dataclass
+class After:
+    steps: list[str] = field(default_factory=list)
+    cites: list[str] = field(default_factory=list)
+    validation: list[str] = field(default_factory=list)
+    validation_cites: list[str] = field(default_factory=list)
+    effects: list[str] = field(default_factory=list)
+    effect_cites: list[str] = field(default_factory=list)
+    handled: list[str] = field(default_factory=list)
+    returned: bool = False
+
+
+def follow(call: ast.Call, frame: Frame, out: After) -> None:
+    """What the function does with the call's result, up to returning it."""
+    func = frame.func
+    scope: ast.AST = func if func is not None else frame.mod.tree
+    stmt = statement_of(scope, call)
+    if stmt is None:
+        return
+    path = frame.mod.path
+    for node in ast.walk(scope):
+        if isinstance(node, ast.Try) and any(n is call for n in ast.walk(node)) and node.handlers:
+            out.handled.append(cite(path, node.handlers[0]))
+    tracked: set[str] = set()
+    relevant: list[ast.stmt] = [stmt]
+    if isinstance(stmt, ast.Assign):
+        tracked = {t.id for t in stmt.targets if isinstance(t, ast.Name)}
+    body = [n for n in ast.walk(scope) if isinstance(n, ast.stmt)
+            and n.lineno > (stmt.end_lineno or stmt.lineno) and n is not scope]
+    for n in sorted(body, key=lambda s: s.lineno):
+        names = {x.id for x in ast.walk(n) if isinstance(x, ast.Name)}
+        if names & tracked:
+            relevant.append(n)
+            if isinstance(n, ast.Assign):
+                tracked |= {t.id for t in n.targets if isinstance(t, ast.Name)}
+    for n in relevant:
+        here = f"{path}:{n.lineno}"
+        for x in ast.walk(n):
+            if isinstance(x, ast.Call):
+                name = dotted(x.func) or ""
+                last = name.rpartition(".")[2] if name else (
+                    x.func.attr if isinstance(x.func, ast.Attribute) else "")
+                if name in ("json.loads", "json.load", "loads"):
+                    add(out.steps, out.cites, "parsed as JSON", here)
+                if last in VALIDATORS:
+                    add(out.validation, out.validation_cites, f"validated with {last}", here)
+                if last in SIDE_EFFECTS and n is not stmt:
+                    add(out.effects, out.effect_cites, f"{unparse(x.func, 40)}()", here)
+            if (isinstance(x, ast.Subscript) and isinstance(x.slice, ast.Constant)
+                    and isinstance(x.slice.value, str)):
+                add(out.steps, out.cites, f"reads {x.slice.value}", here)
+        if isinstance(n, ast.Return) or (n is stmt and isinstance(n, ast.Return)):
+            out.returned = True
+            add(out.steps, out.cites, "returned to the caller", here)
+
+
+def add(items: list[str], cites: list[str], text: str, where: str) -> None:
+    if text not in items:
+        items.append(text)
+    if where not in cites:
+        cites.append(where)
+
+
+# --- the whole repo ------------------------------------------------------------------------
+
+@dataclass
+class Found:
+    mod: Module
+    call: ast.Call
+    func: ast.FunctionDef | ast.AsyncFunctionDef | None
+    api: str
+    provider: Fact | None  # None: cannot be traced (a possible call)
+    why: str | None = None
+    client: tuple[Module, ast.Call] | None = None  # where the client is built, when traced
+
+
+def enclosing(mod: Module) -> dict[int, ast.FunctionDef | ast.AsyncFunctionDef]:
+    """id(call node) -> the innermost function containing it."""
+    out: dict[int, ast.FunctionDef | ast.AsyncFunctionDef] = {}
+
+    def visit(node: ast.AST, current) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                visit(child, child)
+            else:
+                if isinstance(child, ast.Call) and current is not None:
+                    out[id(child)] = current
+                visit(child, current)
+
+    visit(mod.tree, None)
+    return out
+
+
+def match(call: ast.Call) -> tuple[str, str, bool] | None:
+    """(root, api, distinctive) when the call looks like a model call."""
+    name = dotted(call.func)
+    if name is None:
+        return None
+    if name in FUNCTIONS:
+        root, _, api = name.partition(".")
+        return root, api, True
+    parts = tuple(name.split("."))
+    for chain, distinctive in METHODS:
+        if len(parts) > len(chain) and parts[-len(chain):] == chain:
+            return ".".join(parts[: -len(chain)]), ".".join(chain), distinctive
+    return None
+
+
+def find_calls(mod: Module, modules: dict[str, Module], repo_sdks: set[str]) -> list[Found]:
+    owners = enclosing(mod)
+    found: list[Found] = []
+    for node in ast.walk(mod.tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = owners.get(id(node))
+        if isinstance(node.func, ast.Call) and dotted(node.func.func) == "getattr":
+            target = node.func.args[0] if node.func.args else None
+            root = dotted(target) if target is not None else None
+            if root and (root in mod.clients or imported_client(root, mod, modules)):
+                found.append(Found(mod, node, func, "unknown", None,
+                                   f"calls a method of client `{root}` chosen at runtime with "
+                                   "getattr, so the API cannot be read here"))
+            continue
+        hit = match(node)
+        if hit is None:
+            continue
+        root, api, distinctive = hit
+        traced = trace_client(root, mod, modules, func)
+        if traced is not None:
+            provider, client = traced
+            found.append(Found(mod, node, func, api, provider, client=client))
+            continue
+        if not distinctive and not repo_sdks & {"Anthropic", "Mistral", "OpenAI"}:
+            continue
+        found.append(Found(mod, node, func, api, None, untraced_why(root, mod, func)))
+    return found
+
+
+def imported_client(root: str, mod: Module, modules: dict[str, Module]
+                    ) -> tuple[str, ast.Call, Module] | None:
+    head = root.split(".")[0]
+    target = mod.imports.get(head, ("", 0))[0]
+    source, _, attr = target.rpartition(".")
+    other = modules.get(source)
+    if other is not None and attr in other.clients:
+        provider, call = other.clients[attr]
+        return provider, call, other
+    return None
+
+
+def trace_client(root: str, mod: Module, modules: dict[str, Module],
+                 func: ast.FunctionDef | ast.AsyncFunctionDef | None
+                 ) -> tuple[Fact, tuple[Module, ast.Call] | None] | None:
+    """The provider behind `root`, and where its client is built, if it can be read."""
+    if func is not None and any(a.arg == root for a in [*func.args.args, *func.args.kwonlyargs,
+                                                         *func.args.posonlyargs]):
+        return None
+    if root in mod.clients:
+        provider, call = mod.clients[root]
+        return Fact(value=provider, status="observed", cite=[cite(mod.path, call)]), (mod, call)
+    if root.startswith("self.") or root.startswith("cls."):
+        attr = root.split(".", 1)[1]
+        for name, (provider, call) in mod.clients.items():
+            if name.split(".")[-1] == attr:
+                return (Fact(value=provider, status="observed", cite=[cite(mod.path, call)]),
+                        (mod, call))
+    hit = imported_client(root, mod, modules)
+    if hit is not None:
+        provider, call, other = hit
+        return (Fact(value=provider, status="observed", cite=[cite(other.path, call)]),
+                (other, call))
+    target, line = mod.imports.get(root, ("", 0))
+    for sdk, provider in SDKS.items():
+        if target == sdk or target.startswith(sdk + "."):
+            return Fact(value=provider, status="observed", cite=[f"{mod.path}:{line}"]), None
+    sdks = mod.sdk_imports()
+    if len(sdks) == 1:
+        provider, (_, line) = next(iter(sdks.items()))
+        return (Fact(value=provider, status="inferred", cite=[f"{mod.path}:{line}"],
+                     note=f"`{root}` is not traced to a client; this file imports one SDK"),
+                None)
+    return None
+
+
+def untraced_why(root: str, mod: Module,
+                 func: ast.FunctionDef | ast.AsyncFunctionDef | None) -> str:
+    if func is not None and any(a.arg == root for a in [*func.args.args, *func.args.kwonlyargs,
+                                                         *func.args.posonlyargs]):
+        return (f"the client comes from parameter `{root}` of {func.name}, so its provider and "
+                "settings cannot be read here; whoever calls it decides")
+    return (f"`{root}` is not traced to a client from a known SDK, so the provider is unknown; "
+            "reading where it is created would settle it")
+
+
+def possible(f: Found) -> Possible:
+    return Possible(path=f.mod.path, line=f.call.lineno,
+                    function=f.func.name if f.func else None, why=f.why or "")
+
+
+def call_site(f: Found, frame: Frame, modules: dict[str, Module]) -> CallSite:
+    path = f.mod.path
+    here = f"{path}:{f.call.lineno}"
+    kwargs = {kw.arg: kw.value for kw in f.call.keywords if kw.arg}
+    model = model_fact(kwargs.get("model"), frame, here, modules)
+    p = prompt_fact(f.call, frame, modules)
+    prompt = Fact(value="; ".join(p.parts), status=p.status,  # type: ignore[arg-type]
+                  cite=list(dict.fromkeys(p.cites)))
+    inputs = Fact(value="; ".join(dict.fromkeys(p.inputs)) or "none: the prompt is fixed",
+                  status="observed" if p.inputs or p.status == "observed" else "inferred",
+                  cite=list(dict.fromkeys(p.input_cites)),
+                  note=("loaded at runtime: " + "; ".join(p.loaded)) if p.loaded else None)
+    fmt = keyword_fact(f.call, FORMAT_ARGS, frame, here, "not set: free text")
+    after = After()
+    inner = frame
+    current_call: ast.Call = f.call
+    while True:
+        follow(current_call, inner, after)
+        parent = inner.caller
+        if parent is None or not after.returned:
+            break
+        expr, outer = parent
+        after.returned = False
+        after.steps = [s for s in after.steps if s != "returned to the caller"]
+        inner, current_call = outer, expr
+    order = {"parsed as JSON": 0, "returned to the caller": 2}
+    steps = sorted(after.steps, key=lambda x: order.get(x, 1))
+    downstream = Fact(value="; ".join(steps) or "not used after the call",
+                      status="observed" if steps else "inferred",
+                      cite=after.cites or [here])
+    validation = (Fact(value="; ".join(after.validation), status="observed",
+                       cite=after.validation_cites)
+                  if after.validation else
+                  Fact(value="none in this function", status="observed", cite=[here],
+                       note="callers are not checked"
+                       + (f"; errors are caught at {', '.join(after.handled)}"
+                          if after.handled else "")))
+    retries = retry_fact(f, frame, here)
+    effects = (Fact(value="; ".join(after.effects), status="observed", cite=after.effect_cites)
+               if after.effects else
+               Fact(value="none in this function", status="observed", cite=[here],
+                    note="callers are not checked"))
+    return CallSite(path=path, line=f.call.lineno, function=f.func.name if f.func else None,
+                    kind=f.mod.kind, provider=f.provider or Fact(value="unknown",
+                                                                  status="unknown"),
+                    api=f.api, model=model, prompt=prompt, inputs=inputs, response_format=fmt,
+                    downstream=downstream, validation=validation, retries=retries,
+                    side_effects=effects)
+
+
+def retry_fact(f: Found, frame: Frame, here: str) -> Fact:
+    frames = []
+    cur: Frame | None = frame
+    while cur is not None:
+        frames.append(cur)
+        cur = cur.caller[1] if cur.caller else None
+    for fr in frames:
+        if fr.func is None:
+            continue
+        for d in fr.func.decorator_list:
+            text = unparse(d)
+            if "retry" in text.lower() or "backoff" in text.lower():
+                return Fact(value=f"@{text} on {fr.func.name}", status="observed",
+                            cite=[cite(fr.mod.path, d)])
+    if f.client is not None:
+        mod, call = f.client
+        for kw in call.keywords:
+            if kw.arg == "max_retries":
+                return Fact(value=f"client max_retries={unparse(kw.value)}",
+                            status="observed", cite=[cite(mod.path, kw.value)])
+    if frame.func is not None:
+        for node in ast.walk(frame.func):
+            if isinstance(node, (ast.For, ast.While)) and any(
+                    n is f.call for n in ast.walk(node)):
+                return Fact(value=f"called inside a loop at line {node.lineno}",
+                            status="inferred", cite=[cite(frame.mod.path, node)],
+                            note="the loop may retry; read it to confirm")
+    return Fact(value="none in this function", status="unknown", cite=[here],
+                note="the SDK client may retry by default, and callers are not checked")
