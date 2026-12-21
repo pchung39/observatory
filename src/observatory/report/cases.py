@@ -9,6 +9,7 @@ from rich.table import Table
 from rich.text import Text
 
 from observatory.cases.review import Count, Review
+from observatory.check import Check as CheckResult
 from observatory.report.pretty import CYAN, GREEN, GREY, YELLOW
 
 
@@ -100,3 +101,48 @@ def render_review(r: Review, console: Console) -> None:
     step = next_step(r)
     if step:
         console.print(Text(f"\n{step}", style="bold"))
+
+
+# --- observatory check ---------------------------------------------------------------------
+
+MARKS = {"ok": ("✓", GREEN), "missing": ("✗", "red"), "warn": ("!", YELLOW)}
+
+
+def _yes(flag: bool) -> str:
+    return "yes" if flag else "no"
+
+
+def check_text(c: CheckResult) -> str:
+    out = [f"Observatory · check · {c.project}",
+           "valid: yes" if c.valid else "valid: no"]
+    out += [f"   {e}" for e in c.errors]
+    for w in c.workloads:
+        out += ["", f"{w.workload}  ready to screen: {_yes(w.screen_ready)} · ready to verify: "
+                    f"{_yes(w.verify_ready)}"]
+        width = max(len(i.name) for i in w.items)
+        out += [f"   {MARKS[i.state][0]} {i.name:<{width}}  {i.detail}" for i in w.items]
+        if w.next:
+            out += ["   next"] + [f"     {n}" for n in w.next]
+    return "\n".join(out) + "\n"
+
+
+def render_check(c: CheckResult, console: Console) -> None:
+    head = Text.assemble(("◉ Observatory", "bold " + CYAN), ("  ·  ", GREY), "check")
+    state = Text("valid", GREEN) if c.valid else Text("not valid", "red")
+    console.print(Panel(Group(head, Text(""), state, *(Text(e) for e in c.errors)),
+                        box=box.ROUNDED, border_style=CYAN, padding=(0, 1)))
+    for w in c.workloads:
+        t = Table(box=box.SIMPLE_HEAD, show_header=False, pad_edge=False, expand=True)
+        t.add_column("", no_wrap=True)
+        t.add_column("", style="bold", no_wrap=True)
+        t.add_column("", ratio=1)
+        for i in w.items:
+            mark, colour = MARKS[i.state]
+            t.add_row(Text(mark, colour), i.name, i.detail)
+        title = (f"[bold]{w.workload}[/]  screen {'✓' if w.screen_ready else '✗'}  "
+                 f"verify {'✓' if w.verify_ready else '✗'}")
+        body: list = [t]
+        if w.next:
+            body += [Text("next", style="bold " + CYAN)] + [Text(f"  {n}") for n in w.next]
+        console.print(Panel(Group(*body), title=title, title_align="left", box=box.ROUNDED,
+                            border_style="grey35", padding=(0, 1)))

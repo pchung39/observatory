@@ -439,6 +439,27 @@ def cases_confirm(
         typer.echo(f"\n{done} confirmed, {left} left as a draft")
 
 
+@app.command("check")
+def check_cmd(
+    project: ProjectOpt = Path("."),
+    as_json: Annotated[bool, typer.Option("--json", help="Print the check as JSON.")] = False,
+    view: ViewOpt = "auto",
+) -> None:
+    """Validate the .observatory files and say whether each workload is ready to screen or
+    verify, and what to do next. Read-only. Exits 2 when the files are not valid."""
+    from observatory.check import check
+    from observatory.report.cases import check_text, render_check
+    c = check(project)
+    if as_json:
+        typer.echo(c.model_dump_json(indent=2))
+    elif _pretty(view):
+        render_check(c, _console())
+    else:
+        typer.echo(check_text(c), nl=False)
+    if not c.valid:
+        raise typer.Exit(2)
+
+
 @app.command()
 def plan(
     workload: Annotated[str, typer.Option(help="Workload id from workloads.yaml.")],
