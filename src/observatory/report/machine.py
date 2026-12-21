@@ -255,3 +255,101 @@ def report_json(project: Project, run_id: str, *, revised: bool = False) -> str:
     out = (verify_report(project, run_id, revised=revised) if kind == "verify"
            else screen_report(project, run_id))
     return out.model_dump_json(indent=2) + "\n"
+
+
+class PlanDeploymentOut(_Model):
+    id: str
+    name: str
+    provider: str
+    model: str
+    destination: str
+    requests: int
+    typical_usd: float
+    ceiling_usd: float
+
+
+class Totals(_Model):
+    requests: int
+    typical_usd: float
+    ceiling_usd: float
+    budget_usd: float | None
+
+
+class Message(_Model):
+    role: str
+    content: str  # cut to a preview; the full prompt goes in the raw request
+
+
+class SamplePayload(_Model):
+    deployment: str
+    case: str
+    messages: list[Message]
+
+
+class PlanSummary(_Model):
+    id: str
+    kind: str
+    workload: str
+    split: str
+    case_ids: list[str]
+    repeats: int
+    max_output_tokens: int
+
+
+class PlanOut(_Model):
+    version: Literal["1"] = VERSION
+    kind: Literal["plan"] = "plan"
+    plan: PlanSummary
+    deployments: list[PlanDeploymentOut]
+    totals: Totals
+    leaves_machine: bool
+    destinations: list[str]
+    files_sent: list[str]  # repo files whose full contents go into prompts
+    sample_payload: SamplePayload | None
+    warnings: list[str]
+    path: str | None
+    next: list[str]
+
+
+def plan_out(plan, project: Project, *, path: str | None, next: list[str]) -> PlanOut:
+    from observatory.plan import sample_payload
+    by_id = {d.id: d for d in project.deployments}
+    sample = sample_payload(plan, project)
+    return PlanOut(
+        plan=PlanSummary(id=plan.id, kind=plan.kind, workload=plan.workload, split=plan.split,
+                         case_ids=plan.case_ids, repeats=plan.repeats,
+                         max_output_tokens=plan.max_output_tokens),
+        deployments=[PlanDeploymentOut(
+            id=d.id, name=by_id[d.id].display_name if d.id in by_id else d.id,
+            provider=d.provider, model=d.model, destination=d.destination,
+            requests=d.requests, typical_usd=d.typical_usd, ceiling_usd=d.ceiling_usd)
+            for d in plan.deployments],
+        totals=Totals(requests=plan.requests, typical_usd=plan.typical_usd,
+                      ceiling_usd=plan.ceiling_usd, budget_usd=plan.budget_usd),
+        leaves_machine=bool(plan.remote),
+        destinations=sorted({d.destination for d in plan.remote}),
+        files_sent=plan.files_sent if plan.remote else [],
+        sample_payload=None if sample is None else SamplePayload(
+            deployment=sample[0], case=sample[1],
+            messages=[Message(role=r, content=c) for r, c in sample[2]]),
+        warnings=plan.warnings, path=path, next=next)
+
+
+class ProbeResultOut(_Model):
+    deployment_id: str
+    name: str
+    verdict: Literal["passed", "rule_out", "not_probed"]
+    problems: list[str]
+    schema_checked: bool
+
+
+class ProbeOut(_Model):
+    version: Literal["1"] = VERSION
+    kind: Literal["probe_results"] = "probe_results"
+    run_id: str
+    workload: str
+    cases: list[str]
+    results: list[ProbeResultOut]
+    measured_facts: int
+    measured_path: str
+    raw: str

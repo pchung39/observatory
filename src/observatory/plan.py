@@ -228,6 +228,28 @@ def verify_plan(project: Project, plan: Plan) -> list[str]:
     return problems
 
 
+SAMPLE_CHARS = 160
+
+
+def sample_payload(plan: Plan, project: Project) -> tuple[str, str, list[tuple[str, str]]] | None:
+    """The first case's messages as the first remote deployment would receive them, each cut
+    to SAMPLE_CHARS with newlines shown as \\n. Headers and keys are never part of it.
+    None when nothing leaves the machine."""
+    if not plan.remote:
+        return None
+    d = plan.remote[0]
+    dep = next(x for x in project.deployments if x.id == d.id)
+    case = next(c for c in project.cases[plan.workload].cases if c.id == plan.case_ids[0])
+    request, _ = render(project.workload(plan.workload), case, dep, project.repo,
+                        max_tokens=plan.max_output_tokens)
+    messages = []
+    for m in request.messages:
+        text = m["content"].replace("\n", "\\n")
+        messages.append((m["role"], text[:SAMPLE_CHARS] + ("…" if len(text) > SAMPLE_CHARS
+                                                           else "")))
+    return d.id, case.id, messages
+
+
 def describe(plan: Plan, project: Project) -> str:
     """The text a developer reads before approving."""
     what = {"probe": "probe", "verify": f"verify · {plan.split} split"}.get(
@@ -249,15 +271,11 @@ def describe(plan: Plan, project: Project) -> str:
         out += ["", f"Leaves this machine, to {hosts}: each case's prompt"
                 + (", including the full contents of:" if plan.files_sent else ".")]
         out += [f"  {f}" for f in plan.files_sent]
-        d = plan.remote[0]
-        dep = next(x for x in project.deployments if x.id == d.id)
-        case = next(c for c in project.cases[plan.workload].cases if c.id == plan.case_ids[0])
-        request, _ = render(project.workload(plan.workload), case, dep, project.repo,
-                            max_tokens=plan.max_output_tokens)
-        out += ["", f"Sample payload ({names[d.id]}, {case.id}):"]
-        for m in request.messages:
-            text = m["content"].replace("\n", "\\n")
-            out.append(f"  {m['role']}: {text[:160]}{'…' if len(text) > 160 else ''}")
+        sample = sample_payload(plan, project)
+        assert sample is not None
+        dep_id, case_id, messages = sample
+        out += ["", f"Sample payload ({names[dep_id]}, {case_id}):"]
+        out += [f"  {role}: {content}" for role, content in messages]
     for w in plan.warnings:
         out += ["", f"Warning: {w}"]
     return "\n".join(out) + "\n"
