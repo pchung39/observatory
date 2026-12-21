@@ -122,3 +122,28 @@ responses:
     first_byte_ms: 77
     first_content_ms: 182
     total_ms: 344
+# Investigations. Without the staging lookalikes it finds the production records; filtering
+# by service or moving the record changes nothing (no entries: it answers as before).
+variants:
+  distractor:
+    checkout-lookalike:
+      text: '{"deployment_id": "dep-7f3a21"}'
+      input_tokens: 230
+      output_tokens: 8
+      first_byte_ms: 63
+      first_content_ms: 141
+      total_ms: 262
+    notifications-lookalike:
+      text: '{"deployment_id": "dep-n0t4e8"}'
+      input_tokens: 221
+      output_tokens: 8
+      first_byte_ms: 68
+      first_content_ms: 155
+      total_ms: 291
+    search-missing:
+      text: '{"deployment_id": null}'
+      input_tokens: 213
+      output_tokens: 8
+      first_byte_ms: 66
+      first_content_ms: 150
+      total_ms: 280

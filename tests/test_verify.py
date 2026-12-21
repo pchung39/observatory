@@ -61,8 +61,8 @@ def test_a_finalist_must_come_from_the_screen(repo: Path) -> None:
                           budget_usd=None)
 
 
-def test_variants_wait_for_investigations(repo: Path) -> None:
-    with pytest.raises(PlanError, match="investigation"):
+def test_an_unknown_variant_is_refused(repo: Path) -> None:
+    with pytest.raises(PlanError, match="no change 'v1'"):
         build_verify_plan(project(repo), "s", [Finalist(deployment_id="cand-b", variant="v1")],
                           budget_usd=None)
 

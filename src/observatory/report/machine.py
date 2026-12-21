@@ -186,6 +186,7 @@ class VerifyReport(_Model):
     screen_run: str | None
     current: str
     finalists: list[str]
+    variants: dict[str, str]  # finalist -> the investigated change it ran with
     disposition: str
     label: str
     headline: str
@@ -231,6 +232,8 @@ def verify_report(project: Project, run_id: str, *, revised: bool = False) -> Ve
         screen_run=v.plan.screen_run if v.plan else None,
         current=m.current.deployment_id,
         finalists=[f.deployment_id for f in v.plan.finalists] if v.plan else [],
+        variants={f.deployment_id: f.variant for f in v.plan.finalists if f.variant}
+        if v.plan else {},
         disposition=rec.disposition, label=rec.label, headline=rec.headline, best=rec.best,
         runner_up=rec.runner_up, leaning=v.leaning, reasons=rec.reasons,
         would_change=rec.would_change, rejections=rec.rejections,
@@ -252,6 +255,9 @@ def report_json(project: Project, run_id: str, *, revised: bool = False) -> str:
         kind = store.get_run(run_id).kind
     finally:
         store.close()
+    if kind == "investigate":
+        from observatory.investigations.report import investigation_report
+        return investigation_report(project, run_id).model_dump_json(indent=2) + "\n"
     out = (verify_report(project, run_id, revised=revised) if kind == "verify"
            else screen_report(project, run_id))
     return out.model_dump_json(indent=2) + "\n"
@@ -309,6 +315,7 @@ class PlanOut(_Model):
     warnings: list[str]
     path: str | None
     next: list[str]
+    investigation: dict | None = None  # test, arms, what changes per case, cases not changed
 
 
 def plan_out(plan, project: Project, *, path: str | None, next: list[str]) -> PlanOut:
@@ -332,7 +339,8 @@ def plan_out(plan, project: Project, *, path: str | None, next: list[str]) -> Pl
         sample_payload=None if sample is None else SamplePayload(
             deployment=sample[0], case=sample[1],
             messages=[Message(role=r, content=c) for r, c in sample[2]]),
-        warnings=plan.warnings, path=path, next=next)
+        warnings=plan.warnings, path=path, next=next,
+        investigation=plan.investigation.model_dump() if plan.investigation else None)
 
 
 class ProbeResultOut(_Model):

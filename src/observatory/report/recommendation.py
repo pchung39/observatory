@@ -131,6 +131,9 @@ def build_view(project: Project, run_id: str, *, revised: bool = False) -> RecVi
                           + "; ".join(saved.changes)
                           + ". Add --revised for a separate analysis with today's files.")
     names = {d.id: d.display_name for d in used.deployments}
+    for f in plan.finalists if plan else []:
+        if f.variant:
+            names[f.deployment_id] += f" + {f.variant}"
     m = measure(used, run_id)
     spent = [*(plan.holdout_spent if plan else []), *contamination(used, run_id)]
     rec = decide(m, names=names, holdout_spent=spent or None)
@@ -237,7 +240,9 @@ def provenance(view: RecView) -> list[tuple[str, str]]:
          + (f" … and {more} more, listed in the plan" if more > 0 else "")),
         ("grader", f"version {GRADER_VERSION}: exact field checks and known wrong answers, "
                    "no model judges"),
-    ]
+    ] + ([("change", f"{inv.arms[-1].intervention} on {view.names.get(inv.deployment, '')}, "
+                     f"tested on dev cases in investigation run {inv.evidence_run}")]
+         if plan and (inv := plan.investigation) and inv.evidence_run else [])
 
 
 def recommendation_text(project: Project, run_id: str, *, revised: bool = False) -> str:

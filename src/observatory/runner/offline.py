@@ -44,6 +44,9 @@ class OfflineScript(BaseModel):
 
     version: Literal[1]
     responses: dict[str, OfflineResponse]  # by case id
+    # investigations: intervention -> case id -> response; an unscripted case answers as it
+    # did unchanged
+    variants: dict[str, dict[str, OfflineResponse]] = {}
 
 
 def load_script(path: Path) -> OfflineScript:
@@ -74,7 +77,8 @@ class OfflineProvider:
             return start + int(ms * _MS)
 
         yield Event("sent", start)
-        r = self._script.responses.get(case_id) if case_id else None
+        variant = self._script.variants.get(request.metadata.get("intervention") or "", {})
+        r = variant.get(case_id) or self._script.responses.get(case_id) if case_id else None
         if r is None:
             self._raw_response = ""
             yield Event("error", start,

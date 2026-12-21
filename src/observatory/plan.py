@@ -39,13 +39,39 @@ def _settings_hash(d: Deployment) -> str:
 
 
 class Finalist(BaseModel):
-    """A deployment to verify. `variant` is reserved for an investigation's change
-    (milestone 4); until then finalists run as they are."""
+    """A deployment to verify, as it is or with an investigated change (`variant`, e.g.
+    schema_mode or retrieval:service)."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     deployment_id: str
     variant: str | None = None
+
+
+class Arm(BaseModel):
+    """One side of an investigation: "none" is the unchanged baseline."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    intervention: str
+    case_ids: list[str]
+    deployment_ids: list[str] | None = None  # None: every deployment in the plan
+
+
+class Investigation(BaseModel):
+    """What an investigation changes, frozen in its plan (M4)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    test: str
+    source_run: str
+    deployment: str
+    field: str | None = None  # retrieval: the request field records are filtered on
+    arms: list[Arm]
+    what: dict[str, dict[str, str]]  # intervention -> case -> exactly what changed
+    not_applicable: dict[str, str] = Field(default_factory=dict)  # case -> why not
+    target_dropped: dict[str, list[str]] = Field(default_factory=dict)  # intervention -> cases
+    evidence_run: str | None = None  # verify: the investigation run that motivated the change
 
 
 class PlanDeployment(BaseModel):
@@ -78,7 +104,8 @@ class Plan(BaseModel):
     deployments: list[PlanDeployment]
     files_sent: list[str]  # file inputs whose contents go into prompts
     warnings: list[str]
-    kind: Literal["screen", "probe", "verify"] = "screen"
+    kind: Literal["screen", "probe", "verify", "investigate"] = "screen"
+    investigation: Investigation | None = None
     # verify only: what it verifies and the bar it is judged against, frozen here
     screen_run: str | None = None
     finalists: list[Finalist] = []
@@ -119,7 +146,7 @@ def build_plan(project: Project, workload_id: str, *, split: Split = "dev",
                deployment_ids: list[str] | None = None, repeats: int = 1,
                max_output_tokens: int = 512, budget_usd: float | None = None,
                case_ids: list[str] | None = None,
-               kind: Literal["screen", "probe", "verify"] = "screen") -> Plan:
+               kind: Literal["screen", "probe", "verify", "investigate"] = "screen") -> Plan:
     workload: Workload = project.workload(workload_id)
     if workload_id not in project.cases:
         raise PlanError(f"no cases file for {workload_id}")
@@ -276,6 +303,21 @@ def describe(plan: Plan, project: Project) -> str:
         dep_id, case_id, messages = sample
         out += ["", f"Sample payload ({names[dep_id]}, {case_id}):"]
         out += [f"  {role}: {content}" for role, content in messages]
+    inv = plan.investigation
+    if inv is not None:
+        out += ["", f"Investigation: {inv.test}" + (f" on {inv.field}" if inv.field else "")
+                + f" · {names.get(inv.deployment, inv.deployment)} · from screen run "
+                f"{inv.source_run}",
+                "  Each case runs unchanged and changed, in the same run:"]
+        for arm in inv.arms:
+            if arm.intervention != "none":
+                out.append(f"  {arm.intervention}: {len(arm.case_ids)} cases")
+        first = next(a for a in inv.arms if a.intervention != "none")
+        cid = first.case_ids[0]
+        out.append(f"  e.g. {cid}: {inv.what[first.intervention][cid]}")
+        if inv.not_applicable:
+            out.append(f"  Not changed, not sent: {len(inv.not_applicable)} cases "
+                       f"({', '.join(inv.not_applicable)})")
     for w in plan.warnings:
         out += ["", f"Warning: {w}"]
     return "\n".join(out) + "\n"

@@ -120,6 +120,33 @@ fallbacks. `observatory probe` then checks each pin on the shortest and longest 
 pinned host served it, the JSON matches your schema, and no hidden reasoning ran. A failed
 probe rules the deployment out in reports, with the reason.
 
+## Investigating failures
+
+A screen says *that* a candidate fails. An investigation tests *why*: it changes one thing,
+replays the same dev cases unchanged and changed in one run, and reports each case as fixed,
+broken or unchanged.
+
+```sh
+uv run observatory investigate --run <screen-run> --test distractor --deployment cand-a \
+  --project examples/support-logs
+```
+
+| Test | What it changes | Shows |
+| --- | --- | --- |
+| `input_integrity` | nothing: reads what was sent (free) | whether the right record reached the model, uncut |
+| `position` | moves the target record through five depths | whether placement changes recall |
+| `distractor` | swaps lookalike records for unrelated ones | whether lookalikes cause the errors |
+| `retrieval --field F` | keeps only records matching a request field | whether a filter the app could apply fixes it |
+| `schema_mode` | native JSON-schema enforcement, prompt unchanged | whether failures are the output format |
+
+In the example, removing the staging lookalikes fixes all three of Open Model A's wrong
+answers, while filtering by service and moving the record change nothing. Schema mode fixes
+Open Model B's two format failures. The reading and the next step come from fixed rules, and
+the confirmed answer key is only used to find which records to move or replace.
+
+A change an app can make (`retrieval`, `schema_mode`) can then be verified on the holdout:
+`observatory verify --run <screen-run> --finalist cand-b --variant schema_mode`.
+
 ## Deciding
 
 When screening has a finalist, verify it against the current model on the untouched holdout:

@@ -81,6 +81,63 @@ def holdout_spent(project: Project, w: Workload, plan: Plan) -> list[str]:
     return list(dict.fromkeys(reasons))
 
 
+def _investigated(project: Project, runs: dict, screen_run: str, f: Finalist) -> str:
+    """The investigation run that tested this change on this deployment, from this screen.
+    Only development evidence may motivate a change verified on the holdout."""
+    from observatory.investigations.plan import ACTIONABLE, TESTS, parse
+    test, _ = parse(f.variant or "")
+    if test not in TESTS:
+        raise PlanError(f"no change '{f.variant}'; verifiable changes: "
+                        + ", ".join(ACTIONABLE) + " (retrieval as retrieval:FIELD)")
+    if test not in ACTIONABLE:
+        raise PlanError(f"{f.variant} is diagnostic: it changes the input to test a "
+                        "hypothesis, not something the app can do. Verifiable changes: "
+                        + ", ".join(ACTIONABLE))
+    for r in sorted(runs.values(), key=lambda r: r.created_at, reverse=True):
+        if r.kind != "investigate" or r.plan_id is None:
+            continue
+        path = project.root / "plans" / f"{r.plan_id}.yaml"
+        inv = load_plan(path).investigation if path.exists() else None
+        if (inv is not None and inv.source_run == screen_run
+                and inv.deployment == f.deployment_id
+                and any(a.intervention == f.variant for a in inv.arms)):
+            return r.id
+    field = f" --field {f.variant.split(':', 1)[1]}" if test == "retrieval" else ""
+    raise PlanError(f"no investigation of {f.variant} on {f.deployment_id} from run "
+                    f"{screen_run}. Test the change on dev cases first: observatory "
+                    f"investigate --run {screen_run} --test {test}{field} --deployment "
+                    f"{f.deployment_id}")
+
+
+def _with_variants(project: Project, plan: Plan, screen_run: str, finalists: list[Finalist],
+                   evidence: dict[str, str]) -> Plan:
+    """The finalists with a change run it on every holdout case; everyone else unchanged."""
+    from observatory.investigations.plan import arm_changes, priced
+    from observatory.plan import Arm, Investigation
+    changed = [f for f in finalists if f.variant is not None]
+    if len(changed) > 1:
+        raise PlanError("verify one changed finalist at a time")
+    f = changed[0]
+    variant = f.variant or ""
+    test, field = variant.partition(":")[0], (variant.partition(":")[2] or None)
+    plain = [d.id for d in plan.deployments if d.id != f.deployment_id]
+    arms = [Arm(intervention="none", case_ids=plan.case_ids, deployment_ids=plain),
+            Arm(intervention=variant, case_ids=plan.case_ids,
+                deployment_ids=[f.deployment_id])]
+    inv = Investigation(test=test, source_run=screen_run, deployment=f.deployment_id,
+                        field=field, arms=arms, what={}, evidence_run=evidence[f.deployment_id])
+    plan = plan.model_copy(update={"investigation": inv})
+    built = arm_changes(project, plan)
+    what = {variant: {cid: ch.what for (iv, cid), ch in built.items()}}
+    untouched = [cid for cid in plan.case_ids if (variant, cid) not in built]
+    plan = plan.model_copy(update={"investigation": inv.model_copy(update={"what": what})})
+    if untouched:
+        plan = plan.model_copy(update={"warnings": [
+            *plan.warnings, f"{variant} does not change {len(untouched)} holdout case"
+            f"{'s' * (len(untouched) != 1)} ({', '.join(untouched)}): sent as they are"]})
+    return priced(project, plan)
+
+
 def build_verify_plan(project: Project, screen_run: str, finalists: list[Finalist], *,
                       budget_usd: float | None, max_output_tokens: int = 512,
                       repeats: int = 1) -> Plan:
@@ -98,10 +155,10 @@ def build_verify_plan(project: Project, screen_run: str, finalists: list[Finalis
     if not finalists:
         raise PlanError("name at least one finalist")
     inc = project.incumbent.id
+    evidence: dict[str, str] = {}
     for f in finalists:
         if f.variant is not None:
-            raise PlanError("finalist variants come from an investigation (milestone 4); "
-                            "verify the deployment as it is")
+            evidence[f.deployment_id] = _investigated(project, runs, screen_run, f)
         if f.deployment_id == inc:
             raise PlanError(f"{inc} is the current model, not a finalist")
         if f.deployment_id not in screen.deployment_ids:
@@ -123,6 +180,8 @@ def build_verify_plan(project: Project, screen_run: str, finalists: list[Finalis
         "screen_run": screen_run, "finalists": list(finalists),
         "acceptance": w.acceptance.model_dump(), "request_hash": _hash(w.request),
         "exposed": seen, "warnings": [*plan.warnings, *left_out]})
+    if evidence:
+        plan = _with_variants(project, plan, screen_run, finalists, evidence)
     spent = holdout_spent(project, w, plan)
     return plan.model_copy(update={
         "holdout_spent": spent,

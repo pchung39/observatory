@@ -155,6 +155,15 @@ def _next_attempt(prev: Trial | None, retry_uncertain: bool) -> int | None:
     return None
 
 
+def arms(plan: Plan | None, case_ids: list[str],
+         deployment_id: str) -> list[tuple[str, list[str]]]:
+    """What a run sends to one deployment: the unchanged cases, or an investigation's arms."""
+    if plan is None or plan.investigation is None:
+        return [("none", case_ids)]
+    return [(a.intervention, a.case_ids) for a in plan.investigation.arms
+            if a.deployment_ids is None or deployment_id in a.deployment_ids]
+
+
 def remaining(project: Project, run_id: str, retry_uncertain: bool = False) -> dict[str, int]:
     """Requests a resume would send, per deployment."""
     store = Store(project.root / "runs" / "observatory.db")
@@ -163,15 +172,20 @@ def remaining(project: Project, run_id: str, retry_uncertain: bool = False) -> d
         latest = latest_attempts(store.trials(run_id))
     finally:
         store.close()
+    path = project.root / "plans" / f"{run.plan_id}.yaml" if run.plan_id else None
+    plan = load_plan(path) if path and path.exists() else None
     out: dict[str, int] = {}
     for d in run.deployment_ids:
-        out[d] = sum(_next_attempt(latest.get((c, d, "none", r)), retry_uncertain) is not None
-                     for r in range(run.repeats) for c in run.case_ids)
+        out[d] = sum(_next_attempt(latest.get((c, d, iv, r)), retry_uncertain) is not None
+                     for r in range(run.repeats) for iv, ids in arms(plan, run.case_ids, d)
+                     for c in ids)
     return out
 
 
-def _paths(raw: Path, case_id: str, rep: int, attempt: int) -> tuple[Path, Path]:
-    stem = f"{case_id}.r{rep}.a{attempt}"
+def _paths(raw: Path, case_id: str, rep: int, attempt: int,
+           intervention: str = "none") -> tuple[Path, Path]:
+    tag = "" if intervention == "none" else "." + intervention.replace(":", "-")
+    stem = f"{case_id}{tag}.r{rep}.a{attempt}"
     return raw / f"{stem}.request.json", raw / f"{stem}.response.txt"
 
 
@@ -183,6 +197,10 @@ def _execute(project: Project, plan: Plan, run: Run, store: Store,
     deployments = {d.id: d for d in project.deployments}
     latest = latest_attempts(store.trials(run.id))
     uncertain_left = 0
+    built = {}
+    if plan.investigation is not None:
+        from observatory.investigations.plan import arm_changes
+        built = arm_changes(project, plan)
 
     def rel(path: Path) -> str:
         return str(path.relative_to(project.root))
@@ -192,10 +210,12 @@ def _execute(project: Project, plan: Plan, run: Run, store: Store,
         provider: Adapter | None = None
         unavailable: str | None = None
         raw = project.root / "runs" / run.id / "raw" / d.id
+        todo = [(iv, cid) for iv, ids in arms(plan, plan.case_ids, d.id) for cid in ids]
         for rep in range(plan.repeats):
-            for case_id in plan.case_ids:
+            for iv, case_id in todo:
                 c = cases[case_id]
-                prev = latest.get((c.id, d.id, "none", rep))
+                change = built.get((iv, case_id))
+                prev = latest.get((c.id, d.id, iv, rep))
                 attempt = _next_attempt(prev, retry_uncertain)
                 if attempt is None:
                     uncertain_left += prev is not None and prev.status == "sent"
@@ -211,11 +231,14 @@ def _execute(project: Project, plan: Plan, run: Run, store: Store,
                     except ProviderUnavailable as e:
                         unavailable = str(e)
                 while True:
-                    request, digest = render(workload, c, d, project.repo,
-                                             max_tokens=plan.max_output_tokens)
+                    request, digest = render(
+                        workload, c, d, project.repo, max_tokens=plan.max_output_tokens,
+                        inputs=change.inputs if change else None,
+                        params=change.params if change else None, intervention=iv)
                     base = {"run_id": run.id, "case_id": c.id, "deployment_id": d.id,
-                            "repetition": rep, "attempt": attempt, "input_hash": digest}
-                    req_path, resp_path = _paths(raw, c.id, rep, attempt)
+                            "intervention": iv, "repetition": rep, "attempt": attempt,
+                            "input_hash": digest}
+                    req_path, resp_path = _paths(raw, c.id, rep, attempt, iv)
                     if provider is None:
                         _write(req_path, json.dumps({"model": request.model,
                                                      "messages": request.messages}, indent=2))
