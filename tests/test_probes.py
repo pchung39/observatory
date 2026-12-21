@@ -126,3 +126,8 @@ def test_probe_runs_save_raw_files(project) -> None:
     probe(project, Host())
     raw = project.root / "runs" / "p1" / "raw" / "pinned"
     assert len(list(raw.glob("*.request.json"))) == 2
+
+
+def test_probes_never_touch_the_holdout(project) -> None:
+    split = {c.id: c.split for c in project.cases["deployment-lookup"].cases}
+    assert {split[c] for c in probe_cases(project, "deployment-lookup")} == {"dev"}

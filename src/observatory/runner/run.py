@@ -21,6 +21,7 @@ from typing import Literal
 from observatory import __version__
 from observatory.contracts import Deployment, Project, Run, Trial
 from observatory.plan import Plan, PlanError, build_plan, load_plan, verify_plan, write_plan
+from observatory.runner.inputs import save_inputs
 
 from .anthropic_compat import AnthropicCompatAdapter
 from .cost import trial_cost
@@ -281,6 +282,7 @@ def run_plan(project: Project, plan: Plan, *, run_id: str | None = None,
     store = Store(project.root / "runs" / "observatory.db")
     try:
         store.add_run(run)
+        save_inputs(project, run)
         _execute(project, plan, run, store, provider_factory or make_provider, False, sleep)
         store.update_run(run)
     finally:

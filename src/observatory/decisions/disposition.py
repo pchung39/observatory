@@ -81,6 +81,22 @@ def bar(r: Requirement) -> str:
     return f"{v:.0%} against {limit:.0%}"
 
 
+def allows(r: Requirement) -> str:
+    """What an open requirement's interval still allows, against the developer's bar."""
+    i, limit = r.interval, r.limit
+    if i is None or limit is None:
+        return f"{REQUIREMENT[r.name]} to miss your bar"
+    match r.name:
+        case "quality":
+            return f"quality as low as {i[0]:.0%} against your {limit:.0%} floor"
+        case "loss":
+            return (f"a loss of up to {-i[0] * 100:.1f} points against your "
+                    f"{-limit * 100:g}-point limit")
+        case "critical":
+            return f"a critical failure rate up to {i[1]:.0%} against your {limit:.0%} cap"
+    return f"{REQUIREMENT[r.name]} to miss your bar"
+
+
 def _option(name: str, m: DeploymentMeasures, hybrid: bool) -> Option:
     fails, open_ = [], []
     for r in m.requirements:
@@ -132,7 +148,12 @@ def decide(m: RunMeasures, *, names: dict[str, str],
         rec.headline = (f"Not enough evidence: the holdout may have shaped what is being "
                         f"tested, so it cannot verify {name(best)}.")
         rec.reasons = [f"holdout spent: {s}" for s in holdout_spent]
-        rec.would_change = ["Collect a fresh holdout of confirmed cases and verify again."]
+        if all(x.startswith("group ") for x in holdout_spent):
+            rec.would_change = ["Verify again: groups seen before are now left out, and the "
+                                "unseen ones still count. Add fresh holdout groups if too few "
+                                "remain."]
+        else:
+            rec.would_change = ["Collect a fresh holdout of confirmed cases and verify again."]
         return rec
     if m.current.error_share > MAX_ERROR_SHARE:
         rec.headline = f"Not enough evidence: {current} had too many errors to compare with."
@@ -177,8 +198,12 @@ def decide(m: RunMeasures, *, names: dict[str, str],
                             f"in these {n} cases, though {n} cases cannot rule it out for good.")
         else:
             rec.leaning = u.name
-            rec.headline = (f"{name(u)} is the likely switch, not yet a proven one: it is on "
-                            f"the right side of every bar, but {n} cases cannot confirm it.")
+            open_reqs = {r.name: r for r in u.measures.requirements if r.state == "uncertain"}
+            worst = next((open_reqs[k] for k in ("loss", "quality", "critical", "latency", "goal")
+                          if k in open_reqs), None)
+            rec.headline = (f"Keep {current} for now: {name(u)} is on the right side of every "
+                            f"bar, but with {n} cases the evidence still allows "
+                            + (allows(worst) if worst else "it to miss one") + ".")
         rec.reasons = [f"{name(u)}: {x.split(' (about ')[0]}" for x in u.open]
         rec.reasons += [f"{name(o)} also falls short: " + "; ".join(
             f"{REQUIREMENT[r.name]} ({bar(r)})" for r in o.leaning_fail)
@@ -188,19 +213,17 @@ def decide(m: RunMeasures, *, names: dict[str, str],
             rec.would_change.append(
                 f"More cases would most likely confirm that {name(u)} fails {bars}. Only "
                 "clearly better results on fresh cases would change that.")
+        if not leaning_fail:
+            rec.would_change.append(
+                "Collect fresh, independent examples that reflect real requests before "
+                "deciding on a pilot.")
         confirm = [(r.needed, REQUIREMENT[r.name]) for r in u.measures.requirements
                    if r.state == "uncertain" and r.lean == "meets" and r.needed]
         if confirm:
-            most = max(n_ for n_, _ in confirm)
-            detail = "; ".join(f"{what} {n_}" for n_, what in sorted(confirm, reverse=True))
-            if leaning_fail:
-                rec.would_change.append(
-                    f"About {most} confirmed holdout cases (now {n}) would settle "
-                    f"{' and '.join(w for _, w in confirm)} for {name(u)}, if its results held.")
-            else:
-                rec.would_change.append(
-                    f"About {most} confirmed holdout cases (now {n}) would confirm {name(u)} "
-                    f"on every bar, if its results held ({detail}).")
+            detail = ", ".join(f"{what} about {n_}" for n_, what in sorted(confirm, reverse=True))
+            rec.would_change.append(
+                f"Confirmed cases each requirement would need on its own if {name(u)}'s results "
+                f"held (now {n}; a projection, not a guarantee): {detail}.")
         rec.would_change += [f"{name(u)}: {x}" for x in u.open
                              if not any(k in x for k in ("cases would", "quality:", "loss ",
                                                          "critical failures:"))]

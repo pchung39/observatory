@@ -73,3 +73,64 @@ def test_grouped_bootstrap_needs_groups() -> None:
 def test_cases_needed_for_quality() -> None:
     assert cases_needed_quality(1.0, 0.95) == 73  # all pass: Wilson lower bound ≥ 95%
     assert cases_needed_quality(0.9, 0.95) is None  # cannot be shown at that rate
+
+
+def _all_pass_needed() -> int | None:
+    from observatory.decisions.stats import cases_needed_loss
+    return cases_needed_loss(both_pass=8, broken=0, fixed=0, both_fail=0,
+                             groups={f"g{i}": [0] for i in range(8)}, max_loss=0.02)
+
+
+def test_the_paired_lower_bound_first_clears_two_points_at_189_pairs() -> None:
+    from observatory.decisions.stats import paired_interval
+    assert paired_interval(both_pass=188, broken=0, fixed=0, both_fail=0)[0] < -0.02
+    assert paired_interval(both_pass=189, broken=0, fixed=0, both_fail=0)[0] >= -0.02
+
+
+def test_sizing_agrees_with_the_verification_interval_for_all_pass_pairs() -> None:
+    assert _all_pass_needed() == 189
+
+
+def test_a_loss_already_beyond_the_limit_cannot_be_sized() -> None:
+    from observatory.decisions.stats import cases_needed_loss
+    assert cases_needed_loss(both_pass=7, broken=1, fixed=0, both_fail=0,
+                             groups={"a": [-1, 0], "b": [0, 0], "c": [0, 0], "d": [0, 0]},
+                             max_loss=0.02) is None
+
+
+def test_sparse_disagreement_needs_more_than_none() -> None:
+    from observatory.decisions.stats import cases_needed_loss
+    one_fixed = cases_needed_loss(both_pass=7, broken=0, fixed=1, both_fail=0,
+                                  groups={f"g{i}": [1 if i == 0 else 0] for i in range(8)},
+                                  max_loss=0.02)
+    assert one_fixed is not None and one_fixed >= 8
+
+
+def test_clustered_disagreement_needs_at_least_as_many_cases_as_independent() -> None:
+    from observatory.decisions.stats import cases_needed_loss
+    counts = dict(both_pass=12, broken=2, fixed=2, both_fail=0, max_loss=0.10)
+    spread = cases_needed_loss(**counts, groups={f"g{i}": [d] for i, d in
+                                                 enumerate([1, 1, -1, -1] + [0] * 12)})
+    clustered = cases_needed_loss(**counts, groups={"a": [1, 1], "b": [-1, -1],
+                                                    **{f"g{i}": [0, 0] for i in range(6)}})
+    assert spread is not None and clustered is not None and clustered > spread
+
+
+def test_at_the_projected_size_the_real_verification_interval_clears() -> None:
+    import math
+
+    from observatory.decisions.stats import cases_needed_loss, grouped_bootstrap
+    groups = {"a": [1, 1], "b": [-1, 0], **{f"g{i}": [0, 0] for i in range(6)}}
+    n = cases_needed_loss(both_pass=13, broken=1, fixed=2, both_fail=0, groups=groups,
+                          max_loss=0.10)
+    assert n is not None
+    k = math.ceil(n / 16)
+    copies = {f"{g}#{i}": v for i in range(k) for g, v in groups.items()}
+    assert grouped_bootstrap(copies, seed=1, reps=4000)[0] >= -0.10 - 0.005
+
+
+def test_sizing_stops_at_a_limit_and_says_unresolved() -> None:
+    from observatory.decisions.stats import cases_needed_loss
+    assert cases_needed_loss(both_pass=6, broken=1, fixed=1, both_fail=0,
+                             groups={f"g{i}": [d] for i, d in enumerate([1, -1] + [0] * 6)},
+                             max_loss=0.0001, limit=500) is None

@@ -141,15 +141,18 @@ def _requirements(view: RunView, a: Acceptance, m: DeploymentMeasures,
         for c in comparable:
             step = {"fixed": 1, "broken": -1}.get(c.change, 0)
             by_group.setdefault(view.cases[c.case_id].group, []).append(step)
-        boot = grouped_bootstrap(by_group, seed=_seed(view.run_id, m.deployment_id), conf=conf)
+        boot = grouped_bootstrap(by_group, seed=_seed(view.workload_id, m.deployment_id,
+                                                      *sorted(by_group)),
+                                 conf=conf)  # same evidence, same interval
         interval = (min(newcombe[0], boot[0]), max(newcombe[1], boot[1]))
         est = p.net / len(comparable)
-        disagree = (p.fixed + p.broken) / len(comparable)
         out.append(Requirement(
             "loss", _state(interval, -a.max_loss), est, -a.max_loss, interval,
             f"fixed {p.fixed}, broken {p.broken} of {len(comparable)} comparable cases "
             f"in {len(by_group)} groups",
-            cases_needed_loss(est, disagree, a.max_loss, conf)))
+            cases_needed_loss(both_pass=p.both_pass, broken=p.broken, fixed=p.fixed,
+                              both_fail=p.both_fail, groups=by_group, max_loss=a.max_loss,
+                              conf=conf)))
     else:
         out.append(Requirement("loss", "uncertain", None, -a.max_loss, None,
                                "no comparable cases"))

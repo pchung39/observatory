@@ -3,8 +3,8 @@ holdout · 8 confirmed cases · finalists: Open Model A, Open Model B · current
 Offline example: answers and timings are scripted, not measured.
 
 INSUFFICIENT EVIDENCE
-  Open Model B is the likely switch, not yet a proven one: it is on the right side of every bar, but 8 cases cannot confirm it.
-  Leaning: Open Model B
+  Keep Frontier Model for now: Open Model B is on the right side of every bar, but with 8 cases the evidence still allows a loss of up to 21.5 points against your 2-point limit.
+  Leaning (advisory): Open Model B
   Best tested: Open Model B · runner-up: Open Model A
 
 Judged against (set before the holdout): quality ≥ 95% · loss ≤ 2 points · critical failures ≤ 5% (upper bound) · p95 ≤ 3,000 ms · cost at least 20% lower
@@ -32,7 +32,8 @@ Why
   - Open Model B: critical failures: none in 8 cases; the rate could still be up to 31%
 
 What would change the answer
-  - About 73 confirmed holdout cases (now 8) would confirm Open Model B on every bar, if its results held (quality 73; critical failures 59; loss against the current model 20).
+  - Collect fresh, independent examples that reflect real requests before deciding on a pilot.
+  - Confirmed cases each requirement would need on its own if Open Model B's results held (now 8; a projection, not a guarantee): quality about 73, critical failures about 59, loss against the current model about 28.
 
 Rejected
   Open Model A: quality: 6/8 passed; critical failures: billing-lookalike, shipping-missing

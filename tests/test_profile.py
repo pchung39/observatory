@@ -48,7 +48,7 @@ def test_profile_learns_from_runs(project) -> None:
 
 def test_latest_run_per_model_wins(project) -> None:
     run_workload(project, "deployment-lookup", split="dev", run_id="r1")
-    run_workload(project, "deployment-lookup", split="holdout", run_id="r2")
+    run_workload(project, "deployment-lookup", split="dev", run_id="r2")
     p = profile(project, "deployment-lookup")
     assert {f.run_id for f in p.findings} == {"r2"}
 
@@ -67,3 +67,19 @@ def test_findings_carry_the_current_models_score_in_the_same_run(tmp_path) -> No
     run_workload(p, "deployment-lookup", run_id="r")
     found = {f.deployment_id: f for f in profile(p, "deployment-lookup").findings}
     assert found["cand-a"].current_passed == 9
+
+
+def test_findings_ignore_screens_run_on_the_holdout(tmp_path) -> None:
+    import shutil
+    from pathlib import Path
+
+    from observatory.contracts import load_project
+    from observatory.runner.run import run_workload
+    from observatory.selection.profile import profile
+    src = Path(__file__).parent.parent / "examples" / "support-logs"
+    repo = tmp_path / "s"
+    shutil.copytree(src, repo, ignore=shutil.ignore_patterns("runs"))
+    p = load_project(repo / ".observatory")
+    run_workload(p, "deployment-lookup", run_id="dev-run")
+    run_workload(p, "deployment-lookup", split="holdout", run_id="holdout-run")
+    assert {f.run_id for f in profile(p, "deployment-lookup").findings} == {"dev-run"}

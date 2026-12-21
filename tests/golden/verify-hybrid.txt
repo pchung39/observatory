@@ -11,7 +11,7 @@ Judged against (set before the holdout): quality ≥ 95% · loss ≤ 2 points ·
 Requirements
               hybrid split-for-most            Split Model
   quality     100% [97%, 100%]  ✓ meets        92% [85%, 95%]  ? leans fail
-  loss        +1.7 pts [-1.7, +5.9]  ✓ meets   -6.7 pts [-24.2, +3.3]  ? leans fail
+  loss        +1.7 pts [-1.7, +5.9]  ✓ meets   -6.7 pts [-25.0, +3.3]  ? leans fail
   critical    0 seen, ≤2%  ✓ meets             10 failed  ✗ fails
   latency     900 ms  ✓ meets                  350 ms  ✓ meets
   goal        86% cheaper  ✓ meets             93% cheaper  ✓ meets

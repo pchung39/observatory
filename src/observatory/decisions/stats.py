@@ -109,12 +109,43 @@ def cases_needed_quality(rate: float, minimum: float, conf: float = 0.95,
     return None
 
 
-def cases_needed_loss(estimate: float, disagreement: float, max_loss: float,
-                      conf: float = 0.95) -> int | None:
-    """Cases needed for the lower bound of the difference to clear -max_loss, if the
-    observed difference and disagreement rate held."""
-    room = estimate + max_loss
+def cases_needed_loss(*, both_pass: int, broken: int, fixed: int, both_fail: int,
+                      groups: dict[str, list[int]], max_loss: float, conf: float = 0.95,
+                      limit: int = 20_000) -> int | None:
+    """Comparable cases needed for the loss interval to clear -max_loss, if the observed
+    pattern held. None when it cannot clear (the observed loss is already at or beyond the
+    limit) or would need more than `limit` cases: unresolved, not a promise.
+
+    It projects the verification method itself, the wider of two intervals:
+    - the paired (Newcombe) interval, on the observed proportions scaled to n cases;
+    - the grouped bootstrap, through its large-sample form: copying the observed groups k
+      times divides the cluster-robust variance of the mean difference by k. Related cases
+      that disagree together therefore need more cases than independent ones.
+    """
+    n0 = both_pass + broken + fixed + both_fail
+    if n0 == 0:
+        return None
+    est = (fixed - broken) / n0
+    room = est + max_loss
     if room <= 0:
         return None
-    sd = math.sqrt(max(disagreement - estimate**2, 1e-9))
-    return math.ceil((_z(conf) * sd / room) ** 2)
+
+    def paired_clears(n: int) -> bool:
+        a, b, c = (round(x * n / n0) for x in (both_pass, broken, fixed))
+        return paired_interval(both_pass=a, broken=b, fixed=c, both_fail=max(n - a - b - c, 0),
+                               conf=conf)[0] >= -max_loss
+
+    paired_n = next((n for n in range(n0, limit + 1) if paired_clears(n)), None)
+    if paired_n is None:
+        return None
+    used = [g for g in groups.values() if g]
+    total = sum(len(g) for g in used)
+    resid = sum((sum(g) - est * len(g)) ** 2 for g in used)
+    if resid == 0:
+        return paired_n
+    if len(used) < 2:
+        return None  # one group: its spread cannot be estimated
+    variance = resid / total**2 * len(used) / (len(used) - 1)
+    grouped_n = math.ceil(total * _z(conf) ** 2 * variance / room**2)
+    needed = max(paired_n, grouped_n)
+    return needed if needed <= limit else None

@@ -97,8 +97,11 @@ def test_insufficient_but_leaning_fail_says_keep_the_current_model_for_now() -> 
 def test_insufficient_and_leaning_pass_names_the_finalist() -> None:
     a = dm("a", {"quality": "uncertain", "critical": "uncertain"}, needed=73)
     r = decide(run([a]), names=NAMES)
-    assert r.leaning == "a" and "Model A" in r.headline
-    assert any("73" in x and "confirm" in x for x in r.would_change)
+    assert r.leaning == "a"
+    assert r.headline.startswith("Keep Current for now") and "Model A" in r.headline
+    assert "still allows" in r.headline
+    assert any("fresh, independent examples" in x for x in r.would_change)
+    assert any("73" in x and "not a guarantee" in x for x in r.would_change)
 
 
 def test_would_change_has_no_duplicates() -> None:
@@ -106,3 +109,11 @@ def test_would_change_has_no_duplicates() -> None:
            leans={"quality": "fails"})
     r = decide(run([a]), names=NAMES)
     assert len(r.would_change) == len(set(r.would_change))
+
+
+def test_exposed_groups_only_suggest_verifying_again() -> None:
+    a = dm("a", {"quality": "meets"})
+    r = decide(run([a]), names=NAMES,
+               holdout_spent=["group reports was seen before this run: x in probe run p"])
+    assert r.disposition == "insufficient_evidence"
+    assert any("verify again" in x.lower() and "left out" in x for x in r.would_change)

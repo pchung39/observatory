@@ -15,7 +15,7 @@ from typing import Literal
 from urllib.parse import urlparse
 
 import yaml
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from observatory.contracts import ContractError, Deployment, Project, Workload
 from observatory.runner.estimate import estimate
@@ -85,6 +85,7 @@ class Plan(BaseModel):
     acceptance: dict | None = None
     request_hash: str | None = None
     holdout_spent: list[str] = []  # why earlier holdout results may have shaped this run
+    exposed: dict[str, str] = Field(default_factory=dict)  # holdout group -> where seen
 
     @property
     def requests(self) -> int:
@@ -156,6 +157,10 @@ def build_plan(project: Project, workload_id: str, *, split: Split = "dev",
             settings_hash=_settings_hash(d)))
 
     warnings = []
+    seen = sorted({c.group for c in cases if c.split == "holdout"})
+    if kind != "verify" and seen:
+        warnings.append(f"this sends holdout cases: group{'s' if len(seen) > 1 else ''} "
+                        f"{', '.join(seen)} cannot be used to verify afterwards")
     total_ceiling = sum(p.ceiling_usd for p in planned)
     if budget_usd is not None and total_ceiling > budget_usd:
         warnings.append(f"the budget (${budget_usd:.4f}) is below the worst-case ceiling "

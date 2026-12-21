@@ -37,7 +37,9 @@ def text(verified) -> str:
 def test_the_verdict_and_its_reason_come_first(text: str) -> None:
     head = text.split("\n\n")[1]
     assert "INSUFFICIENT EVIDENCE" in head and "Open Model B" in head
-    assert "Leaning: Open Model B" in head
+    assert "Keep Frontier Model for now" in head
+    assert "Leaning (advisory): Open Model B" in head
+    assert "a loss of up to" in head
 
 
 def test_it_shows_the_bar_it_was_judged_against(text: str) -> None:
@@ -54,7 +56,7 @@ def test_every_requirement_has_a_value_an_interval_and_a_state(text: str) -> Non
 
 
 def test_it_says_what_would_settle_it(text: str) -> None:
-    assert "About 73 confirmed holdout cases (now 8)" in text
+    assert "(now 8; a projection, not a guarantee): quality about 73" in text
 
 
 def test_rejections_name_the_cases(text: str) -> None:

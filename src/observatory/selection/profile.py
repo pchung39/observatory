@@ -107,7 +107,8 @@ def profile(project: Project, workload_id: str) -> Profile:
         store = Store(db)
         try:
             runs = [r for r in store.list_runs()
-                    if r.workload_id == workload_id and r.kind == "screen"]
+                    if r.workload_id == workload_id and r.kind == "screen"
+                    and r.split == "dev"]  # holdout results must not shape the picks
         finally:
             store.close()
     for run in runs:  # oldest first, so the latest run per model wins

@@ -18,10 +18,12 @@ from rich.text import Text
 from observatory.contracts import Acceptance, FieldEquals, Project, Run
 from observatory.decisions.disposition import REQUIREMENT, Recommendation, decide
 from observatory.decisions.measures import DeploymentMeasures, Requirement, RunMeasures, measure
+from observatory.decisions.verify import contamination
 from observatory.grading.grade import GRADER_VERSION
 from observatory.plan import Plan, load_plan
 from observatory.report.pretty import CYAN, GREEN, GREY, RED, YELLOW
 from observatory.report.terminal import RunView, load_view
+from observatory.runner.inputs import load_inputs
 from observatory.runner.store import Store
 
 ORANGE = "orange1"
@@ -69,6 +71,8 @@ class RecView:
     rec: Recommendation
     names: dict[str, str]
     results: RunView
+    notes: list[str]  # where the inputs came from, and how today's files differ
+    revised: bool = False  # judged by today's files, not by the run's own inputs
 
     @property
     def offline(self) -> bool:
@@ -97,7 +101,12 @@ class RecView:
                 if lean == "keep_current" else self.name(lean))
 
 
-def build_view(project: Project, run_id: str) -> RecView:
+def build_view(project: Project, run_id: str, *, revised: bool = False) -> RecView:
+    """The recommendation, judged by the inputs the run was made with.
+
+    With revised=True it is judged by today's files instead and labelled as a revised
+    analysis: it is not the decision the run made.
+    """
     store = Store(project.root / "runs" / "observatory.db")
     try:
         run = store.get_run(run_id)
@@ -105,10 +114,28 @@ def build_view(project: Project, run_id: str) -> RecView:
         store.close()
     path = project.root / "plans" / f"{run.plan_id}.yaml" if run.plan_id else None
     plan = load_plan(path) if path and path.exists() else None
-    names = {d.id: d.display_name for d in project.deployments}
-    m = measure(project, run_id)
-    rec = decide(m, names=names, holdout_spent=plan.holdout_spent if plan else None)
-    return RecView(project, run, plan, m, rec, names, load_view(project, run_id))
+    saved = load_inputs(project, run_id, run.workload_id)
+    notes: list[str] = []
+    used = project
+    if saved is None:
+        notes.append("This run predates saved inputs, so it is judged by today's files; "
+                     "an edit since the run would change this report.")
+    elif revised:
+        notes.append("REVISED ANALYSIS: judged by today's files, not the decision this run "
+                     "made. " + ("; ".join(saved.changes).capitalize() + "."
+                                 if saved.changes else "Nothing has changed since."))
+    else:
+        used = saved.project
+        if saved.changes:
+            notes.append("Judged by the inputs this run was made with. Since then "
+                          + "; ".join(saved.changes)
+                          + ". Add --revised for a separate analysis with today's files.")
+    names = {d.id: d.display_name for d in used.deployments}
+    m = measure(used, run_id)
+    spent = [*(plan.holdout_spent if plan else []), *contamination(used, run_id)]
+    rec = decide(m, names=names, holdout_spent=spent or None)
+    return RecView(used, run, plan, m, rec, names, load_view(used, run_id), notes,
+                   revised and saved is not None)
 
 
 def criteria(a: Acceptance) -> list[str]:
@@ -213,8 +240,8 @@ def provenance(view: RecView) -> list[tuple[str, str]]:
     ]
 
 
-def recommendation_text(project: Project, run_id: str) -> str:
-    v = build_view(project, run_id)
+def recommendation_text(project: Project, run_id: str, *, revised: bool = False) -> str:
+    v = build_view(project, run_id, revised=revised)
     rec, m, run = v.rec, v.measures, v.run
     cols = v.columns
     finals = [v.name(f.deployment_id) for f in (v.plan.finalists if v.plan else [])]
@@ -224,9 +251,10 @@ def recommendation_text(project: Project, run_id: str) -> str:
            + f" · current: {v.name(m.current.deployment_id)}"]
     if v.offline:
         out.append("Offline example: answers and timings are scripted, not measured.")
+    out += [f"Note: {n}" for n in v.notes]
     out += ["", f"{rec.label.upper()}", f"  {rec.headline}"]
     if v.leaning:
-        out.append(f"  Leaning: {v.leaning}")
+        out.append(f"  Leaning (advisory): {v.leaning}")
     if rec.best:
         out.append(f"  Best tested: {v.name(rec.best)}"
                    + (f" · runner-up: {v.name(rec.runner_up)}" if rec.runner_up else ""))
@@ -295,8 +323,9 @@ def _bullets(console: Console, heading: str, lines: list[str], style: str = "") 
     console.print()
 
 
-def render_recommendation(project: Project, run_id: str, console: Console) -> None:
-    v = build_view(project, run_id)
+def render_recommendation(project: Project, run_id: str, console: Console, *,
+                          revised: bool = False) -> None:
+    v = build_view(project, run_id, revised=revised)
     rec, m, run = v.rec, v.measures, v.run
     cols = v.columns
     title = Text.assemble(
@@ -307,10 +336,12 @@ def render_recommendation(project: Project, run_id: str, console: Console) -> No
         title.append(" OFFLINE · scripted, not measured ", style="black on grey70")
     verdict = Text.assemble((f" {rec.label.upper()} ", BADGE[rec.disposition] + " bold"))
     if v.leaning:
-        verdict.append_text(Text.assemble(("   leaning  ", GREY),
+        verdict.append_text(Text.assemble(("   leaning (advisory)  ", GREY),
                                           (v.leaning, "bold " + (ORANGE if rec.leaning ==
                                                                  "keep_current" else GREEN))))
     parts: list = [title, Text(""), verdict, Text(rec.headline, style="bold")]
+    parts += [Text(n, style=(ORANGE if v.revised or "predates" in n else GREY))
+              for n in v.notes]
     if rec.best:
         parts.append(Text.assemble(("best tested ", GREY), v.name(rec.best),
                                    (("   runner-up " if rec.runner_up else ""), GREY),
