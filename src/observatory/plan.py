@@ -48,6 +48,30 @@ class Finalist(BaseModel):
     variant: str | None = None
 
 
+class Arm(BaseModel):
+    """One side of an investigation: "none" is the unchanged baseline."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    intervention: str
+    case_ids: list[str]
+
+
+class Investigation(BaseModel):
+    """What an investigation changes, frozen in its plan (M4)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    test: str
+    source_run: str
+    deployment: str
+    field: str | None = None  # retrieval: the request field records are filtered on
+    arms: list[Arm]
+    what: dict[str, dict[str, str]]  # intervention -> case -> exactly what changed
+    not_applicable: dict[str, str] = Field(default_factory=dict)  # case -> why not
+    target_dropped: dict[str, list[str]] = Field(default_factory=dict)  # intervention -> cases
+
+
 class PlanDeployment(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -78,7 +102,8 @@ class Plan(BaseModel):
     deployments: list[PlanDeployment]
     files_sent: list[str]  # file inputs whose contents go into prompts
     warnings: list[str]
-    kind: Literal["screen", "probe", "verify"] = "screen"
+    kind: Literal["screen", "probe", "verify", "investigate"] = "screen"
+    investigation: Investigation | None = None
     # verify only: what it verifies and the bar it is judged against, frozen here
     screen_run: str | None = None
     finalists: list[Finalist] = []
@@ -119,7 +144,7 @@ def build_plan(project: Project, workload_id: str, *, split: Split = "dev",
                deployment_ids: list[str] | None = None, repeats: int = 1,
                max_output_tokens: int = 512, budget_usd: float | None = None,
                case_ids: list[str] | None = None,
-               kind: Literal["screen", "probe", "verify"] = "screen") -> Plan:
+               kind: Literal["screen", "probe", "verify", "investigate"] = "screen") -> Plan:
     workload: Workload = project.workload(workload_id)
     if workload_id not in project.cases:
         raise PlanError(f"no cases file for {workload_id}")
