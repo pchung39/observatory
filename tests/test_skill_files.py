@@ -57,3 +57,17 @@ def test_yaml_templates_in_the_skill_match_the_contracts() -> None:
         models[key].model_validate(data)
         seen.add(key)
     assert seen == set(models)
+
+
+def test_every_option_the_skill_uses_exists() -> None:
+    from typer.main import get_command
+
+    root = get_command(app)
+    for cmd, args in re.findall(r"`observatory ([a-z]+)((?: [^`]*)?)`", text()):
+        target = root.commands[cmd]
+        rest = args.split()
+        if hasattr(target, "commands") and rest:
+            target = target.commands[rest[0]]
+        known = {o for p in target.params for o in p.opts}
+        for flag in re.findall(r"--[a-z-]+", args):
+            assert flag in known, f"`observatory {cmd}` has no {flag}"

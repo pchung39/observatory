@@ -75,3 +75,4 @@ Never write a key, token or other secret into any file.
 Run `observatory check --json`. Fix every error in the files you wrote. Then present each
 workload's readiness in plain words: what is ready, what is missing, and the next steps the
 check lists. Steps marked for the developer (confirming cases) are theirs to run.
+When it is ready to screen apart from candidates, go on to `screen.md`.
