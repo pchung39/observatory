@@ -31,7 +31,7 @@ this skill, and stop. Do not improvise the later steps.
 
 Follow `references/discovery.md`. In short:
 
-1. Run `observatory discover . --json` from the repo root. It reads Python source only, never
+1. Run `observatory discover . --json` from the repo root. It reads Python, TypeScript and JavaScript source only, never
    runs anything and writes nothing. If the command is not found, tell the developer and ask
    how Observatory is installed; do not install anything yourself.
 2. Read the inventory, then read only the code it cites to confirm each fact and fill gaps.
