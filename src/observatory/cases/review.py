@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from observatory.cases.confirm import status
 from observatory.contracts import Project
 from observatory.contracts.case import Case, Check
 
@@ -124,7 +125,23 @@ def review(project: Project, workload_id: str) -> Review:
     return Review(workload=workload_id, cases=total, by_split=by_split, by_origin=by_origin,
                   by_tag=dict(sorted(by_tag.items())), critical=critical, groups=rows,
                   unconfirmed=[draft(c) for c in cases if not c.confirmed],
-                  warnings=warnings(cases, rows, w.critical_errors))
+                  warnings=warnings(cases, rows, w.critical_errors)
+                  + record_warnings(project, workload_id))
+
+
+def record_warnings(project: Project, workload_id: str) -> list[str]:
+    st = status(project, workload_id)
+    out = []
+    changed = [i for i, s in st.items() if s == "changed"]
+    if changed:
+        out.append(f"changed after it was confirmed: {', '.join(changed)}; these are not sent "
+                   "until confirmed again")
+    by_hand = sum(s == "by hand" for s in st.values())
+    if by_hand:
+        out.append(f"{by_hand} confirmed case{'s have' if by_hand != 1 else ' has'} no "
+                   "confirmation record: confirmed: true was set by editing the file, not with "
+                   "observatory cases confirm")
+    return out
 
 
 def warnings(cases: list[Case], rows: list[GroupRow], critical_errors: list[str]) -> list[str]:

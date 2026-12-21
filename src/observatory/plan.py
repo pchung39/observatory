@@ -128,6 +128,11 @@ def build_plan(project: Project, workload_id: str, *, split: Split = "dev",
         cases = [c for c in cases if c.id in case_ids]
     if not cases:
         raise PlanError(f"no confirmed {split} cases for {workload_id}")
+    from observatory.cases.confirm import changed
+    edited = changed(project, workload_id, cases)
+    if edited:
+        raise PlanError(f"{', '.join(edited)} changed after it was confirmed; check it again "
+                        f"with observatory cases confirm {workload_id} {' '.join(edited)}")
     known = {d.id: d for d in project.deployments}
     missing = [i for i in deployment_ids or [] if i not in known]
     if missing:
