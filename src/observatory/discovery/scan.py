@@ -8,6 +8,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from observatory.discovery import typescript
 from observatory.discovery.inventory import Fact, Inventory, Workload
 from observatory.discovery.python import (
     PROMPT_ARGS,
@@ -22,7 +23,7 @@ from observatory.discovery.python import (
     load,
     possible,
 )
-from observatory.discovery.walk import Walk, walk
+from observatory.discovery.walk import PYTHON, Walk, walk
 
 Func = ast.FunctionDef | ast.AsyncFunctionDef
 Link = tuple[Module, Func | None, ast.Call | None]  # a function, and the call that reached it
@@ -45,6 +46,12 @@ class Scan:
     entries: list[Entry] = field(default_factory=list)
     fallbacks: dict[int, list[Found]] = field(default_factory=dict)  # id(call) -> fallbacks
     notes: list[str] = field(default_factory=list)
+    ts: typescript.TsScan | None = None
+
+    @property
+    def files_read(self) -> list[str]:
+        ts = list(self.ts.modules) if self.ts is not None else []
+        return sorted([m.path for m in self.modules.values()] + ts)
 
 
 def scan(root: Path) -> Scan:
@@ -52,7 +59,7 @@ def scan(root: Path) -> Scan:
     w = walk(root)
     notes: list[str] = []
     modules: dict[str, Module] = {}
-    for rel in w.files:
+    for rel in (f for f in w.files if Path(f).suffix in PYTHON):
         try:
             mod = load(root, rel)
         except (SyntaxError, ValueError) as e:
@@ -70,6 +77,11 @@ def scan(root: Path) -> Scan:
             continue
         for chain in chains(f.mod, f.func, f, modules, set()):
             s.entries.append(Entry(workload(f, chain, modules, w.data), f, chain))
+    ts_files = [f for f in w.files if Path(f).suffix not in PYTHON]
+    if ts_files:
+        s.ts = typescript.scan(root, ts_files, lambda entry, ts_modules: evidence(
+            entry, {**modules, **ts_modules}, w.data))
+        s.notes += s.ts.notes
     return s
 
 
@@ -103,18 +115,26 @@ def discover(root: Path) -> Inventory:
     other = [call_site(f, Frame(f.mod, f.func), modules) for f in s.found
              if f.mod.kind != "production"]
     maybe = [possible(f) for f in s.found if f.mod.kind == "production" and f.provider is None]
+    if s.ts is not None:
+        t = s.ts
+        workloads += [e.workload for e in t.entries]
+        other += [typescript.call_site(f, typescript.TsFrame(f.mod, f.func), t.modules)
+                  for f in t.found if f.mod.kind != "production"]
+        maybe += [typescript.possible(f) for f in t.found
+                  if f.mod.kind == "production" and f.provider is None]
+    count = len(s.files_read)
 
     if not workloads and not maybe and other:
         notes.append(f"No production model calls found; {len(other)} call"
                      f"{'s' if len(other) != 1 else ''} in tests, mocks or examples "
                      "listed separately.")
     elif not workloads and not maybe:
-        notes.append(f"No supported model calls found in {len(modules)} Python file"
-                     f"{'s' if len(modules) != 1 else ''}. Discovery reads Python only for "
-                     "now (OpenAI, Anthropic, Gemini, LiteLLM, Mistral, Cohere, Groq, "
-                     "Together, Ollama); other languages are not read yet.")
-    return Inventory(root=str(s.root), files_read=list(modules[m].path for m in sorted(
-                         modules, key=lambda k: modules[k].path)),
+        notes.append(f"No supported model calls found in {count} source file"
+                     f"{'s' if count != 1 else ''}. Discovery reads Python, TypeScript and "
+                     "JavaScript for now (OpenAI, Anthropic, Gemini, Mistral, Groq, Together, "
+                     "Ollama and others, plus LiteLLM and the Vercel AI SDK); other languages "
+                     "are not read yet.")
+    return Inventory(root=str(s.root), files_read=s.files_read,
                      skipped=s.walk.skipped, data=s.walk.data,
                      workloads=sorted(workloads, key=lambda x: (x.path, x.line, x.entry)),
                      other_calls=sorted(other, key=lambda c: (c.path, c.line)),

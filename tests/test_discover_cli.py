@@ -39,7 +39,7 @@ def test_plain_view_cites_every_fact(clean: Path) -> None:
     assert r.exit_code == 0, r.output
     out = r.output
     assert "read-only: nothing was run, sent or written" in out
-    assert "1 workload" in out and "1 Python file read" in out
+    assert "1 workload" in out and "1 source file read" in out
     assert "lookup" in out and "app/lookup.py:18" in out
     for fact, where in (("model", "app/lookup.py:21"), ("prompt", "app/lookup.py:9-13"),
                         ("format", "app/lookup.py:26"), ("answer", "app/lookup.py:28")):

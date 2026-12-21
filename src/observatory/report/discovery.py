@@ -34,7 +34,7 @@ def _plural(n: int, word: str) -> str:
 
 def summary(inv: Inventory) -> str:
     parts = [_plural(len(inv.workloads), "workload"),
-             f"{_plural(len(inv.files_read), 'Python file')} read"]
+             f"{_plural(len(inv.files_read), 'source file')} read"]
     if inv.data:
         parts.append("data counted, not read: " + ", ".join(
             f"{k}/ ({v})" for k, v in sorted(inv.data.items())))
@@ -51,15 +51,8 @@ def discovery_text(inv: Inventory) -> str:
            "read-only: nothing was run, sent or written", summary(inv)]
     for i, w in enumerate(inv.workloads, start=1):
         out += ["", f"{i}. {_title(w)}  {w.path}:{w.line}"]
-        facts = rows(w.call)
-        width = min(max(len(f.value) for _, f in facts), 64) + 2
-        for label, f in facts:
-            out.append(f"   {label:<13}{f.value:<{width}}{f.status:<10}{', '.join(f.cite)}")
-            if f.note:
-                out.append(f"   {'':<13}↳ {f.note}")
-        for j, e in enumerate(w.evidence):
-            label = "evidence" if j == 0 else ""
-            out.append(f"   {label:<13}{e.value:<{width}}{e.status:<10}{', '.join(e.cite)}")
+        out += _lines([*rows(w.call), *(("evidence" if j == 0 else "", e)
+                                         for j, e in enumerate(w.evidence))])
     if inv.other_calls:
         out += ["", "Also found, not workloads (tests, mocks and examples)"]
         out += [f"   {c.path}:{c.line}  {c.kind}  {c.provider.value} {c.api}"
@@ -122,7 +115,7 @@ def profile_rows(p: Profile) -> list[tuple[str, Fact]]:
     out: list[tuple[str, Fact]] = [("called by", p.upstream)]
     for c in p.callers:
         who = c.function or "(module level)"
-        out.append((f"  {who}", Fact(value=f"passes {c.passes.value}; then {c.uses.value}",
+        out.append(("  caller", Fact(value=f"{who} passes {c.passes.value}; then {c.uses.value}",
                                      status=c.uses.status,
                                      cite=list(dict.fromkeys([*c.passes.cite, *c.uses.cite])))))
     return out + [("schema", p.schema_), ("null answer", p.null_handling),

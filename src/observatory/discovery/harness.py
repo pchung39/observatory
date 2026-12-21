@@ -32,10 +32,16 @@ LOGGERS = ("logging", "logger", "log", "LOG", "LOGGER")
 def profile(root: Path, entry: str) -> Profile:
     s = scan(root)
     matches = [e for e in s.entries if e.workload.entry == entry]
-    if not matches:
-        names = ", ".join(sorted({e.workload.entry for e in s.entries})) or "none"
-        raise LookupError(f"no workload with entry {entry!r}; workloads found: {names}")
-    return build(s, matches[0])
+    if matches:
+        return build(s, matches[0])
+    ts = [e for e in s.ts.entries if e.workload.entry == entry] if s.ts is not None else []
+    if ts and s.ts is not None:
+        from observatory.discovery import harness_ts
+        return harness_ts.build(str(s.root), s.ts, ts[0])
+    every = [e.workload.entry for e in s.entries] + (
+        [e.workload.entry for e in s.ts.entries] if s.ts is not None else [])
+    names = ", ".join(sorted(set(every))) or "none"
+    raise LookupError(f"no workload with entry {entry!r}; workloads found: {names}")
 
 
 def build(s: Scan, e: Entry) -> Profile:
