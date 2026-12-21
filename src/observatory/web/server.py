@@ -40,7 +40,7 @@ class Open(BaseModel):
 
 class Entry(BaseModel):
     path: str
-    entry: str
+    call: str
 
 
 class Save(BaseModel):
@@ -70,12 +70,12 @@ def open_project(body: Open) -> dict:
 
 @app.post("/api/tests/preview")
 def tests_preview(body: Entry) -> dict:
-    return _guard(ws.draft_preview, _root(body.path), body.entry)
+    return _guard(ws.draft_preview, _root(body.path), body.call)
 
 
 @app.post("/api/tests/draft")
 def tests_draft(body: Entry) -> dict:
-    return _guard(ws.draft_tests, _root(body.path), body.entry)
+    return _guard(ws.draft_tests, _root(body.path), body.call)
 
 
 @app.get("/api/frontier-models")

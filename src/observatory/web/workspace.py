@@ -8,6 +8,7 @@
 5. run and assess: every approved test on every model, graded by fixed rules
 """
 
+import ast
 import json
 import re
 import subprocess
@@ -22,7 +23,9 @@ import yaml
 from observatory.catalog.merge import load_licenses, load_patches, resolve, staleness
 from observatory.catalog.sync import catalog_client, load_snapshot, sync, write_snapshot
 from observatory.contracts import load_project
-from observatory.discovery import discover, profile
+from observatory.discovery import discover
+from observatory.discovery.harness import build
+from observatory.discovery.scan import scan as raw_scan
 from observatory.plan import build_plan
 from observatory.runner.run import new_run_id, run_plan
 from observatory.runner.store import Store
@@ -62,16 +65,62 @@ def open_source(source: str) -> Path:
 
 # 2. scan --------------------------------------------------------------------------------------
 
+def _harnesses(root: Path) -> dict[tuple[str, int], dict]:
+    """The harness of every call, keyed by where the call is: entries can share a name."""
+    s = raw_scan(root)
+    out = {}
+    for e in s.entries:
+        out[(e.workload.call.path, e.workload.call.line)] = build(s, e).model_dump(by_alias=True)
+    if s.ts is not None:
+        from observatory.discovery import harness_ts
+        for e in s.ts.entries:
+            w = e.workload
+            out[(w.call.path, w.call.line)] = harness_ts.build(
+                str(s.root), s.ts, e).model_dump(by_alias=True)
+    return out
+
+
+def _call_ids(workloads: list) -> list[str]:
+    """A short id per call, unique in the repo: the entry name, then its provider or line."""
+    ids = []
+    for w in workloads:
+        same = [x for x in workloads if x.name == w.name]
+        if len(same) == 1:
+            ids.append(w.name)
+            continue
+        provider = re.sub(r"[^a-z0-9]+", "-", w.call.provider.value.lower()).strip("-")
+        clash = [x for x in same if x.call.provider.value == w.call.provider.value]
+        ids.append(f"{w.name}-{provider}" if len(clash) == 1 else f"{w.name}-{w.call.line}")
+    return ids
+
+
+def _agent_loop(root: Path, w) -> str | None:
+    """Why a call looks like a multi-turn agent loop with tools, if it does."""
+    text = w.call.response_format.value + " " + w.call.prompt.value
+    if "tools=" not in text and "tools" not in w.call.response_format.value:
+        return None
+    try:
+        tree = ast.parse((root / w.call.path).read_text(errors="replace"))
+    except SyntaxError:
+        return "it passes tools to the model"
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.For, ast.While)) and any(
+                getattr(n, "lineno", 0) == w.call.line for n in ast.walk(node)):
+            return (f"it passes tools and calls the model inside a loop "
+                    f"({w.call.path}:{node.lineno}), so one test checks one step, "
+                    "not the whole run")
+    return "it passes tools to the model, so the answer may be a tool call"
+
+
 def scan(root: Path) -> dict:
     """Every model call the code shows, with its harness. Reads source only; runs nothing."""
     inv = discover(root)
+    harness = _harnesses(root)
     calls = []
-    for w in inv.workloads:
-        try:
-            harness = profile(root, w.entry).model_dump(by_alias=True)
-        except LookupError:
-            harness = None
-        calls.append({"workload": w.model_dump(), "harness": harness,
+    for cid, w in zip(_call_ids(inv.workloads), inv.workloads, strict=True):
+        calls.append({"id": cid, "workload": w.model_dump(),
+                      "harness": harness.get((w.call.path, w.call.line)),
+                      "agent": _agent_loop(root, w),
                       "snippet": _snippet(root, w.call.path, w.call.line)})
     return {"root": str(root), "files_read": len(inv.files_read), "calls": calls,
             "other_calls": [c.model_dump() for c in inv.other_calls],
@@ -127,12 +176,12 @@ missing or ambiguous information, and the mistakes in "critical". Expected answe
 from the input alone. Prefer realistic inputs."""
 
 
-def draft_preview(root: Path, entry: str, drafter: str = DRAFTER) -> dict:
+def draft_preview(root: Path, call_id: str, drafter: str = DRAFTER) -> dict:
     """Exactly what drafting would send, so the user can approve it first."""
-    scanned = {c["workload"]["entry"]: c for c in scan(root)["calls"]}
-    if entry not in scanned:
-        raise WorkspaceError(f"no call with entry {entry}")
-    c = scanned[entry]
+    scanned = {c["id"]: c for c in scan(root)["calls"]}
+    if call_id not in scanned:
+        raise WorkspaceError(f"no call with id {call_id}")
+    c = scanned[call_id]
     files = sorted({c["workload"]["path"], c["workload"]["call"]["path"]})
     code = "\n\n".join(f"# file: {f}\n{(root / f).read_text(errors='replace')[:20000]}"
                        for f in files)
@@ -152,8 +201,8 @@ def _key() -> str:
     return key
 
 
-def draft_tests(root: Path, entry: str, drafter: str = DRAFTER) -> dict:
-    preview = draft_preview(root, entry, drafter)
+def draft_tests(root: Path, call_id: str, drafter: str = DRAFTER) -> dict:
+    preview = draft_preview(root, call_id, drafter)
     r = httpx.post(f"{OPENROUTER_BASE}/chat/completions", timeout=180,
                    headers={"authorization": f"Bearer {_key()}"},
                    json={"model": drafter, "messages": preview["messages"],
@@ -328,6 +377,12 @@ def run_status(root: Path, run_id: str) -> dict:
         trials = store.trials(run_id)
     finally:
         store.close()
-    finished = {(t.case_id, t.deployment_id) for t in trials if t.status != "sent"}
-    return {"run_id": run_id, "planned": state["planned"], "finished": len(finished),
+    cells: dict[str, dict[str, str]] = {}
+    for t in trials:
+        if t.status != "sent":
+            cells.setdefault(t.deployment_id, {})[t.case_id] = t.status
+    p = load_project(root / ".observatory")
+    names = {d.id: d.display_name for d in p.deployments}
+    return {"run_id": run_id, "planned": state["planned"],
+            "finished": sum(len(v) for v in cells.values()), "cells": cells, "names": names,
             "done": state["done"], "error": state["error"]}

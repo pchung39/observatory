@@ -154,12 +154,25 @@ def load(root: Path, rel: str) -> Module:
                 for t in node.targets:
                     name = dotted(t)
                     if name:
-                        mod.clients[name] = (provider, node.value)
+                        mod.clients[name] = (provider, client_call(mod, node.value))
     return mod
 
 
 def client_provider(mod: Module, call: ast.Call) -> str | None:
-    """The provider of a client constructor call such as OpenAI(...) or anthropic.Anthropic()."""
+    """The provider of a client constructor call such as OpenAI(...) or anthropic.Anthropic(),
+    also when it is passed through a wrapper: wrap_openai(OpenAI()), instructor.from_openai(...)."""
+    return sdk_constructor(mod, client_call(mod, call))
+
+
+def client_call(mod: Module, call: ast.Call) -> ast.Call:
+    """The SDK constructor itself, inside a wrapper if there is one: what to cite."""
+    if sdk_constructor(mod, call) is not None:
+        return call
+    return next((a for a in call.args if isinstance(a, ast.Call)
+                 and sdk_constructor(mod, a) is not None), call)
+
+
+def sdk_constructor(mod: Module, call: ast.Call) -> str | None:
     name = dotted(call.func)
     if not name:
         return None
@@ -269,6 +282,11 @@ def model_fact(node: ast.expr | None, frame: Frame, call_cite: str,
         if name in frame.bindings:
             expr, outer = frame.bindings[name]
             return model_fact(expr, outer, call_cite, modules, note)
+        local = frame.local(name)  # a reassignment, even of a parameter, wins over its default
+        if local is not None and not _mentions(local.value, name):
+            return model_fact(local.value, frame, call_cite, modules, note)
+        if local is not None and isinstance(local.value, ast.BoolOp):
+            return model_fact(local.value, frame, call_cite, modules, note)
         if any(p.arg == name for p in frame.params):
             d = frame.default(name)
             if d is not None:
@@ -276,14 +294,49 @@ def model_fact(node: ast.expr | None, frame: Frame, call_cite: str,
                                   f"default of parameter `{name}`; a caller may pass another")
             return Fact(value="unknown", status="unknown", cite=[here],
                         note=f"passed in by the caller as `{name}`")
-        local = frame.local(name)
-        if local is not None:
-            return model_fact(local.value, frame, call_cite, modules, note)
         const = resolve_const(name, frame.mod, modules)
         if const is not None:
             m, assign = const
             return model_fact(assign.value, Frame(m, None), call_cite, modules, note)
+    if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
+        return or_chain(node, frame, here, modules)
     return Fact(value=unparse(node), status="unknown", cite=[here], note="computed at runtime")
+
+
+def _mentions(node: ast.expr, name: str) -> bool:
+    return any(isinstance(n, ast.Name) and n.id == name for n in ast.walk(node))
+
+
+def or_chain(node: ast.BoolOp, frame: Frame, here: str, modules: dict[str, Module]) -> Fact:
+    """`a or os.environ.get("X") or DEFAULTS[key]`: the first value that is set wins. The
+    defaults can be read; whatever comes before them can override them at runtime."""
+    overrides: list[str] = []
+    defaults: list[str] = []
+    for v in node.values:
+        env = env_read(v)
+        if env:
+            overrides.append(f"the environment variable {env[0]}")
+            if env[1] is not None:
+                defaults.append(env[1])
+        elif isinstance(v, ast.Constant) and isinstance(v.value, str):
+            defaults.append(v.value)
+        elif isinstance(v, ast.Subscript) and isinstance(v.value, ast.Name):
+            const = resolve_const(v.value.id, frame.mod, modules)
+            values = const[1].value if const is not None else None
+            if isinstance(values, ast.Dict):
+                defaults += [x.value for x in values.values
+                             if isinstance(x, ast.Constant) and isinstance(x.value, str)]
+            else:
+                overrides.append(f"`{unparse(v, 40)}`")
+        elif isinstance(v, ast.Name) and any(p.arg == v.id for p in frame.params):
+            overrides.append(f"the caller's `{v.id}`")
+        else:
+            overrides.append(f"`{unparse(v, 40)}`")
+    if not defaults:
+        return Fact(value=unparse(node), status="unknown", cite=[here], note="computed at runtime")
+    return Fact(value=" or ".join(dict.fromkeys(defaults)), status="inferred", cite=[here],
+                note=("by default; " + " or ".join(overrides) + " can choose another at runtime")
+                if overrides else None)
 
 
 def resolve_const(name: str, mod: Module,
@@ -647,6 +700,15 @@ def trace_client(root: str, mod: Module, modules: dict[str, Module],
     if func is not None and any(a.arg == root for a in [*func.args.args, *func.args.kwonlyargs,
                                                          *func.args.posonlyargs]):
         return None
+    if func is not None:  # a client built in this function wins over one of the same name elsewhere
+        for node in ast.walk(func):
+            if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)
+                    and any(dotted(t) == root for t in node.targets)):
+                provider = client_provider(mod, node.value)
+                if provider:
+                    call = client_call(mod, node.value)
+                    return (Fact(value=provider, status="observed", cite=[cite(mod.path, call)]),
+                            (mod, call))
     if root in mod.clients:
         provider, call = mod.clients[root]
         return Fact(value=provider, status="observed", cite=[cite(mod.path, call)]), (mod, call)

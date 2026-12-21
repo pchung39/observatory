@@ -40,6 +40,7 @@ def test_scan_finds_the_call_and_its_harness_without_running_it(repo: Path) -> N
     call = s["calls"][0]
     assert call["harness"]["fallback"]["status"] == "observed"
     assert call["snippet"]["focus"] == call["workload"]["call"]["line"]
+    assert call["id"] == "lookup" and call["agent"] is None
 
 
 def test_a_folder_that_does_not_exist_is_refused() -> None:

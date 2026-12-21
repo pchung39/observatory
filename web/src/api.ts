@@ -24,7 +24,7 @@ export type Harness = {
   upstream: Fact; schema: Fact; null_handling: Fact; on_bad_output: Fact; fallback: Fact; retries: Fact;
   side_effects: Fact; unknowns: string[]; callers: { path: string; line: number; function: string | null; uses: Fact }[];
 };
-export type Call = { workload: Workload; harness: Harness | null; snippet: { path: string; start: number; focus: number; lines: string[] } };
+export type Call = { id: string; agent: string | null; workload: Workload; harness: Harness | null; snippet: { path: string; start: number; focus: number; lines: string[] } };
 export type Scan = {
   root: string; files_read: number; calls: Call[]; other_calls: CallSite[]; possible: { path: string; line: number; why: string }[];
   notes: string[]; project: { workloads?: { id: string }[]; cases?: Record<string, unknown[]>; error?: string } | null;
@@ -49,7 +49,8 @@ export type Candidates = {
 };
 
 export type Estimate = { requests: number; typical_usd: number; ceiling_usd: number; destinations: string[] };
-export type RunStatus = { run_id: string; planned: number | null; finished: number; done: boolean; error: string | null };
+export type RunStatus = { run_id: string; planned: number | null; finished: number; done: boolean; error: string | null;
+  cells: Record<string, Record<string, string>>; names: Record<string, string> };
 
 export type Cell = { kind: string; answer: string | null; detail: string; ms?: number | null; cost?: number | null };
 export type Part = { tag: string; tests: number; current_passed: number; passed: number; broken: string[]; can_move: boolean };

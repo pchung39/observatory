@@ -5,6 +5,7 @@ import Models from "./pages/Models";
 import Project from "./pages/Project";
 import Run from "./pages/Run";
 import Tests from "./pages/Tests";
+import { Logo, Stepper } from "./ui";
 
 const STEPS = ["Project", "Tests", "Models", "Run", "Assessment"] as const;
 
@@ -21,25 +22,22 @@ export default function App() {
   const root = scan?.root ?? link.get("path") ?? "";
 
   return (
-    <div className="shell">
-      <header className="top">
-        <div className="brand">OBSERVATORY</div>
-        <nav className="steps" aria-label="Steps">
-          {STEPS.map((s, i) => (
-            <button key={s} className={`step ${i === step ? "on" : ""} ${i < reached ? "done" : ""}`}
-              disabled={i > reached} onClick={() => setStep(i)} aria-current={i === step ? "step" : undefined}>
-              {String(i + 1).padStart(2, "0")} · {s.toUpperCase()}
-            </button>
-          ))}
-        </nav>
+    <>
+      <header className="topbar">
+        <div className="topbar-in">
+          <Logo onClick={() => setStep(0)} />
+          <Stepper steps={STEPS} step={step} reached={reached} onStep={setStep} />
+        </div>
       </header>
-      {step === 0 && <Project scan={scan} onScan={(s) => { setScan(s); setCall(null); setReached(0); }}
-        onChoose={(c) => { setCall(c); setWorkload(c.workload.name); go(1); }}
-        onSaved={(w) => { setWorkload(w); go(2); }} />}
-      {step === 1 && call && <Tests root={root} call={call} onSaved={(w) => { setWorkload(w); go(2); }} />}
-      {step === 2 && workload && <Models root={root} workload={workload} onUsed={() => go(3)} />}
-      {step === 3 && workload && <Run root={root} workload={workload} onDone={(id) => { setRunId(id); go(4); }} />}
-      {step === 4 && runId && <Assessment root={root} runId={runId} />}
-    </div>
+      <div className="shell" key={step}>
+        {step === 0 && <Project scan={scan} onScan={(s) => { setScan(s); setCall(null); setReached(0); }}
+          onChoose={(c) => { setCall(c); setWorkload(c.id); go(1); }}
+          onSaved={(w) => { setWorkload(w); go(2); }} />}
+        {step === 1 && call && <Tests root={root} call={call} onSaved={(w) => { setWorkload(w); go(2); }} />}
+        {step === 2 && workload && <Models root={root} workload={workload} onUsed={() => go(3)} />}
+        {step === 3 && workload && <Run root={root} workload={workload} onDone={(id) => { setRunId(id); go(4); }} />}
+        {step === 4 && runId && <Assessment root={root} runId={runId} />}
+      </div>
+    </>
   );
 }
