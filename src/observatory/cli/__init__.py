@@ -47,7 +47,12 @@ def _console() -> Console:
     return Console(width=min(shutil.get_terminal_size((116, 40)).columns, 120))
 
 
-def _print_report(p: Project, run_id: str, view: str, revised: bool = False) -> None:
+def _print_report(p: Project, run_id: str, view: str, revised: bool = False,
+                  as_json: bool = False) -> None:
+    if as_json:
+        from observatory.report.machine import report_json
+        typer.echo(report_json(p, run_id, revised=revised), nl=False)
+        return
     store = Store(p.root / "runs" / "observatory.db")
     try:
         kind = store.get_run(run_id).kind
@@ -64,6 +69,11 @@ def _print_report(p: Project, run_id: str, view: str, revised: bool = False) -> 
         pretty_report(p, run_id, _console())
     else:
         typer.echo(build_report(p, run_id), nl=False)
+
+
+JsonOpt = Annotated[bool, typer.Option(
+    "--json", help="Print versioned JSON for agents. Never asks: a plan that sends data "
+    "needs --yes, given only after the developer approved the plan.")]
 
 
 @app.callback()
@@ -95,6 +105,7 @@ def run(
         "--yes", help="Approve without asking. Only after the plan was reviewed.")] = False,
     run_id: Annotated[str | None, typer.Option(help="Name the run (default: generated).")] = None,
     view: ViewOpt = "auto",
+    as_json: JsonOpt = False,
 ) -> None:
     """Run a plan's cases on its deployments, then print the report.
 
@@ -120,20 +131,26 @@ def run(
         typer.echo("error: the project changed since the plan was made:\n  "
                    + "\n  ".join(problems) + "\nMake a new plan.", err=True)
         raise typer.Exit(2)
-    _approve(p, the_plan, yes)
+    _approve(p, the_plan, yes, as_json)
     rid = run_id or new_run_id()
     try:
         run_plan(p, the_plan, run_id=rid)
     except KeyboardInterrupt:
         typer.echo(f"\nInterrupted. Continue with: observatory resume {rid} --project {p.repo}")
         raise typer.Exit(130) from None
-    _print_report(p, rid, view)
+    _print_report(p, rid, view, as_json=as_json)
 
 
-def _approve(p: Project, the_plan: Plan, yes: bool) -> None:
+def _approve(p: Project, the_plan: Plan, yes: bool, as_json: bool = False) -> None:
     """Show the plan and ask before anything is sent to a provider."""
     if not the_plan.remote or yes:
         return
+    if as_json:
+        hosts = ", ".join(sorted({d.destination for d in the_plan.remote}))
+        typer.echo(f"error: this plan sends data to {hosts}, and --json never asks. Show the "
+                   f"developer the plan (observatory plan ... --json), and pass --yes only "
+                   "after they approve it. Nothing was sent.", err=True)
+        raise typer.Exit(2)
     typer.echo(describe(the_plan, p))
     hosts = ", ".join(sorted({d.destination for d in the_plan.remote}))
     n = sum(d.requests for d in the_plan.remote)
@@ -199,6 +216,7 @@ def verify(
         help="Spend cap. Required for real providers.")] = None,
     yes: Annotated[bool, typer.Option("--yes", help="Approve without asking.")] = False,
     view: ViewOpt = "auto",
+    as_json: JsonOpt = False,
 ) -> None:
     """Run finalists and the current model on the untouched holdout, then recommend.
 
@@ -214,14 +232,14 @@ def verify(
         typer.echo(f"error: {e}", err=True)
         raise typer.Exit(2) from e
     write_plan(p, the_plan)
-    _approve(p, the_plan, yes)
+    _approve(p, the_plan, yes, as_json)
     rid = new_run_id()
     try:
         run_plan(p, the_plan, run_id=rid)
     except KeyboardInterrupt:
         typer.echo(f"\nInterrupted. Continue with: observatory resume {rid} --project {p.repo}")
         raise typer.Exit(130) from None
-    _print_report(p, rid, view)
+    _print_report(p, rid, view, as_json=as_json)
 
 
 @app.command()
@@ -277,11 +295,12 @@ def _run_plan_of(p: Project, run_id: str) -> Plan:
 def report(run_id: str, project: ProjectOpt = Path("."), view: ViewOpt = "auto",
            revised: Annotated[bool, typer.Option(
                "--revised", help="Judge a verify run by today's files instead of the inputs it "
-               "was made with. Labelled as a revised analysis.")] = False) -> None:
+               "was made with. Labelled as a revised analysis.")] = False,
+           as_json: JsonOpt = False) -> None:
     """Print the report for a finished run."""
     p = _project(project)
     try:
-        _print_report(p, run_id, view, revised)
+        _print_report(p, run_id, view, revised, as_json)
     except KeyError as e:
         typer.echo(f"error: {e.args[0]}", err=True)
         raise typer.Exit(2) from e
