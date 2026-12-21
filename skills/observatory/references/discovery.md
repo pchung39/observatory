@@ -22,8 +22,9 @@ The JSON has:
 - `skipped`: what was not read (dependencies, Observatory outputs, possible secrets, large
   files). `notes`: files that could not be parsed, or an empty result.
 
-The engine reads Python only for now. For a repo in another language, do the same steps by
-reading the code yourself, and say that the facts are your reading, not the engine's.
+The engine reads Python, TypeScript and JavaScript for now. For a repo in another language, do
+the same steps by reading the code yourself, and say that the facts are your reading, not
+the engine's.
 
 ## 2. Confirm and fill gaps by reading the cited code
 

@@ -1,0 +1,5 @@
+Lantern Books
+Subtotal            25.00
+Sales tax 8.5%       2.13
+Total (USD)         27.13
+Thank you for reading!

@@ -10,7 +10,8 @@ from observatory.cli import app
 
 SKILL = Path(__file__).parent.parent / "skills" / "observatory"
 FIXTURE_ANSWERS = ("LOOKUP_MODEL", "frontier-model", "deployment_id", "lookup.py",
-                   "support-logs", "dep-", "staging ID")
+                   "support-logs", "dep-", "staging ID", "RECEIPT_MODEL", "extractReceipt",
+                   "fileExpense", "Blue Door", "receipts", "claude-sonnet-4-5")
 
 
 def text() -> str:

@@ -10,15 +10,20 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-SOURCE = {".py"}
+PYTHON = {".py"}
+TYPESCRIPT = {".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"}
+SOURCE = PYTHON | TYPESCRIPT
 MAX_BYTES = 1_000_000
 DEPENDENCIES = {"node_modules", ".venv", "venv", "env", "site-packages", "build", "dist",
-                ".tox", ".nox", ".eggs"}
+                ".tox", ".nox", ".eggs", ".next", ".nuxt", ".svelte-kit", "coverage", "out"}
 QUIET = {".git", ".hg", ".svn", "__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache",
          ".idea", ".vscode"}
 OBSERVATORY = ".observatory"
 SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore")
-NOT_DATA = {".md", ".rst", ".toml", ".cfg", ".ini", ".lock", ".pyc", ".txt", ".yaml", ".yml"}
+NOT_DATA = {".md", ".rst", ".toml", ".cfg", ".ini", ".lock", ".pyc", ".yaml", ".yml", ".map"}
+# Text files that are project metadata, not data.
+NOT_DATA_NAMES = ("requirements", "constraints", "license", "licence", "readme", "changelog",
+                  "notice", "authors", "copying")
 
 DEPS_REASON = "dependencies or build output"
 OBS_REASON = "Observatory outputs and answer keys"
@@ -76,7 +81,8 @@ def walk(root: Path) -> Walk:
                     skip(LARGE_REASON, rel)
                 else:
                     out.files.append(rel)
-            elif rel_dir.parts and suffix not in NOT_DATA:
+            elif (rel_dir.parts and suffix not in NOT_DATA
+                  and not name.lower().startswith(NOT_DATA_NAMES)):
                 top = rel_dir.parts[0]
                 out.data[top] = out.data.get(top, 0) + 1
     out.files.sort()
