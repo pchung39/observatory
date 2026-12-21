@@ -32,7 +32,7 @@ Why
   - Open Model B: critical failures: none in 8 cases; the rate could still be up to 31%
 
 What would change the answer
-  - About 73 confirmed holdout cases (now 8) would confirm Open Model B on every bar, if its results held (quality 73; critical failures 59; loss against the current model 20).
+  - About 73 confirmed holdout cases (now 8) would confirm Open Model B on every bar, if its results held (quality 73; critical failures 59; loss against the current model 28).
 
 Rejected
   Open Model A: quality: 6/8 passed; critical failures: billing-lookalike, shipping-missing
