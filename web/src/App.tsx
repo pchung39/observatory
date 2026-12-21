@@ -7,7 +7,7 @@ import Run from "./pages/Run";
 import Tests from "./pages/Tests";
 import { Logo, Stepper } from "./ui";
 
-const STEPS = ["Project", "Tests", "Models", "Run", "Assessment"] as const;
+const STEPS = ["Project", "Tests", "Models", "Run", "Results"] as const;
 
 export default function App() {
   const link = new URLSearchParams(window.location.search);
@@ -29,7 +29,7 @@ export default function App() {
           <Stepper steps={STEPS} step={step} reached={reached} onStep={setStep} />
         </div>
       </header>
-      <div className="shell" key={step}>
+      <main className="page fade" key={step}>
         {step === 0 && <Project scan={scan} onScan={(s) => { setScan(s); setCall(null); setReached(0); }}
           onChoose={(c) => { setCall(c); setWorkload(c.id); go(1); }}
           onSaved={(w) => { setWorkload(w); go(2); }} />}
@@ -37,7 +37,7 @@ export default function App() {
         {step === 2 && workload && <Models root={root} workload={workload} onUsed={() => go(3)} />}
         {step === 3 && workload && <Run root={root} workload={workload} onDone={(id) => { setRunId(id); go(4); }} />}
         {step === 4 && runId && <Assessment root={root} runId={runId} />}
-      </div>
+      </main>
     </>
   );
 }
