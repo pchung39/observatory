@@ -1,0 +1,5 @@
+METRO CAB 221
+Pickup 22:41  Dropoff 23:05
+Distance 9.2 km
+Fare ...... [smudged]
+Thank you

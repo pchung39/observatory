@@ -1,0 +1,6 @@
+Hotel Kawabata
+Room 412, 1 night
+Room charge        ¥11,500
+Accommodation tax     ¥200
+Service             ¥1,100
+Total             ¥12,800

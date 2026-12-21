@@ -1,0 +1,12 @@
+{
+  "name": "receipts",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "vitest run" },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.60.0",
+    "openai": "^5.0.0",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": { "typescript": "^5.8.0", "vitest": "^3.2.0" }
+}
