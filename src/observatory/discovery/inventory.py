@@ -1,0 +1,72 @@
+"""What discovery reports: workloads, the facts around each model call, and their status.
+
+Every fact is observed (read directly in the cited code), inferred (a reasoned guess from it)
+or unknown (the repo cannot answer it; `note` says what would). Citations are
+"path:line" or "path:first-last".
+"""
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+Status = Literal["observed", "inferred", "unknown"]
+Kind = Literal["production", "test", "mock", "example"]
+VERSION = "1"
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Fact(_Model):
+    value: str
+    status: Status
+    cite: list[str] = Field(default_factory=list)
+    note: str | None = None
+
+
+class CallSite(_Model):
+    path: str
+    line: int
+    function: str | None  # the function that makes the call; None at module level
+    kind: Kind
+    provider: Fact
+    api: str  # e.g. "chat.completions.create"
+    model: Fact
+    prompt: Fact
+    inputs: Fact
+    response_format: Fact
+    downstream: Fact
+    validation: Fact
+    retries: Fact
+    side_effects: Fact
+
+
+class Workload(_Model):
+    name: str  # a suggested id, from the entry function
+    entry: str  # the function the app calls
+    path: str
+    line: int  # where the entry function is defined
+    call: CallSite
+    via: list[str] = Field(default_factory=list)  # wrapper functions between entry and call
+    evidence: list[Fact] = Field(default_factory=list)
+
+
+class Possible(_Model):
+    """A call that may reach a model, but whose provider or API cannot be read statically."""
+    path: str
+    line: int
+    function: str | None
+    why: str
+
+
+class Inventory(_Model):
+    version: Literal["1"] = VERSION
+    root: str
+    files_read: list[str]
+    skipped: dict[str, list[str]]
+    data: dict[str, int]  # folders holding data files that were counted, not read
+    workloads: list[Workload]
+    other_calls: list[CallSite]  # tests, mocks and examples: not workloads
+    possible: list[Possible]
+    notes: list[str] = Field(default_factory=list)
