@@ -186,6 +186,7 @@ class VerifyReport(_Model):
     screen_run: str | None
     current: str
     finalists: list[str]
+    variants: dict[str, str]  # finalist -> the investigated change it ran with
     disposition: str
     label: str
     headline: str
@@ -231,6 +232,8 @@ def verify_report(project: Project, run_id: str, *, revised: bool = False) -> Ve
         screen_run=v.plan.screen_run if v.plan else None,
         current=m.current.deployment_id,
         finalists=[f.deployment_id for f in v.plan.finalists] if v.plan else [],
+        variants={f.deployment_id: f.variant for f in v.plan.finalists if f.variant}
+        if v.plan else {},
         disposition=rec.disposition, label=rec.label, headline=rec.headline, best=rec.best,
         runner_up=rec.runner_up, leaning=v.leaning, reasons=rec.reasons,
         would_change=rec.would_change, rejections=rec.rejections,

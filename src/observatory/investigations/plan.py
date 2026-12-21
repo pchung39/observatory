@@ -28,18 +28,67 @@ def changes(test: str, case: Case, inputs: dict[str, str],
     return run[test]()
 
 
+def parse(intervention: str) -> tuple[str, str | None]:
+    """The test and field behind an intervention id: retrieval:service -> (retrieval,
+    service); position:50 -> (position, None)."""
+    test, _, rest = intervention.partition(":")
+    return test, rest if test == "retrieval" else None
+
+
 def arm_changes(project: Project, plan: Plan) -> dict[tuple[str, str], Change]:
     """Every (intervention, case) change the plan froze, rebuilt from today's files. The plan's
-    case hashes guarantee the files are the ones it was made from."""
+    case hashes guarantee the files are the ones it was made from. A case the change cannot
+    alter has no entry and is sent as it is."""
     inv = plan.investigation
     assert inv is not None
     cases = {c.id: c for c in project.cases[plan.workload].cases}
     out: dict[tuple[str, str], Change] = {}
-    for cid in plan.case_ids:
-        result = changes(inv.test, cases[cid], case_inputs(cases[cid], project.repo), inv.field)
-        if isinstance(result, list):
-            out.update({(c.intervention, cid): c for c in result})
+    for arm in inv.arms:
+        if arm.intervention == "none":
+            continue
+        test, field = parse(arm.intervention)
+        for cid in arm.case_ids:
+            result = changes(test, cases[cid], case_inputs(cases[cid], project.repo), field)
+            if isinstance(result, list):
+                out.update({(c.intervention, cid): c for c in result
+                            if c.intervention == arm.intervention})
     return out
+
+
+def priced(project: Project, plan: Plan) -> Plan:
+    """The plan with each deployment's requests and cost counted from what its arms send."""
+    inv = plan.investigation
+    assert inv is not None
+    built = arm_changes(project, plan)
+    workload = project.workload(plan.workload)
+    cases = {c.id: c for c in project.cases[plan.workload].cases}
+    deployments = {d.id: d for d in project.deployments}
+    out = []
+    for pd in plan.deployments:
+        d = deployments[pd.id]
+        typical = ceiling = 0.0
+        n = 0
+        for arm in inv.arms:
+            if arm.deployment_ids is not None and d.id not in arm.deployment_ids:
+                continue
+            for cid in arm.case_ids:
+                ch = built.get((arm.intervention, cid))
+                request, _ = render(workload, cases[cid], d, project.repo,
+                                    max_tokens=plan.max_output_tokens,
+                                    inputs=ch.inputs if ch else None,
+                                    params=ch.params if ch else None)
+                e = estimate(request, d)
+                typical += (e.typical_usd or 0.0) * plan.repeats
+                ceiling += (e.ceiling_usd or 0.0) * plan.repeats
+                n += plan.repeats
+        out.append(pd.model_copy(update={"requests": n, "typical_usd": typical,
+                                         "ceiling_usd": ceiling}))
+    warnings = [w for w in plan.warnings if "worst-case ceiling" not in w]
+    total = sum(x.ceiling_usd for x in out)
+    if plan.budget_usd is not None and total > plan.budget_usd:
+        warnings.append(f"the budget (${plan.budget_usd:.4f}) is below the worst-case ceiling "
+                        f"(${total:.4f}); the run may pause before it finishes")
+    return plan.model_copy(update={"deployments": out, "warnings": warnings})
 
 
 def _source(project: Project, run_id: str):
@@ -107,24 +156,4 @@ def build_investigation_plan(project: Project, source_run: str, test: str, deplo
     inv = Investigation(test=test, source_run=source_run, deployment=deployment_id,
                         field=field, arms=arms, what=what, not_applicable=not_applicable,
                         target_dropped=dropped)
-    plan = base.model_copy(update={"investigation": inv})
-    built = arm_changes(project, plan)
-    typical = ceiling = 0.0
-    workload = project.workload(run.workload_id)
-    for arm in arms:
-        for cid in arm.case_ids:
-            ch = built.get((arm.intervention, cid))
-            request, _ = render(workload, cases[cid], d, project.repo, max_tokens=cap,
-                                inputs=ch.inputs if ch else None,
-                                params=ch.params if ch else None)
-            e = estimate(request, d)
-            typical += e.typical_usd or 0.0
-            ceiling += e.ceiling_usd or 0.0
-    pd = base.deployments[0].model_copy(update={
-        "requests": sum(len(a.case_ids) for a in arms), "typical_usd": typical,
-        "ceiling_usd": ceiling})
-    warnings = [w for w in base.warnings if "budget" not in w]
-    if budget_usd is not None and ceiling > budget_usd:
-        warnings.append(f"the budget (${budget_usd:.4f}) is below the worst-case ceiling "
-                        f"(${ceiling:.4f}); the run may pause before it finishes")
-    return plan.model_copy(update={"deployments": [pd], "warnings": warnings})
+    return priced(project, base.model_copy(update={"investigation": inv}))

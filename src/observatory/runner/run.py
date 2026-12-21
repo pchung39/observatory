@@ -155,11 +155,13 @@ def _next_attempt(prev: Trial | None, retry_uncertain: bool) -> int | None:
     return None
 
 
-def arms(plan: Plan | None, case_ids: list[str]) -> list[tuple[str, list[str]]]:
-    """What a run sends per deployment: the unchanged cases, plus an investigation's changes."""
+def arms(plan: Plan | None, case_ids: list[str],
+         deployment_id: str) -> list[tuple[str, list[str]]]:
+    """What a run sends to one deployment: the unchanged cases, or an investigation's arms."""
     if plan is None or plan.investigation is None:
         return [("none", case_ids)]
-    return [(a.intervention, a.case_ids) for a in plan.investigation.arms]
+    return [(a.intervention, a.case_ids) for a in plan.investigation.arms
+            if a.deployment_ids is None or deployment_id in a.deployment_ids]
 
 
 def remaining(project: Project, run_id: str, retry_uncertain: bool = False) -> dict[str, int]:
@@ -175,7 +177,7 @@ def remaining(project: Project, run_id: str, retry_uncertain: bool = False) -> d
     out: dict[str, int] = {}
     for d in run.deployment_ids:
         out[d] = sum(_next_attempt(latest.get((c, d, iv, r)), retry_uncertain) is not None
-                     for r in range(run.repeats) for iv, ids in arms(plan, run.case_ids)
+                     for r in range(run.repeats) for iv, ids in arms(plan, run.case_ids, d)
                      for c in ids)
     return out
 
@@ -208,7 +210,7 @@ def _execute(project: Project, plan: Plan, run: Run, store: Store,
         provider: Adapter | None = None
         unavailable: str | None = None
         raw = project.root / "runs" / run.id / "raw" / d.id
-        todo = [(iv, cid) for iv, ids in arms(plan, plan.case_ids) for cid in ids]
+        todo = [(iv, cid) for iv, ids in arms(plan, plan.case_ids, d.id) for cid in ids]
         for rep in range(plan.repeats):
             for iv, case_id in todo:
                 c = cases[case_id]

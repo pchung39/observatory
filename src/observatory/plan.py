@@ -39,8 +39,8 @@ def _settings_hash(d: Deployment) -> str:
 
 
 class Finalist(BaseModel):
-    """A deployment to verify. `variant` is reserved for an investigation's change
-    (milestone 4); until then finalists run as they are."""
+    """A deployment to verify, as it is or with an investigated change (`variant`, e.g.
+    schema_mode or retrieval:service)."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -55,6 +55,7 @@ class Arm(BaseModel):
 
     intervention: str
     case_ids: list[str]
+    deployment_ids: list[str] | None = None  # None: every deployment in the plan
 
 
 class Investigation(BaseModel):
@@ -70,6 +71,7 @@ class Investigation(BaseModel):
     what: dict[str, dict[str, str]]  # intervention -> case -> exactly what changed
     not_applicable: dict[str, str] = Field(default_factory=dict)  # case -> why not
     target_dropped: dict[str, list[str]] = Field(default_factory=dict)  # intervention -> cases
+    evidence_run: str | None = None  # verify: the investigation run that motivated the change
 
 
 class PlanDeployment(BaseModel):

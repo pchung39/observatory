@@ -312,6 +312,9 @@ def verify(
     run: Annotated[str, typer.Option("--run", help="The screen run the finalists come from.")],
     finalist: Annotated[list[str], typer.Option(
         help="Deployment id to verify; repeat for more.")],
+    variant: Annotated[str | None, typer.Option(
+        help="Verify the finalist with a change an investigation tested on dev cases, e.g. "
+        "schema_mode or retrieval:service. Needs exactly one --finalist.")] = None,
     project: ProjectOpt = Path("."),
     budget_usd: Annotated[float | None, typer.Option(
         help="Spend cap. Required for real providers.")] = None,
@@ -325,10 +328,14 @@ def verify(
     """
     from observatory.decisions.verify import Finalist, build_verify_plan
 
+    if variant is not None and len(finalist) != 1:
+        typer.echo("error: --variant applies to one finalist: give exactly one --finalist",
+                   err=True)
+        raise typer.Exit(2)
     p = _project(project)
     try:
-        the_plan = build_verify_plan(p, run, [Finalist(deployment_id=f) for f in finalist],
-                                     budget_usd=budget_usd)
+        the_plan = build_verify_plan(p, run, [Finalist(deployment_id=f, variant=variant)
+                                              for f in finalist], budget_usd=budget_usd)
     except (PlanError, ContractError) as e:
         typer.echo(f"error: {e}", err=True)
         raise typer.Exit(2) from e
