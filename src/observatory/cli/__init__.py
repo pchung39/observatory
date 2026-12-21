@@ -338,6 +338,128 @@ def profile(
         typer.echo(profile_text(p), nl=False)
 
 
+cases_app = typer.Typer(help="Test cases as evidence: review coverage, confirm drafts.",
+                        no_args_is_help=True)
+app.add_typer(cases_app, name="cases")
+
+
+@cases_app.command("review")
+def cases_review(
+    workload: Annotated[str, typer.Argument(help="The workload id.")],
+    project: ProjectOpt = Path("."),
+    as_json: Annotated[bool, typer.Option("--json", help="Print the review as JSON.")] = False,
+    view: ViewOpt = "auto",
+) -> None:
+    """What the cases cover by split, origin, tag and group, and which are still drafts.
+    Read-only."""
+    from observatory.cases.review import review
+    from observatory.report.cases import render_review, review_text
+    p = _project(project)
+    if workload not in {w.id for w in p.workloads}:
+        known = ", ".join(w.id for w in p.workloads)
+        typer.echo(f"error: no workload {workload!r}; workloads: {known}", err=True)
+        raise typer.Exit(2)
+    r = review(p, workload)
+    if as_json:
+        typer.echo(r.model_dump_json(indent=2))
+    elif _pretty(view):
+        render_review(r, _console())
+    else:
+        typer.echo(review_text(r), nl=False)
+
+
+@cases_app.command("confirm")
+def cases_confirm(
+    workload: Annotated[str, typer.Argument(help="The workload id.")],
+    ids: Annotated[list[str] | None, typer.Argument(
+        help="Case ids. Default: every draft and every case changed since confirmed.")] = None,
+    project: ProjectOpt = Path("."),
+) -> None:
+    """Check each drafted case and confirm the ones whose expected answer is right. For the
+    developer only: it needs an interactive terminal, so an agent cannot confirm its own
+    answer key."""
+    import json as _json
+
+    from observatory.cases import confirm as c
+    from observatory.cases.review import draft
+    p = _project(project)
+    if workload not in {w.id for w in p.workloads}:
+        known = ", ".join(w.id for w in p.workloads)
+        typer.echo(f"error: no workload {workload!r}; workloads: {known}", err=True)
+        raise typer.Exit(2)
+    cases = {case.id: case for case in p.cases[workload].cases} if workload in p.cases else {}
+    st = c.status(p, workload)
+    missing = [i for i in ids or [] if i not in cases]
+    if missing:
+        typer.echo(f"error: no case {missing[0]!r} in {workload}", err=True)
+        raise typer.Exit(2)
+    targets = ids or [i for i, s in st.items() if s in ("draft", "changed")]
+    if not c.interactive():
+        typer.echo("error: cases confirm asks you, the developer, to check each expected "
+                   "answer, so it needs an interactive terminal; an agent cannot confirm its "
+                   "own answer key. Run it yourself:\n  observatory cases confirm "
+                   f"{workload} {' '.join(targets)}".rstrip(), err=True)
+        raise typer.Exit(2)
+    done = left = 0
+    for i in targets:
+        if st[i] in ("confirmed", "by hand"):
+            typer.echo(f"{i}: already confirmed")
+            continue
+        d = draft(cases[i])
+        typer.echo(f"\n{d.id}  ({d.split} · group {d.group} · {d.origin})")
+        if st[i] == "changed":
+            typer.echo("  changed since it was confirmed: check it again")
+        for k, v in cases[i].input.items():
+            typer.echo(f"  input  {k}: {_json.dumps(v, ensure_ascii=False)}")
+        for k, rel in d.files.items():
+            path = p.repo / rel
+            typer.echo(f"  file   {k}: {rel}")
+            if path.is_file():
+                for line in path.read_text(errors="replace").splitlines()[:12]:
+                    typer.echo(f"         | {line}")
+        typer.echo(f"  expect {'; '.join(d.checks)}")
+        for k in d.known_wrong:
+            typer.echo(f"  wrong  {k}")
+        answer = typer.prompt("Is this the right expected answer? [y]es, [n]o, [q]uit",
+                              default="n", show_default=False).strip().lower()
+        if answer.startswith("q"):
+            left += 1
+            break
+        if answer.startswith("y"):
+            try:
+                c.confirm_case(p, workload, cases[i])
+            except c.ConfirmError as e:
+                typer.echo(f"error: {e}", err=True)
+                raise typer.Exit(2) from e
+            done += 1
+        else:
+            left += 1
+            typer.echo("  left as a draft: fix the case, or tell the agent what is wrong")
+    if done or left:
+        typer.echo(f"\n{done} confirmed, {left} left as a draft")
+
+
+@app.command("check")
+def check_cmd(
+    project: ProjectOpt = Path("."),
+    as_json: Annotated[bool, typer.Option("--json", help="Print the check as JSON.")] = False,
+    view: ViewOpt = "auto",
+) -> None:
+    """Validate the .observatory files and say whether each workload is ready to screen or
+    verify, and what to do next. Read-only. Exits 2 when the files are not valid."""
+    from observatory.check import check
+    from observatory.report.cases import check_text, render_check
+    c = check(project)
+    if as_json:
+        typer.echo(c.model_dump_json(indent=2))
+    elif _pretty(view):
+        render_check(c, _console())
+    else:
+        typer.echo(check_text(c), nl=False)
+    if not c.valid:
+        raise typer.Exit(2)
+
+
 @app.command()
 def plan(
     workload: Annotated[str, typer.Option(help="Workload id from workloads.yaml.")],

@@ -56,4 +56,5 @@ Keep it short:
 > **Unknown:** the profile's unknowns, plus anything you found. Say which ones need the
 > developer (for example the production model) and which need data (traffic, cost).
 
-Then say that drafting cases and screening come in a later version, and stop.
+Then ask the developer whether to go on to defining success (step 2: `evidence.md` and
+`configure.md`).

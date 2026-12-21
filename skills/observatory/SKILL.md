@@ -23,17 +23,18 @@ guesses, never change the engine's verdict, and never invent facts about models.
 | 5. Investigate | Explain a failure pattern, propose one controlled change | Approval before replay |
 | 6. Decide | Run the approved verification, explain the engine's verdict | The developer decides on a pilot |
 
-**This version covers step 1 only:** discovery, then a profile of the chosen workload. After
-the profile, say that the next steps (cases, candidates, screening) come in a later version of
-this skill, and stop. Do not improvise the later steps.
+**This version covers steps 1 and 2.** After `observatory check` reports what is ready and
+what is missing, say that choosing candidates and screening come in a later version of this
+skill, and stop. Do not improvise the later steps.
 
 ## Step 1: Discover, then profile the chosen workload
 
 Follow `references/discovery.md`. In short:
 
-1. Run `observatory discover . --json` from the repo root. It reads Python, TypeScript and JavaScript source only, never
-   runs anything and writes nothing. If the command is not found, tell the developer and ask
-   how Observatory is installed; do not install anything yourself.
+1. Run `observatory discover . --json` from the repo root. It reads Python, TypeScript and
+   JavaScript source only, never runs anything and writes nothing. If the command is not
+   found, tell the developer and ask how Observatory is installed; do not install anything
+   yourself.
 2. Read the inventory, then read only the code it cites to confirm each fact and fill gaps.
 3. Present a short inventory, recommend one workload to test first and explain why, then ask
    the developer to choose.
@@ -44,10 +45,28 @@ When the developer has chosen, follow `references/harness.md`:
 5. Confirm the profile in the cited code, then present what the app depends on in the answer,
    what breaks it, and what the repo cannot tell you. These become the checks in step 2.
 
+## Step 2: Define success
+
+Follow `references/evidence.md` and `references/configure.md`:
+
+1. Find evidence: tests with expected answers, samples (ask before opening a data folder),
+   logs the developer offers.
+2. Ask the developer only what the repo cannot answer: the production model, the mistakes that
+   must never happen, the bar a switch must clear, traffic and spending limits.
+3. Draft `.observatory/` files (workload, current model, cases) and write them once the
+   developer agrees. Every case you draft is `confirmed: false`.
+4. Run `observatory cases review WORKLOAD --json`, then ask the developer to run
+   `observatory cases confirm WORKLOAD` in their own terminal. It refuses to run for you.
+5. Run `observatory check --json` and present what is ready and what is missing.
+
 ## Rules for every step
 
-- **Read-only.** Never edit application code. Never run the app, its tests or its scripts.
-  In this version, write no files at all.
+- **Read-only, except `.observatory/`.** Never edit application code. Never run the app, its
+  tests or its scripts. Write only under `.observatory/`, and only after the developer has
+  seen what you will write and agreed.
+- **Never approve your own answer key.** Never set `confirmed: true`, edit
+  `.observatory/confirmations.jsonl` or run `observatory cases confirm`. The developer
+  confirms each case in their own terminal.
 - **Cite.** Every claim about the code names `file:line`. Label each one observed (read in
   the code), inferred (your reasoning from it) or unknown (the repo cannot answer it).
 - **Secrets.** Never open `.env` files, key files or credentials, and never print the value of
