@@ -72,7 +72,9 @@ Keep it short. Use this shape:
 >
 > 1. **`entry`** (`path:line`): what it does in one sentence. Provider and API. Model:
 >    the value and its status (for example "chosen at runtime by VAR; the code's fallback is
->    X"). Answer format, and what the code does with it.
+>    X"). Answer format: what the call requests in code (for example a JSON mode or schema
+>    argument, cited) and what the prompt asks for, separately. What the code does with the
+>    answer, and what happens if it is malformed.
 >    Unknown: the facts that need evidence from outside the repo.
 >
 > I'd test `entry` first because (checkable answer, examples, reproducible inputs, side
