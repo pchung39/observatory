@@ -134,6 +134,14 @@ const GLYPH: Record<string, ReactNode> = {
   pass: <path d="M6 10.4l2.7 2.7L14 7.4" />, wrong: <path d="M7 7l6 6M13 7l-6 6" />, format: <path d="M8.2 6.2L5.4 10l2.8 3.8M11.8 6.2l2.8 3.8-2.8 3.8" />,
   cutoff: <path d="M6 10h.01M10 10h.01M14 10h.01" strokeWidth="2.4" />, error: <path d="M6.8 10h6.4" />, missing: <path d="M6.8 10h6.4" />,
 };
+/** The same shapes as a tile for the test grid. Right stays quiet, so colour only shows trouble. */
+export function Tile({ kind }: { kind: string }) {
+  return (
+    <span className={`tile ${kind}`} aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 20 20"><g fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{GLYPH[kind] ?? GLYPH.missing}</g></svg>
+    </span>
+  );
+}
 export function Mark({ kind, size = 20 }: { kind: string; size?: number }) {
   return (
     <svg className={`mk ${kind}`} width={size} height={size} viewBox="0 0 20 20" aria-hidden="true">

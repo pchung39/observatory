@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, q, type Assessment as A, type Cell, type ModelResult, secs, type Step, times, type TimeSplit, usd } from "../api";
 import Method from "../Method";
-import { Bar, Icon, Logo, Mark, OUTCOME, Spinner } from "../ui";
+import { Bar, Icon, Logo, Mark, OUTCOME, Spinner, Tile } from "../ui";
 
 const VERDICT = { replace: ["Match", "accent"], close: ["Match", "accent"], not_yet: ["Not ready", "bad"], unclear: ["No verdict", "none"] } as const;
 const RANK = { replace: 0, close: 1, not_yet: 2, unclear: 2 } as const;
@@ -251,6 +251,9 @@ function Compare({ a, cur, critCount }: { a: A; cur: ModelResult; critCount: num
   );
 }
 
+/** The first thing the test sends, on one line. */
+const excerpt = (input: Record<string, string>) => (Object.values(input).find((v) => v?.trim()) ?? "").replace(/\s+/g, " ").trim().slice(0, 140) || "Empty input";
+
 /** The tests on the left with a mark for each model, and the chosen one in full on the right. */
 function EveryTest({ a, open, setOpen, filter, setFilter }: { a: A; open: number; setOpen: (i: number) => void; filter: Filter; setFilter: (f: Filter) => void }) {
   const kind = (m: ModelResult, id: string) => a.grid[m.id]?.[id]?.kind ?? "missing";
@@ -263,11 +266,11 @@ function EveryTest({ a, open, setOpen, filter, setFilter }: { a: A; open: number
   const at = Math.max(0, list.findIndex((x) => x.i === open));
   const cur = list[at];
   const used = Object.keys(OUTCOME).filter((k) => a.models.some((m) => a.tests.some((t) => kind(m, t.id) === k)));
-  const cols = { gridTemplateColumns: `minmax(0, 1fr) repeat(${a.models.length}, 30px)` };
+  const cols = { gridTemplateColumns: `minmax(0, 1fr) repeat(${a.models.length}, 44px)` };
   return (
     <section className="panel" id="every-test">
       <div className="ph">
-        <h2>Every test</h2>
+        <h2>Test breakdown</h2>
         <div className="mk-key">{used.map((k) => <span key={k}><Mark kind={k} size={16} />{OUTCOME[k]}</span>)}</div>
       </div>
       <div className="filters" role="group" aria-label="Filter tests">
@@ -277,12 +280,15 @@ function EveryTest({ a, open, setOpen, filter, setFilter }: { a: A; open: number
       </div>
       <div className="et">
         <div className="et-list">
-          <div className="et-row et-head" style={cols}><span>Test</span>{a.models.map((m) => <span key={m.id} title={m.name}><Logo name={m.name} size={20} /></span>)}</div>
+          <div className="et-row et-head" style={cols}><span>Right, out of {list.length}</span>{a.models.map((m) => {
+            const right = list.filter(({ t }) => kind(m, t.id) === "pass").length;
+            return <span key={m.id} title={`${m.name}: ${right} of ${list.length} right`}><Logo name={m.name} size={24} /><b>{right}</b></span>;
+          })}</div>
           {list.map(({ t, i }) => (
             <button key={t.id} className={`et-row ${cur?.i === i ? "on" : ""}`} style={cols} aria-pressed={cur?.i === i} onClick={() => setOpen(i)}
               aria-label={`${t.id}${t.critical ? ", critical" : ""}. ${a.models.map((m) => `${m.name}: ${OUTCOME[kind(m, t.id)]}`).join(", ")}`}>
-              <span className="et-name"><span>{t.id}</span>{t.critical && <span className="cdot" title="Critical test" />}</span>
-              {a.models.map((m) => <span key={m.id} title={`${m.name}: ${OUTCOME[kind(m, t.id)]}`}><Mark kind={kind(m, t.id)} /></span>)}
+              <span className="et-name"><span><b>{t.id}</b>{t.critical && <em>Critical</em>}</span><small>{excerpt(t.input)}</small></span>
+              {a.models.map((m) => <span key={m.id} title={`${m.name}: ${OUTCOME[kind(m, t.id)]}`}><Tile kind={kind(m, t.id)} /></span>)}
             </button>
           ))}
         </div>
