@@ -1,0 +1,118 @@
+"""Demo mode: the whole app with made-up drafts, models and answers. No network, no cost."""
+
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from observatory.contracts import load_project
+from observatory.discovery.walk import walk
+from observatory.web import demo
+from observatory.web import workspace as ws
+from observatory.web.assess import assess
+from observatory.web.server import app
+
+EXAMPLE = Path(__file__).parents[1] / "examples" / "support-logs"
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    dest = tmp_path / "app"
+    shutil.copytree(EXAMPLE, dest, ignore=shutil.ignore_patterns(".observatory"))
+    return dest
+
+
+@pytest.fixture
+def offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Demo mode on, paced to zero, and every way out to the network booby-trapped."""
+    def refuse(*a: object, **k: object) -> None:
+        raise AssertionError("demo mode touched the network")
+
+    monkeypatch.setenv("OBSERVATORY_DEMO", "1")
+    monkeypatch.setattr(demo, "PACE", 0.0)
+    monkeypatch.setattr(demo, "THINK_S", 0.0)
+    for name in ("get", "post", "request", "stream"):
+        monkeypatch.setattr(httpx, name, refuse)
+    monkeypatch.setattr(httpx, "Client", refuse)
+    monkeypatch.setattr(subprocess, "run", refuse)
+
+
+def test_the_whole_flow_runs_in_demo_mode_without_the_network(repo: Path, offline: None) -> None:
+    call = ws.scan(repo)["calls"][0]["id"]
+    draft = ws.draft_tests(repo, call)
+    assert len(draft["cases"]) == ws.DRAFT_COUNT
+    assert any(c["critical"] for c in draft["cases"])
+    more = ws.draft_tests(repo, call, 5, [c["id"] for c in draft["cases"]])
+    assert len(more["cases"]) == 5
+    assert not {c["id"] for c in more["cases"]} & {c["id"] for c in draft["cases"]}
+    draft["cases"] += more["cases"]
+
+    frontier = ws.frontier_models()
+    assert len(frontier) >= 20 and frontier == sorted(
+        frontier, key=lambda m: (m["provider"].lower(), m["name"].lower()))
+    current = next(m for m in frontier if m["model"].startswith("anthropic/"))
+    ws.save_tests(repo, call, draft, current | {"direct": {"provider": "anthropic",
+                                                          "model": "claude-x"}}, 2000)
+    assert ws.keys() == {k: True for k in ws.KEY_ENVS}
+
+    picks = ws.candidates(repo, call)["picks"]
+    assert [p["role"] for p in picks] == ["strongest", "best_value", "cheapest"]
+    ws.use_models(repo, [p["deployment"] for p in picks])
+
+    obs = repo / ".observatory-demo"
+    assert obs.is_dir() and not (repo / ".observatory").exists()
+    p = load_project(obs)
+    assert {d.provider for d in p.deployments} == {"offline"}
+
+    assert ws.estimate(repo, call, 1.0)["requests"] == 15 * 4
+    rid = ws.start_run(repo, call, 1.0)
+    for _ in range(400):
+        if ws.run_status(repo, rid)["done"]:
+            break
+        time.sleep(0.02)
+    status = ws.run_status(repo, rid)
+    assert status["done"] and status["error"] is None and status["finished"] == 60
+
+    a = assess(load_project(obs), rid)
+    kinds = {c["kind"] for row in a["grid"].values() for c in row.values()}
+    assert {"pass", "wrong", "cutoff"} <= kinds  # every state shows up in the demo
+    current_row = next(m for m in a["models"] if m["current"])
+    assert current_row["passed"] * 2 > current_row["total"]  # the baseline mostly passes
+
+
+def test_the_app_says_when_it_is_in_demo_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = TestClient(app)
+    monkeypatch.delenv("OBSERVATORY_DEMO", raising=False)
+    assert client.get("/api/mode").json() == {"demo": False}
+    monkeypatch.setenv("OBSERVATORY_DEMO", "1")
+    assert client.get("/api/mode").json() == {"demo": True}
+
+
+def test_demo_mode_does_not_clone_from_github(offline: None) -> None:
+    with pytest.raises(ws.WorkspaceError, match="demo"):
+        ws.open_source("https://github.com/org/repo")
+
+
+def test_demo_outputs_are_not_read_as_part_of_the_project(repo: Path) -> None:
+    (repo / ".observatory-demo").mkdir()
+    (repo / ".observatory-demo" / "notes.py").write_text("import openai\n")
+    assert not any(".observatory-demo" in str(f) for f in walk(repo).files)
+
+
+def test_demo_picks_say_which_models_were_considered(repo: Path, offline: None) -> None:
+    call = ws.scan(repo)["calls"][0]["id"]
+    frontier = ws.frontier_models()
+    ws.save_tests(repo, call, ws.draft_tests(repo, call), frontier[0], 1000)
+    c = ws.candidates(repo, call)["considered"]
+    assert c["models"] > c["fit"] > c["picked"] == 3 and c["out"]
+
+
+def test_demo_picks_carry_the_settings_a_real_switch_needs(repo: Path, offline: None) -> None:
+    call = ws.scan(repo)["calls"][0]["id"]
+    ws.save_tests(repo, call, ws.draft_tests(repo, call), ws.frontier_models()[0], 1000)
+    dep = ws.candidates(repo, call)["picks"][0]["deployment"]
+    assert dep["base_url"].startswith("https://") and dep["api_key_env"] and dep["params"]

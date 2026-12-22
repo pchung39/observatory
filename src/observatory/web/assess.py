@@ -28,9 +28,14 @@ def assess(project: Project, run_id: str) -> dict:
         r = view.results.get(dep, {}).get(cid)
         if r is None:
             return {"kind": "missing", "answer": None, "detail": "no result"}
-        kind = cell_kind(r)
+        kind, detail = cell_kind(r), None
+        if kind != "pass" and r.trial.finish_reason == "length":
+            kind = "cutoff"
+            n = r.trial.output_tokens
+            detail = (f"{cid}: ran out of room{f' after {n} tokens' if n else ''} "
+                      "before finishing its answer")
         return {"kind": kind, "answer": r.trial.output_text,
-                "detail": "passed" if kind == "pass" else _fail_line(view.cases[cid], r),
+                "detail": "passed" if kind == "pass" else detail or _fail_line(view.cases[cid], r),
                 "ms": r.trial.total_ms, "cost": r.trial.cost_usd}
 
     grid = {d: {c.id: cell(d, c.id) for c in cases} for d in view.trials}
@@ -42,6 +47,7 @@ def assess(project: Project, run_id: str) -> dict:
         cost = row.cost_per_case
         entry = {"id": d, "name": rep.names[d], "current": d == inc,
                  "passed": row.passed, "total": row.cases, "errors": row.errors,
+                 "cutoff": sum(c["kind"] == "cutoff" for c in cells.values()),
                  "cost_per_call": cost, "monthly_cost": cost * per_day * 30
                  if cost is not None and per_day else None,
                  "median_ms": statistics.median(times) if times else None}
@@ -63,16 +69,58 @@ def assess(project: Project, run_id: str) -> dict:
     candidates = [m for m in models if not m["current"]]
     best = max(candidates, key=lambda m: (_rank(m["verdict"]), m.get("saving") or 0),
                default=None)
+    headline, subline = _headline(best, models)
+    deps = {d.id: d for d in project.deployments}
+    switch = None
+    if best is not None and best["verdict"] != "not_yet":
+        d = deps[best["id"]]
+        switch = {"name": best["name"], "model": d.model, "host": d.host,
+                  "base_url": d.base_url, "key_env": d.api_key_env, "params": d.params,
+                  "where": w.sources, "parts": best.get("movable")}
     return {"run_id": run_id, "workload": view.workload_id, "description": w.description,
             "tests": [{"id": c.id, "tags": c.tags, "critical": c.critical, "input": c.input,
                        "expect": [e.model_dump(mode="json") for e in c.expect]}
                       for c in cases],
             "models": models, "grid": grid, "best": best["id"] if best else None,
-            "headline": _headline(best, models), "offline": rep.offline,
+            "headline": headline, "subline": subline, "offline": rep.offline,
+            "health": _health(models), "switch": switch,
+            "next": _next(best, models, len(cases)),
             "caveat": (f"{len(cases)} tests are enough to spot problems, not to rule them out. "
                        "Add tests for the cases that matter most before switching.")
             if len(cases) < SMALL else None,
             "raw": str(project.root / "runs" / run_id / "raw")}
+
+
+def _next(best: dict | None, models: list[dict], n_tests: int) -> list[dict]:
+    """What to do with the verdict, most useful first. Each step names one action the app offers:
+    copy (the settings to switch), tests, models or rerun."""
+    cur = next(m for m in models if m["current"])
+    more = {"title": "Firm up the verdict with more tests",
+            "text": f"{n_tests} tests can show a problem but cannot rule one out. Add the cases "
+                    "you most fear getting wrong, then run again.", "action": "tests"}
+    if best is None or best["verdict"] == "not_yet":
+        steps = [{"title": "See where the open models slipped",
+                  "text": "Open the failed tests below: a wrong expected answer is fixable, "
+                          "a real miss is not.", "action": "grid"},
+                 {"title": "Try other open models",
+                  "text": "New open models arrive every few weeks. Pick different ones and "
+                          "run the same tests.", "action": "models"}]
+        return steps + ([more] if n_tests < SMALL else [])
+    if best["verdict"] == "replace":
+        first = {"title": f"Switch this call to {best['name']}",
+                 "text": "Change the settings below. Nothing else in your code moves."}
+    else:
+        first = {"title": f"Switch part of this call to {best['name']}",
+                 "text": f"It matched {cur['name']} on {_join(best['movable'])} requests. Your "
+                         "app needs a way to tell those apart and send only them."}
+    steps = [first | {"action": "copy"}]
+    if n_tests < SMALL:
+        steps.append(more)
+    steps.append({"title": "Roll it out a slice at a time",
+                  "text": f"Send a small share of real traffic to {best['name']} and compare "
+                          f"its answers with {cur['name']} before moving everything.",
+                  "action": "rollout"})
+    return steps
 
 
 def _parts(cases, current: dict, cand: dict) -> list[dict]:
@@ -92,40 +140,77 @@ def _parts(cases, current: dict, cand: dict) -> list[dict]:
     return out
 
 
+def _n(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def _join(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
 def _verdict(m: dict, parts: list[dict]) -> dict:
+    """The verdict and its reasons, each a short sentence a person can check against the grid."""
     movable = [p["tag"] for p in parts if p["can_move"]]
-    if not m["broken"] and not m["critical"] and m["errors"] == 0:
-        return {"verdict": "replace", "why": "It passed every test your current model passed"
-                + (f", and {len(m['fixed'])} it missed" if m["fixed"] else "")
-                + ", with no critical failures."}
-    if movable and not m["critical"]:
-        return {"verdict": "partial", "movable": movable,
-                "why": f"It matches your current model on {', '.join(movable)}, but not on "
-                       f"the rest ({len(m['broken'])} tests broken)."}
-    reasons = []
+    problems = []
     if m["critical"]:
-        reasons.append(f"{len(m['critical'])} critical failure(s)")
+        problems.append(f"Missed {_n(len(m['critical']), 'critical test')}")
     if m["broken"]:
-        reasons.append(f"{len(m['broken'])} tests your current model passes"
-                       + (f" ({m['format_only']} only the format)" if m["format_only"] else ""))
+        fmt = f" ({m['format_only']} only the format)" if m["format_only"] else ""
+        problems.append(f"Wrong on {_n(len(m['broken']), 'test')} your model gets right{fmt}")
+    if m["cutoff"]:
+        problems.append(f"{_n(m['cutoff'], 'answer')} cut off by the length limit")
     if m["errors"]:
-        reasons.append(f"{m['errors']} calls got no answer")
-    return {"verdict": "not_yet", "why": "It fails " + "; ".join(reasons) + "."}
+        problems.append(f"No answer on {_n(m['errors'], 'call')}")
+    if not m["broken"] and not m["critical"] and m["errors"] == 0:
+        reasons = ["Right on every test your model gets right"]
+        if m["fixed"]:
+            reasons.append(f"Also right on {_n(len(m['fixed']), 'test')} your model misses")
+        reasons.append("No critical misses")
+        verdict = "replace"
+    elif movable and not m["critical"]:
+        reasons = [f"Matches your model on {_join(movable)}"] + problems
+        verdict = "partial"
+    else:
+        reasons, verdict = problems, "not_yet"
+    out = {"verdict": verdict, "reasons": reasons, "why": "; ".join(reasons) + "."}
+    if verdict == "partial":
+        out["movable"] = movable
+    return out
 
 
 def _rank(v: str) -> int:
     return {"replace": 2, "partial": 1}.get(v, 0)
 
 
-def _headline(best: dict | None, models: list[dict]) -> str:
+def _headline(best: dict | None, models: list[dict]) -> tuple[str, str]:
+    """One short verdict sentence, and one line of detail under it."""
     if best is None:
-        return "Only the current model ran."
+        return "Only your current model ran.", "Add open models to compare."
     cur = next(m for m in models if m["current"])
-    save = f", {best['saving']:.0%} cheaper" if best.get("saving") else ""
+    save = f", for {best['saving']:.0%} less" if best.get("saving") else ""
     if best["verdict"] == "replace":
-        return (f"{best['name']} can do this job: {best['passed']}/{best['total']} tests, "
-                f"against {cur['passed']}/{cur['total']} for {cur['name']}{save}.")
+        return (f"{best['name']} can do this job.",
+                f"{best['passed']} of {best['total']} tests right, against {cur['passed']} "
+                f"for {cur['name']}{save}.")
     if best["verdict"] == "partial":
-        return (f"{best['name']} can take over part of this job "
-                f"({', '.join(best['movable'])}){save}. Keep {cur['name']} for the rest.")
-    return f"No open-weight model tested can do this job yet. Keep {cur['name']}."
+        return (f"{best['name']} can do part of this job.",
+                f"It matches {cur['name']} on {_join(best['movable'])}{save}. "
+                f"Keep {cur['name']} for the rest.")
+    first = best["reasons"][0].lower() if best.get("reasons") else "fell short"
+    return (f"Keep {cur['name']} for now.",
+            f"No open model is ready yet. The closest, {best['name']}: {first}.")
+
+
+def _health(models: list[dict]) -> str | None:
+    """Say when the results say more about the tests or the setup than about the models."""
+    cur = next((m for m in models if m["current"]), None)
+    if cur is None or not cur["total"]:
+        return None
+    if cur["cutoff"] * 2 >= cur["total"]:
+        return (f"{cur['cutoff']} of {cur['name']}'s answers were cut off by the length limit, "
+                "so these results do not measure quality. Run again with more room.")
+    if cur["passed"] * 2 < cur["total"]:
+        return (f"Your current model, {cur['name']}, passed only {cur['passed']} of "
+                f"{cur['total']} tests. Check that the tests ask for what your app really "
+                "expects before trusting the comparison.")
+    return None

@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from observatory.contracts import ContractError, load_project
 from observatory.plan import PlanError
 
+from . import demo
 from . import workspace as ws
 from .assess import assess
 
@@ -73,9 +74,32 @@ def tests_preview(body: Entry) -> dict:
     return _guard(ws.draft_preview, _root(body.path), body.call)
 
 
+class More(Entry):
+    count: int = ws.DRAFT_COUNT
+    avoid: list[str] = []
+
+
 @app.post("/api/tests/draft")
-def tests_draft(body: Entry) -> dict:
-    return _guard(ws.draft_tests, _root(body.path), body.call)
+def tests_draft(body: More) -> dict:
+    return _guard(ws.draft_tests, _root(body.path), body.call, min(max(body.count, 1), 30),
+                  body.avoid)
+
+
+@app.get("/api/mode")
+def mode() -> dict[str, bool]:
+    return {"demo": demo.on()}
+
+
+@app.get("/api/keys")
+def keys() -> dict[str, bool]:
+    """Which API keys are set: names and yes or no, never values."""
+    return ws.keys()
+
+
+@app.get("/api/labs")
+def labs() -> list[dict]:
+    """Labs whose own API can be called directly."""
+    return ws.labs()
 
 
 @app.get("/api/frontier-models")
@@ -116,7 +140,7 @@ def run_status(run_id: str, path: str) -> dict:
 
 @app.get("/api/assessment/{run_id}")
 def assessment(run_id: str, path: str) -> dict:
-    project = _guard(load_project, _root(path) / ".observatory")
+    project = _guard(load_project, ws.obs_dir(_root(path)))
     return _guard(assess, project, run_id)
 
 

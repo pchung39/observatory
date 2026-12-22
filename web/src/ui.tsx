@@ -2,11 +2,11 @@
 
 import type { ReactNode } from "react";
 
-export function LogoMark({ size = 40 }: { size?: number }) {
+export function LogoMark({ size = 40, alive = false }: { size?: number; alive?: boolean }) {
   return (
-    <svg width={size * 1.6} height={size} viewBox="0 0 96 60" fill="none" aria-hidden="true">
-      {[30, 40, 50, 60].map((cx) => <circle key={cx} cx={cx} cy="30" r="24" stroke="currentColor" strokeWidth="3.2" />)}
-      <circle cx="59" cy="30" r="5.5" fill="currentColor" />
+    <svg width={size * 1.6} height={size} viewBox="0 0 96 60" fill="none" aria-hidden="true" className={alive ? "alive" : undefined}>
+      {[30, 40, 50, 60].map((cx, i) => <circle key={cx} cx={cx} cy="30" r="24" stroke="currentColor" strokeWidth="3.2" style={{ animationDelay: `${i * -0.9}s` }} />)}
+      <circle className="dot" cx="59" cy="30" r="5.5" fill="currentColor" />
     </svg>
   );
 }
@@ -55,6 +55,18 @@ const PATHS: Record<string, ReactNode> = {
   chev: <path d="M8 5l5 5-5 5" />,
   spark: <path d="M10 2.5l1.6 4.6 4.9 1.4-4.9 1.4L10 14.5l-1.6-4.6L3.5 8.5l4.9-1.4z" />,
   refresh: <path d="M16 10a6 6 0 11-1.8-4.3M16 3.5v3.2h-3.2" />,
+  target: <><circle cx="10" cy="10" r="7" /><circle cx="10" cy="10" r="3" /></>,
+  scale: <path d="M10 3v14M5 17h10M3.5 7h13M3.5 7l-2 5h4zM16.5 7l-2 5h4z" />,
+  coin: <><circle cx="10" cy="10" r="7" /><path d="M12 7.5c-.5-.7-1.2-1-2-1-1.2 0-2 .7-2 1.6 0 2.2 4 1.2 4 3.6 0 .9-.9 1.6-2 1.6-.9 0-1.6-.4-2-1M10 5.5v9" /></>,
+  eye: <><path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z" /><circle cx="10" cy="10" r="2.3" /></>,
+  rule: <path d="M4 5h12M4 10h12M4 15h7" />,
+  key: <><circle cx="7" cy="12" r="3.5" /><path d="M9.5 9.5L16 3M13.5 5.5l2 2" /></>,
+  bolt: <path d="M11 2L4 11h5l-1 7 7-9h-5z" />,
+  clock: <><circle cx="10" cy="10" r="7.5" /><path d="M10 6v4l2.5 2" /></>,
+  copy: <><rect x="7" y="7" width="10" height="10" rx="2" /><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2" /></>,
+  search: <><circle cx="9" cy="9" r="5.5" /><path d="M13 13l4 4" /></>,
+  prev: <path d="M12 5l-5 5 5 5" />,
+  trash: <path d="M4.5 6h11M8 6V4.5h4V6M6 6l.7 10h6.6L14 6" />,
 };
 
 export function Icon({ name, size = 16 }: { name: string; size?: number }) {
@@ -64,10 +76,40 @@ export function Icon({ name, size = 16 }: { name: string; size?: number }) {
   );
 }
 
-const PROVIDERS: Record<string, string> = { openai: "#111111", anthropic: "#c8643b", openrouter: "#2448f0", mistral: "#e0661a", google: "#3a7bd5" };
+/** Brand colour and letter for each lab and host. Unknown names get a steady colour of their own. */
+const MARKS: Record<string, [string, string]> = {
+  anthropic: ["#d97757", "A"], openai: ["#0d0d0d", "O"], google: ["linear-gradient(135deg,#4285f4,#9b72cb 55%,#d96570)", "G"],
+  deepseek: ["#4d6bfe", "D"], meta: ["linear-gradient(135deg,#0081fb,#0064e0)", "M"], mistral: ["linear-gradient(180deg,#ffd800,#ff8205 50%,#e10500)", "M"],
+  moonshot: ["#16191e", "K"], kimi: ["#16191e", "K"], nvidia: ["#76b900", "N"], qwen: ["#615ced", "Q"], alibaba: ["#ff6a00", "A"],
+  xai: ["#000000", "X"], "z.ai": ["#1f63ec", "Z"], zai: ["#1f63ec", "Z"], cohere: ["#39594d", "C"], openrouter: ["#5b5bd6", "R"],
+  deepinfra: ["#2b6cb0", "D"], together: ["#0f6fff", "T"], fireworks: ["#6720ff", "F"], groq: ["#f55036", "G"], cerebras: ["#f15a29", "C"],
+  venice: ["#c1402d", "V"], stepfun: ["#005aff", "S"], novita: ["#26d07c", "N"], parasail: ["#3b82f6", "P"], baseten: ["#1a1a1a", "B"],
+  hyperbolic: ["#6c47ff", "H"], nebius: ["#052b42", "N"], lambda: ["#5a2ce3", "L"], chutes: ["#111111", "C"], siliconflow: ["#7c3aed", "S"],
+  claude: ["#d97757", "A"], gpt: ["#0d0d0d", "O"], gemini: ["linear-gradient(135deg,#4285f4,#9b72cb 55%,#d96570)", "G"],
+  grok: ["#000000", "X"], llama: ["linear-gradient(135deg,#0081fb,#0064e0)", "M"], glm: ["#1f63ec", "Z"],
+  "amazon bedrock": ["#ff9900", "A"], azure: ["#0078d4", "A"], "google vertex": ["#4285f4", "G"], microsoft: ["#0078d4", "M"],
+};
+const MAKERS: Record<string, string> = {
+  "meta-llama": "Meta", mistralai: "Mistral", moonshotai: "Moonshot AI", "x-ai": "xAI", "z-ai": "Z.ai", qwen: "Qwen",
+  deepseek: "DeepSeek", google: "Google", openai: "OpenAI", anthropic: "Anthropic", nvidia: "NVIDIA", cohere: "Cohere", microsoft: "Microsoft",
+};
+/** The lab behind a model id like "deepseek/deepseek-v4.1", by its usual name. */
+export const maker = (model: string) => { const org = model.split("/")[0]; return MAKERS[org] ?? org.charAt(0).toUpperCase() + org.slice(1); };
+
+export function Logo({ name, size = 18 }: { name: string; size?: number }) {
+  const n = name.toLowerCase();
+  const key = Object.keys(MARKS).sort((a, b) => b.length - a.length).find((k) => n.includes(k));
+  let bg: string, letter: string;
+  if (key) [bg, letter] = MARKS[key];
+  else {
+    const h = [...n].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7);
+    bg = `hsl(${h} 42% 46%)`; letter = name.trim().charAt(0).toUpperCase() || "?";
+  }
+  return <i className="pmark" aria-hidden="true" style={{ background: bg, width: size, height: size, fontSize: size * 0.56, borderRadius: size * 0.3 }}>{letter}</i>;
+}
+
 export function Provider({ name }: { name: string }) {
-  const key = Object.keys(PROVIDERS).find((k) => name.toLowerCase().includes(k));
-  return <span className="prov"><i style={{ background: key ? PROVIDERS[key] : "#8a8a86" }}>{name.slice(0, 1).toUpperCase()}</i>{name}</span>;
+  return <span className="prov"><Logo name={name} size={16} />{name}</span>;
 }
 
 /** How sure discovery is of a fact: seen in the code, inferred from it, or unknown. */
@@ -85,6 +127,7 @@ export function Sure({ status }: { status: string }) {
 export function Mark({ kind, size = 11 }: { kind: string; size?: number }) {
   if (kind === "pass") return <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="#111" /></svg>;
   if (kind === "format") return <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.2" fill="none" stroke="#9a5800" strokeWidth="1.6" /></svg>;
+  if (kind === "cutoff") return <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1a5 5 0 010 10z" fill="#c98a12" /><circle cx="6" cy="6" r="4.4" fill="none" stroke="#c98a12" strokeWidth="1.2" /></svg>;
   if (kind === "error" || kind === "missing") return <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" stroke="#a6a6a1" strokeWidth="2" strokeLinecap="round" /></svg>;
   return <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="#c0361d" strokeWidth="1.8" strokeLinecap="round" /></svg>;
 }
@@ -97,6 +140,7 @@ export function Legend() {
       <span className="row" style={{ gap: 6 }}><Mark kind="pass" />Right</span>
       <span className="row" style={{ gap: 6 }}><Mark kind="fail" />Wrong</span>
       <span className="row" style={{ gap: 6 }}><Mark kind="format" />Format only</span>
+      <span className="row" style={{ gap: 6 }}><Mark kind="cutoff" />Cut off</span>
       <span className="row" style={{ gap: 6 }}><Mark kind="error" />No answer</span>
     </div>
   );

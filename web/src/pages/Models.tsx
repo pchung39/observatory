@@ -1,14 +1,38 @@
 import { useEffect, useState } from "react";
-import { api, q, type Candidates, usd } from "../api";
-import { Bar, Icon, Spinner } from "../ui";
+import { api, q, type Candidates, type Pick, usd } from "../api";
+import Method from "../Method";
+import { Bar, Icon, Logo, maker, Spinner } from "../ui";
 
-const ROLE: Record<string, [string, string, string]> = {
-  strongest: ["Strongest", "Most likely to match your current model", "ink"],
-  best_value: ["Best value", "The most quality per dollar", "accent"],
-  cheapest: ["Cheapest", "How cheap it can go", "outline"],
+const ROLE: Record<string, { label: string; icon: string; tone: string; means: string }> = {
+  strongest: { label: "Strongest", icon: "target", tone: "ink", means: "Closest to your current model" },
+  best_value: { label: "Best value", icon: "scale", tone: "accent", means: "Best balance of quality and price" },
+  cheapest: { label: "Cheapest", icon: "coin", tone: "outline", means: "The lowest price that still fits" },
 };
 
+type Note = { tone: "good" | "warn" | "info"; label: string; tip: string };
+
+/** The catalog's notes, said for someone who does not run models for a living. */
+function plain(p: Pick): Note[] {
+  const notes: Note[] = [];
+  let restricted = false;
+  for (const r of p.risks) {
+    if (r.startsWith("one host only")) notes.push({ tone: "warn", label: "Only one provider", tip: "if it has an outage, there is no backup" });
+    else if (r.startsWith("served at")) notes.push({ tone: "info", label: "Lightly compressed", tip: "a smaller copy to cut cost, usually close in quality" });
+    else if (r.startsWith("license ") && !r.includes("not yet reviewed")) {
+      restricted = true;
+      notes.push({ tone: "warn", label: "License has conditions", tip: r.split(": ").slice(1).join(": ") || "check the terms before shipping" });
+    } else if (r === "weights are gated") notes.push({ tone: "info", label: "Download needs sign-up", tip: "only matters if you host it yourself" });
+    else if (r === "no independent quality score") notes.push({ tone: "info", label: "No public benchmark yet", tip: "your tests will be the evidence" });
+  }
+  const lic = p.risks.map((r) => r.match(/^license rule for (\S+)/)?.[1]).find(Boolean);
+  if (lic && !restricted && /^(mit|apache-2\.0|bsd)/i.test(lic)) notes.unshift({ tone: "good", label: `Open license (${lic.toUpperCase()})`, tip: "few strings attached" });
+  if (p.context && p.context >= 100_000) notes.unshift({ tone: "good", label: "Handles long inputs", tip: `about ${Math.round((p.context * 0.75) / 1000).toLocaleString()}k words at once` });
+  return notes;
+}
+
+
 export default function Models({ root, workload, onUsed }: { root: string; workload: string; onUsed: () => void }) {
+  const [method, setMethod] = useState(false);
   const [data, setData] = useState<Candidates | null>(null);
   const [on, setOn] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
@@ -29,9 +53,8 @@ export default function Models({ root, workload, onUsed }: { root: string; workl
     catch (e) { setError((e as Error).message); setBusy(false); }
   };
 
-  const max = Math.max(data?.current.monthly_cost ?? 0, ...(data?.picks.map((p) => p.monthly_cost ?? 0) ?? [0])) || 1;
   const chosen = data?.picks.filter((p) => on[p.model]).length ?? 0;
-  const ruledOut = data ? Object.values(data.excluded).reduce((a, b) => a + b, 0) : 0;
+  const now = data?.current.monthly_cost ?? null;
 
   return (
     <>
@@ -41,57 +64,20 @@ export default function Models({ root, workload, onUsed }: { root: string; workl
       </Bar>
       <div className="content">
         <section className="intro"><div className="stack">
-          <h1>Three open-weight models worth testing</h1>
-          <p className="lede">Picked from OpenRouter's live list. Each fits your context window and output format, with a known host, precision and price.</p>
+          <h1>Three open models worth a try</h1>
+          <p className="lede">Each one can do this kind of job on paper. The test run shows whether it actually does, on your own examples.</p>
         </div></section>
         {error && <p className="error" role="alert">{error}</p>}
-        {busy && !data && <p className="row muted"><Spinner />Reading OpenRouter's live model list</p>}
+        {busy && !data && <p className="row muted"><Spinner />Looking through today's open models</p>}
 
         {data && (
           <>
-            <section className="panel stats">
-              <div className="stat"><span className="k">Your model now</span><span className="v" style={{ fontSize: 20 }}>{data.current.model}</span>
-                <span className="d">{usd(data.current.monthly_cost)} per month</span></div>
-              <div className="stat"><span className="k">Fit this job</span><span className="v">{data.eligible}</span><span className="d">open-weight models</span></div>
-              <div className="stat"><span className="k">Ruled out</span><span className="v">{ruledOut}</span><span className="d">context, format or price</span></div>
-            </section>
-
+            {data.considered && <Considered c={data.considered} onMethod={() => setMethod(true)} />}
+            <Method open={method} onClose={() => setMethod(false)} considered={data.considered} />
             <div className="grid3">
-              {data.picks.map((p) => {
-                const [role, tag, tone] = ROLE[p.role] ?? [p.role, "", "outline"];
-                return (
-                  <section key={p.model} className="panel" style={{ opacity: on[p.model] ? 1 : 0.5, display: "flex", flexDirection: "column" }}>
-                    <div className="ph"><span className={`badge ${tone}`}>{role}</span><span className="small muted">{tag}</span></div>
-                    <div className="pb stack" style={{ gap: 14, flex: 1 }}>
-                      <div><h2 style={{ fontSize: 19 }}>{p.name}</h2><span className="mono faint">{p.model}</span></div>
-                      <div className="row" style={{ alignItems: "baseline", gap: 6 }}>
-                        <span className="num" style={{ fontSize: 32 }}>{usd(p.monthly_cost)}</span><span className="small muted">/ month</span>
-                        {p.monthly_savings != null && p.monthly_savings > 0 && <span className="badge good">−{usd(p.monthly_savings)}</span>}
-                      </div>
-                      <p className="small" style={{ color: "var(--ink-2)" }}>{p.hypothesis}</p>
-                      <dl className="dl">
-                        <dt>Host</dt><dd>{p.host}{p.precision ? ` · ${p.precision}` : ""}</dd>
-                        <dt>Per M tokens</dt><dd className="mono">${p.input_per_mtok.toFixed(2)} in · ${p.output_per_mtok.toFixed(2)} out</dd>
-                        {p.context ? <><dt>Context</dt><dd className="mono">{p.context.toLocaleString()}</dd></> : null}
-                      </dl>
-                      {p.risks.length > 0 && <div className="callout plain"><Icon name="info" /><ul className="plain">{p.risks.map((r) => <li key={r}>{r}</li>)}</ul></div>}
-                    </div>
-                    <div className="pf"><label className="row small" style={{ gap: 8, cursor: "pointer" }}>
-                      <input type="checkbox" checked={!!on[p.model]} style={{ width: 16, height: 16 }} onChange={(e) => setOn({ ...on, [p.model]: e.target.checked })} />Include in the run</label></div>
-                  </section>
-                );
-              })}
+              {data.picks.map((p) => <ModelCard key={p.model} p={p} now={now} on={!!on[p.model]} onToggle={(v) => setOn({ ...on, [p.model]: v })} />)}
             </div>
-
-            <section className="panel">
-              <div className="ph"><div className="stack"><h2>Cost per month</h2><p>At your traffic, by list price.</p></div></div>
-              <div className="pb"><CostBars rows={[{ name: data.current.model, v: data.current.monthly_cost, now: true },
-                ...data.picks.map((p) => ({ name: p.name, v: p.monthly_cost, now: false }))]} max={max} /></div>
-            </section>
-
-            {(data.shortfall.length > 0 || data.warnings.length > 0) && (
-              <div className="callout info"><Icon name="info" /><ul className="plain" style={{ color: "inherit" }}>{[...data.shortfall, ...data.warnings].map((w) => <li key={w}>{w}</li>)}</ul></div>
-            )}
+            {data.shortfall.length > 0 && <p className="small muted row" style={{ gap: 8 }}><Icon name="info" size={14} />{data.shortfall.join(" ")}</p>}
           </>
         )}
       </div>
@@ -99,17 +85,101 @@ export default function Models({ root, workload, onUsed }: { root: string; workl
   );
 }
 
-export function CostBars({ rows, max }: { rows: { name: string; v: number | null; now: boolean }[]; max: number }) {
+function Considered({ c, onMethod }: { c: NonNullable<Candidates["considered"]>; onMethod: () => void }) {
+  const [open, setOpen] = useState(false);
+  const out = c.models - c.fit;
   return (
-    <div className="stack" style={{ gap: 14 }} role="list">
-      {rows.map((r) => (
-        <div key={r.name} role="listitem" style={{ display: "grid", gridTemplateColumns: "minmax(120px, 220px) 1fr 90px", gap: 18, alignItems: "center" }}>
-          <span className="small" style={{ fontWeight: r.now ? 600 : 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            {r.name}{r.now && <span className="muted" style={{ fontWeight: 400 }}> · now</span>}</span>
-          <div className="bar-h" aria-hidden="true"><span style={{ width: `${Math.max(0.6, ((r.v ?? 0) / max) * 100)}%`, background: r.now ? "var(--ink)" : "var(--accent)" }} /></div>
-          <span className="num small" style={{ textAlign: "right" }}>{usd(r.v)}</span>
+    <section className="panel funnel">
+      <div className="fun-row">
+        <div className="fun-steps">
+          <span className="fun-step"><b className="num">{c.models}</b><span>open models looked at</span></span>
+          <Icon name="chev" size={14} />
+          <span className="fun-step"><b className="num">{c.fit}</b><span>fit this job</span></span>
+          <Icon name="chev" size={14} />
+          <span className="fun-step on"><b className="num">{c.picked}</b><span>picked to test</span></span>
         </div>
-      ))}
-    </div>
+        <span className="row" style={{ gap: 4 }}>
+          <button className="btn quiet" onClick={() => setOpen((o) => !o)} aria-expanded={open}>{open ? "Hide" : "Which ones"}</button>
+          <button className="btn ghost" onClick={onMethod}><Icon name="info" size={14} />How this works</button>
+        </span>
+      </div>
+      <div className="fun-bar" aria-hidden="true">
+        <span className="out" style={{ flex: out }} /><span className="fit" style={{ flex: c.fit - c.picked }} /><span className="pick" style={{ flex: Math.max(c.picked, 1) }} />
+      </div>
+      {c.out.length > 0 && (
+        <div className="fun-out small">
+          <span className="muted">Ruled out:</span>
+          {c.out.map((g) => <span key={g.rule} className="badge outline" title={g.examples.join(", ")}><b className="num">{g.count}</b>{g.label}</span>)}
+        </div>
+      )}
+      {open && (
+        <div className="fun-more fade small">
+          {c.out.map((g) => <div key={g.rule}><span className="muted">{g.label[0].toUpperCase() + g.label.slice(1)}:</span> {g.examples.join(", ")}{g.count > g.examples.length ? ` and ${g.count - g.examples.length} more` : ""}</div>)}
+          {c.runners_up.length > 0 && <div><span className="muted">Also fit, not picked:</span> {c.runners_up.join(", ")}</div>}
+        </div>
+      )}
+    </section>
   );
 }
+
+function ModelCard({ p, now, on, onToggle }: { p: Pick; now: number | null; on: boolean; onToggle: (v: boolean) => void }) {
+  const [more, setMore] = useState(false);
+  const role = ROLE[p.role] ?? { label: p.role, icon: "spark", tone: "outline", means: "" };
+  const pct = now && p.monthly_cost != null ? Math.max(0, Math.round((1 - p.monthly_cost / now) * 100)) : null;
+  const notes = plain(p);
+  return (
+    <section className={`panel mcard ${on ? "" : "off"}`}>
+      <div className="mc-top">
+        <span className={`badge ${role.tone}`}><Icon name={role.icon} size={13} />{role.label}</span>
+        <span className="small muted">{role.means}</span>
+      </div>
+      <div className="mc-body">
+        <div>
+          <h2 className="mc-name">{p.name}</h2>
+          <span className="mc-who small muted"><span className="row" style={{ gap: 6 }}><Logo name={maker(p.model)} size={16} />by {maker(p.model)}</span>
+            <span className="row" style={{ gap: 6 }}><Logo name={p.host} size={16} />hosted by {p.host}</span></span>
+        </div>
+        <div className="mc-price">
+          <span className="row" style={{ alignItems: "baseline", gap: 6 }}><span className="num big">{usd(p.monthly_cost)}</span><span className="muted">a month</span></span>
+          {pct != null && (
+            <>
+              <div className="vs" aria-hidden="true"><span style={{ width: `${Math.max(1.5, 100 - pct)}%` }} /></div>
+              <span className="small"><b style={{ color: "var(--good)" }}>{pct}% less</b> <span className="muted">than you pay now</span></span>
+            </>
+          )}
+        </div>
+        {notes.length > 0 && (
+          <ul className="notes" aria-label="Good to know">
+            {notes.map((n) => (
+              <li key={n.label} className={n.tone}>
+                <Icon name={n.tone === "good" ? "check" : n.tone === "warn" ? "warn" : "info"} size={14} />
+                <span><b>{n.label}</b><span className="muted"> · {n.tip}</span></span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {more && (
+          <dl className="dl fade">
+            <dt>Model id</dt><dd className="mono">{p.model}</dd>
+            <dt>Per M tokens</dt><dd className="mono">${p.input_per_mtok.toFixed(2)} in · ${p.output_per_mtok.toFixed(2)} out</dd>
+            {p.context ? <><dt>Context</dt><dd className="mono">{p.context.toLocaleString()} tokens</dd></> : null}
+            {p.precision && <><dt>Precision</dt><dd className="mono">{p.precision}</dd></>}
+            <dt>Why picked</dt><dd>{p.hypothesis}</dd>
+            {p.risks.length > 0 && <><dt>Raw notes</dt><dd>{p.risks.join("; ")}</dd></>}
+          </dl>
+        )}
+      </div>
+      <div className="pf">
+        <label className="switch on-accent">
+          <input type="checkbox" checked={on} onChange={(e) => onToggle(e.target.checked)} />
+          <span className="track" aria-hidden="true" /><span>Include in the test</span>
+        </label>
+        <button className="btn quiet" onClick={() => setMore((m) => !m)} aria-expanded={more}>{more ? "Less" : "Details"}</button>
+      </div>
+    </section>
+  );
+}
+
+const CELLS = 50;
+
+/** Monthly cost as a strip of squares: each square is 2% of what you pay now. */

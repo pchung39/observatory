@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, type Call, type Draft, type DraftCase, type Frontier, type Preview } from "../api";
-import { Bar, Icon, Spinner } from "../ui";
+import { api, type Call, type Draft, type DraftCase, type Frontier, type Keys, type Lab, type Preview } from "../api";
+import ModelPicker from "../ModelPicker";
+import { Bar, Icon, Logo, Spinner } from "../ui";
 
 type Props = { root: string; call: Call; onSaved: (workload: string) => void };
 
@@ -14,16 +15,23 @@ export default function Tests({ root, call, onSaved }: Props) {
   const [frontier, setFrontier] = useState<Frontier[]>([]);
   const [current, setCurrent] = useState("");
   const [perDay, setPerDay] = useState(1000);
+  const [keys, setKeys] = useState<Keys | null>(null);
+  const [route, setRoute] = useState<"direct" | "openrouter">("direct");
+  const [labs, setLabs] = useState<Lab[]>([]);
+  const [nativeEdit, setNativeEdit] = useState<string | null>(null);
+  const [drafting, setDrafting] = useState(false);
+  const hints = useMemo(() => call.workload.call.model.value.toLowerCase().split(" or ").map((h) => h.trim()), [call]);
 
   useEffect(() => {
+    api<Keys>("/api/keys").then(setKeys).catch(() => undefined);
+    api<Lab[]>("/api/labs").then(setLabs).catch(() => undefined);
     api<Preview>("/api/tests/preview", { path: root, call: id }).then(setPreview).catch((e) => setError(e.message));
     api<Frontier[]>("/api/frontier-models").then((list) => {
       setFrontier(list);
-      const seen = call.workload.call.model.value.toLowerCase().split(" or ");
-      const guess = list.find((m) => seen.some((s) => m.model.toLowerCase().endsWith(s)));
+      const guess = list.find((m) => hints.some((h) => m.model.toLowerCase().endsWith(h)));
       if (guess) setCurrent(guess.model);
     }).catch(() => undefined);
-  }, [root, id, call]);
+  }, [root, id, call, hints]);
 
   const run = async () => {
     setBusy(true); setError(null);
@@ -32,31 +40,61 @@ export default function Tests({ root, call, onSaved }: Props) {
     finally { setBusy(false); }
   };
 
+  const more = async (count: number) => {
+    if (!draft) return;
+    setDrafting(true); setError(null);
+    try {
+      const got = await api<Draft>("/api/tests/draft", { path: root, call: id, count, avoid: draft.cases.map((c) => c.id) });
+      const taken = new Set(draft.cases.map((c) => c.id));
+      const fresh = got.cases.map((c) => { let n = c.id, i = 2; while (taken.has(n)) n = `${c.id}-${i++}`; taken.add(n); return { ...c, id: n }; });
+      setDraft({ ...draft, cases: [...draft.cases, ...fresh] });
+    } catch (e) { setError((e as Error).message); }
+    finally { setDrafting(false); }
+  };
+
+  const picked = frontier.find((m) => m.model === current);
+  const lab = picked ? labs.find((l) => picked.model.startsWith(l.id + "/")) ?? null : null;
+  const keyEnv = lab?.key_env ?? "OPENROUTER_API_KEY";
+  const guess = (() => {
+    if (!picked || !lab) return "";
+    const hit = hints.find((h) => h && picked.model.toLowerCase().endsWith(h));
+    const bare = picked.model.split("/").pop()!.split(":")[0];
+    return hit ?? (lab.id === "anthropic" ? bare.replace(/(\d)\.(\d)/g, "$1-$2") : bare);
+  })();
+  const native = (nativeEdit ?? guess).trim();
+  const direct = lab !== null && route === "direct";
+  useEffect(() => setNativeEdit(null), [current]);
+
   const save = async () => {
-    const cur = frontier.find((m) => m.model === current);
+    const cur = picked;
     if (!draft || !cur) return;
     setBusy(true); setError(null);
     try {
-      await api("/api/tests/save", { path: root, workload: id, draft, calls_per_day: perDay,
-        current: { model: cur.model, name: cur.name, input_per_mtok: cur.input_per_mtok, output_per_mtok: cur.output_per_mtok } });
+      const sources = [`${call.snippet.path}:${call.snippet.focus}`];
+      await api("/api/tests/save", { path: root, workload: id, draft: { ...draft, sources }, calls_per_day: perDay,
+        current: { model: cur.model, name: cur.name, input_per_mtok: cur.input_per_mtok, output_per_mtok: cur.output_per_mtok,
+          direct: direct && lab ? { provider: lab.id, model: native } : null } });
       onSaved(id);
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };
 
-  const setCase = (i: number, c: DraftCase | null) => setDraft((d) => d && ({
-    ...d, cases: c ? d.cases.map((x, j) => (j === i ? c : x)) : d.cases.filter((_, j) => j !== i) }));
+  const missing = draft ? draft.cases.filter((c) => !hasAnswer(c, draft.json_output)).length : 0;
+  const blocked = !draft ? null : !current ? "Choose your current model first"
+    : direct && !native ? "Enter the model name your app sends"
+    : keys && !keys[direct ? keyEnv : "OPENROUTER_API_KEY"] ? `Set ${direct ? keyEnv : "OPENROUTER_API_KEY"} first`
+    : draft.cases.length === 0 ? "Add a test first" : missing ? `${missing} test${missing === 1 ? " has" : "s have"} no right answer` : null;
 
   return (
     <>
       <Bar crumb={<><span>Tests</span><Icon name="chev" size={12} /><b>{id}</b></>}>
-        {draft && <button className="btn accent" onClick={save} disabled={busy || !current || draft.cases.length === 0}><Icon name="check" />Approve {draft.cases.length} tests</button>}
+        {draft && <button className="btn accent" onClick={save} disabled={busy || !!blocked} title={blocked ?? undefined}><Icon name="check" />Approve {draft.cases.length} tests</button>}
       </Bar>
       <div className="content">
         <section className="intro"><div className="stack">
-          <h1>{draft ? draft.summary : "Tests for this job"}</h1>
-          <p className="lede">{draft ? "Edit anything and remove what does not fit. Answers are checked by fixed rules, never by a model."
-            : "A frontier model reads this call's code and drafts 12 to 20 tests: the common case, edge cases, and the mistakes that would hurt."}</p>
+          <h1>{draft ? "Review your tests" : "Draft tests"}</h1>
+          <p className="lede">{draft ? `${draft.cases.length} tests for ${id}. Edit, remove or add any, then approve.`
+            : `A model reads the code around ${id} and writes 10 tests. Nothing is sent until you say so.`}</p>
         </div></section>
         {error && <p className="error" role="alert">{error}</p>}
 
@@ -84,53 +122,43 @@ export default function Tests({ root, call, onSaved }: Props) {
 
         {draft && (
           <>
-            <div className="grid3">
-              <section className="panel">
-                <div className="ph"><div className="stack"><h2>The job</h2><p>What every answer must get right.</p></div></div>
-                <div className="pb stack" style={{ gap: 12 }}>
-                  <div className="row" style={{ gap: 6 }}>
-                    {draft.json_output && <span className="badge ink">JSON answer</span>}
-                    {draft.critical.map((c) => <span key={c} className="badge bad">Never {c.replaceAll("_", " ")}</span>)}
-                  </div>
-                  <details>
-                    <summary className="small muted" style={{ cursor: "pointer" }}>The prompt the tests send</summary>
-                    <div className="stack" style={{ gap: 8, marginTop: 12 }}>
-                      <label className="small muted" htmlFor="sys">System</label>
-                      <textarea id="sys" className="field" rows={4} value={draft.system} onChange={(e) => setDraft({ ...draft, system: e.target.value })} />
-                      <label className="small muted" htmlFor="usr">User, with {"{placeholders}"} for inputs</label>
-                      <textarea id="usr" className="field" rows={4} value={draft.user} onChange={(e) => setDraft({ ...draft, user: e.target.value })} />
-                    </div>
-                  </details>
-                </div>
-              </section>
-              <section className="panel">
-                <div className="ph"><div className="stack"><h2>Baseline</h2><p>Your current model, run on the same tests.</p></div></div>
-                <div className="pb stack" style={{ gap: 12 }}>
-                  <label className="stack" style={{ gap: 6 }}><span className="small muted">Model on OpenRouter (the code shows <span className="mono">{call.workload.call.model.value}</span>)</span>
-                    <select className="field" value={current} onChange={(e) => setCurrent(e.target.value)}>
-                      <option value="">Choose a model</option>
-                      {frontier.map((m) => <option key={m.model} value={m.model}>{m.name} · ${m.input_per_mtok.toFixed(2)} in, ${m.output_per_mtok.toFixed(2)} out per M</option>)}
-                    </select></label>
-                  <label className="stack" style={{ gap: 6 }}><span className="small muted">Calls per day, for monthly cost</span>
-                    <input className="field" type="number" min={1} value={perDay} onChange={(e) => setPerDay(Number(e.target.value))} /></label>
-                </div>
-              </section>
-            </div>
-
             <section className="panel">
-              <div className="ph"><div className="stack"><h2>{draft.cases.length} tests</h2><TagSummary cases={draft.cases} /></div>
-                <button className="btn ghost" onClick={() => setDraft({ ...draft, cases: [...draft.cases, {
-                  id: `case-${draft.cases.length + 1}`, tags: [], why: "", critical: false,
-                  input: Object.fromEntries(draft.inputs.map((k) => [k, ""])), expect: {} }] })}><Icon name="plus" size={14} />Add a test</button></div>
-              <div className="scroll">
-                <table className="t">
-                  <thead><tr><th style={{ width: "17%" }}>Test</th><th style={{ width: "30%" }}>Input</th><th style={{ width: "25%" }}>Right answer</th><th>Why it matters</th><th>Critical</th><th></th></tr></thead>
-                  <tbody>{draft.cases.map((c, i) => <CaseRow key={i} c={c} onChange={(x) => setCase(i, x)} />)}</tbody>
-                </table>
+              <div className="ph">
+                <div className="stack"><h2>Your current model</h2><p>Every test also runs on it, as the baseline. Your code names <span className="mono">{call.workload.call.model.value}</span>.</p></div>
+                <label className="row small muted" style={{ gap: 8 }}>Calls per day
+                  <input className="field num" type="number" min={1} value={perDay} onChange={(e) => setPerDay(Number(e.target.value))} style={{ width: 110 }} /></label>
               </div>
-              <div className="pf"><span className="small muted">Saved under <span className="mono">.observatory/</span> in your project.</span>
-                <button className="btn accent" onClick={save} disabled={busy || !current || draft.cases.length === 0}>Approve {draft.cases.length} tests<Icon name="arrow" /></button></div>
+              <div className="pb"><ModelPicker models={frontier} value={current} onChange={setCurrent} hints={hints} /></div>
+              {picked && (
+                <div className="pb route-sec">
+                  <span className="te-h">How to call it</span>
+                  <div className="routes" role="radiogroup" aria-label="How to call your current model">
+                    <Route on={direct} disabled={!lab} onPick={() => setRoute("direct")} logo={picked.provider}
+                      title={lab ? `${lab.name} API` : `${picked.provider} API`} tag={lab ? "Recommended" : undefined}
+                      text={lab ? "Straight to the lab, as your app calls it, so speed and behaviour match."
+                        : `${picked.provider} has no API of its own that Observatory can call. Use OpenRouter.`}
+                      env={lab?.key_env} ok={!!lab && !!keys?.[lab.key_env]} />
+                    <Route on={!direct} onPick={() => setRoute("openrouter")} logo="OpenRouter" title="OpenRouter"
+                      text="One key for every model. Speed can differ from your app." env="OPENROUTER_API_KEY" ok={!!keys?.OPENROUTER_API_KEY} />
+                  </div>
+                  {direct && lab && (
+                    <div className="route-detail">
+                      <label className="stack" style={{ gap: 4 }}><span className="small muted">Model name at {lab.name}</span>
+                        <input className="field mono" value={nativeEdit ?? guess} onChange={(e) => setNativeEdit(e.target.value)} spellCheck={false} /></label>
+                      <div className="stack" style={{ gap: 4 }}><span className="small muted">Address</span><span className="mono route-url">{lab.base_url}</span></div>
+                    </div>
+                  )}
+                  {keys && !keys[direct ? keyEnv : "OPENROUTER_API_KEY"] && (
+                    <p className="small muted">Set it with <span className="mono">export {direct ? keyEnv : "OPENROUTER_API_KEY"}=…</span> in the terminal that starts Observatory, then restart it.</p>
+                  )}
+                </div>
+              )}
             </section>
+
+            <TestEditor draft={draft} setDraft={setDraft} onMore={more} drafting={drafting} />
+            <div className="row between"><span className="small muted">Saved under <span className="mono">.observatory/</span> in your project.</span>
+              <span className="row">{blocked && <span className="small muted">{blocked}</span>}
+                <button className="btn accent" onClick={save} disabled={busy || !!blocked}>Approve {draft.cases.length} tests<Icon name="arrow" /></button></span></div>
           </>
         )}
       </div>
@@ -138,42 +166,196 @@ export default function Tests({ root, call, onSaved }: Props) {
   );
 }
 
-function TagSummary({ cases }: { cases: DraftCase[] }) {
-  const counts = useMemo(() => {
+// --- the test editor: a filterable list on the left, one test at a time on the right ---------
+
+const CRITICAL = "\u0000critical";
+
+function hasAnswer(c: DraftCase, json: boolean): boolean {
+  if ("contains" in c.expect) return String(c.expect.contains ?? "").trim() !== "";
+  return json || Object.keys(c.expect).length > 0;
+}
+
+function answerLine(c: DraftCase): string {
+  if ("contains" in c.expect) return `contains “${String(c.expect.contains ?? "")}”`;
+  const e = Object.entries(c.expect);
+  return e.length ? e.map(([k, v]) => `${k} = ${typeof v === "string" ? v : JSON.stringify(v)}`).join(", ") : "no right answer yet";
+}
+
+function TestEditor({ draft, setDraft, onMore, drafting }: { draft: Draft; setDraft: (d: Draft) => void; onMore: (n: number) => void; drafting: boolean }) {
+  const [filter, setFilter] = useState<string | null>(null);
+  const [sel, setSel] = useState(0);
+  const cases = draft.cases;
+
+  const tags = useMemo(() => {
     const m = new Map<string, number>();
-    cases.forEach((c) => (c.tags.length ? c.tags : ["untagged"]).forEach((t) => m.set(t, (m.get(t) ?? 0) + 1)));
-    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+    cases.forEach((c) => c.tags.forEach((t) => m.set(t, (m.get(t) ?? 0) + 1)));
+    return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   }, [cases]);
-  return <span className="row" style={{ gap: 6, marginTop: 6 }}>{counts.map(([t, n]) => <span key={t} className="badge">{t} <span className="faint">{n}</span></span>)}</span>;
-}
+  const crit = cases.filter((c) => c.critical).length;
+  const visible = cases.map((c, i) => [c, i] as const)
+    .filter(([c]) => filter === null || (filter === CRITICAL ? c.critical : c.tags.includes(filter)));
+  const at = Math.max(0, visible.findIndex(([, i]) => i === sel));
+  const cur = visible[at];
 
-function JsonCell({ value, onChange, label }: { value: unknown; onChange: (v: never) => void; label: string }) {
-  const [text, setText] = useState(JSON.stringify(value, null, 1));
-  const [bad, setBad] = useState(false);
+  const update = (i: number, c: DraftCase | null) => {
+    const next = c ? cases.map((x, j) => (j === i ? c : x)) : cases.filter((_, j) => j !== i);
+    setDraft({ ...draft, cases: next });
+    if (!c) setSel(Math.max(0, Math.min(i, next.length - 1)));
+  };
+  const add = () => {
+    const c: DraftCase = { id: `test-${cases.length + 1}`, tags: filter && filter !== CRITICAL ? [filter] : [], why: "", critical: filter === CRITICAL,
+      input: Object.fromEntries(draft.inputs.map((k) => [k, ""])), expect: draft.json_output ? {} : { contains: "" } };
+    setDraft({ ...draft, cases: [...cases, c] }); setSel(cases.length);
+  };
+  const step = (d: number) => { const n = visible[at + d]; if (n) setSel(n[1]); };
+
   return (
-    <textarea aria-label={label} className="field" rows={Math.min(8, text.split("\n").length + 1)} style={{ width: "100%", borderColor: bad ? "var(--bad)" : undefined }}
-      value={text} onChange={(e) => {
-        setText(e.target.value);
-        try { onChange(JSON.parse(e.target.value) as never); setBad(false); } catch { setBad(true); }
-      }} />
+    <section className="panel">
+      <div className="ph">
+        <div className="stack"><h2>{cases.length} tests</h2><p>Pick a test to edit it. Answers are checked by fixed rules, never by a model.</p></div>
+        <div className="row" style={{ gap: 8 }}>
+          <button className="btn ghost" onClick={add}><Icon name="plus" size={14} />Write one</button>
+          <button className="btn" onClick={() => onMore(5)} disabled={drafting}>{drafting ? <><Spinner />Drafting 5 more</> : <><Icon name="spark" size={14} />Draft 5 more</>}</button>
+        </div>
+      </div>
+      <div className="filters" role="group" aria-label="Filter tests">
+        <button aria-pressed={filter === null} onClick={() => setFilter(null)}>All <i>{cases.length}</i></button>
+        {crit > 0 && <button aria-pressed={filter === CRITICAL} onClick={() => setFilter(CRITICAL)}><span className="cdot" />Critical <i>{crit}</i></button>}
+        {tags.map(([t, n]) => <button key={t} aria-pressed={filter === t} onClick={() => setFilter(t)}>{t} <i>{n}</i></button>)}
+      </div>
+      <div className="te">
+        <div className="te-list" role="listbox" aria-label="Tests">
+          {visible.map(([c, i], n) => {
+            const ok = hasAnswer(c, draft.json_output);
+            return (
+              <button key={i} role="option" aria-selected={cur?.[1] === i} className={`trow ${cur?.[1] === i ? "on" : ""}`} onClick={() => setSel(i)}>
+                <span className="tn num">{String(n + 1).padStart(2, "0")}</span>
+                <span className="stack" style={{ gap: 3, minWidth: 0 }}>
+                  <span className="row" style={{ gap: 6, flexWrap: "nowrap" }}><b className="tid">{c.id}</b>{c.critical && <span className="cdot" title="Critical" />}</span>
+                  <span className={`tans mono ${ok ? "" : "bad"}`}>{ok ? `→ ${answerLine(c)}` : "! no right answer yet"}</span>
+                </span>
+              </button>
+            );
+          })}
+          {visible.length === 0 && <p className="small muted" style={{ padding: 16 }}>No tests here.</p>}
+        </div>
+        {cur ? <CaseEditor key={cur[1]} c={cur[0]} json={draft.json_output} inputs={draft.inputs} pos={`${at + 1} of ${visible.length}`}
+          onPrev={at > 0 ? () => step(-1) : undefined} onNext={at < visible.length - 1 ? () => step(1) : undefined}
+          onChange={(c) => update(cur[1], c)} /> : <div className="te-edit muted">Add a test to start.</div>}
+      </div>
+    </section>
   );
 }
 
-function CaseRow({ c, onChange }: { c: DraftCase; onChange: (c: DraftCase | null) => void }) {
+function CaseEditor({ c, json, inputs, pos, onPrev, onNext, onChange }: {
+  c: DraftCase; json: boolean; inputs: string[]; pos: string; onPrev?: () => void; onNext?: () => void; onChange: (c: DraftCase | null) => void;
+}) {
+  const keys = [...new Set([...inputs, ...Object.keys(c.input)])];
   return (
-    <tr>
-      <td className="top">
-        <input aria-label="Test id" className="field" style={{ width: "100%", fontWeight: 500 }} value={c.id} onChange={(e) => onChange({ ...c, id: e.target.value })} />
-        <input aria-label="Tags" className="field small" style={{ width: "100%", marginTop: 6 }} value={c.tags.join(", ")} placeholder="tags"
-          onChange={(e) => onChange({ ...c, tags: e.target.value.split(",").map((t) => t.trim()).filter(Boolean) })} />
-      </td>
-      <td className="top"><JsonCell label={`Input for ${c.id}`} value={c.input} onChange={(v) => onChange({ ...c, input: v })} /></td>
-      <td className="top"><JsonCell label={`Right answer for ${c.id}`} value={c.expect} onChange={(v) => onChange({ ...c, expect: v })} /></td>
-      <td className="top"><textarea aria-label={`Why ${c.id} matters`} className="field" rows={3} style={{ width: "100%", fontFamily: "var(--sans)", fontSize: 13.5 }} value={c.why ?? ""}
-        onChange={(e) => onChange({ ...c, why: e.target.value })} /></td>
-      <td className="top"><input type="checkbox" aria-label={`${c.id} is critical`} checked={c.critical} style={{ width: 18, height: 18, marginTop: 12 }}
-        onChange={(e) => onChange({ ...c, critical: e.target.checked })} /></td>
-      <td className="top"><button className="btn quiet" aria-label={`Remove ${c.id}`} onClick={() => onChange(null)} style={{ marginTop: 2 }}><Icon name="x" size={14} /></button></td>
-    </tr>
+    <div className="te-edit fade">
+      <div className="row between" style={{ flexWrap: "nowrap" }}>
+        <input className="te-id" aria-label="Test name" value={c.id} onChange={(e) => onChange({ ...c, id: e.target.value.replace(/\s+/g, "-") })} />
+        <div className="row" style={{ gap: 4, flexWrap: "nowrap" }}>
+          <span className="small muted num" style={{ marginRight: 6 }}>{pos}</span>
+          <button className="btn quiet icon" disabled={!onPrev} onClick={onPrev} aria-label="Previous test"><Icon name="prev" size={15} /></button>
+          <button className="btn quiet icon" disabled={!onNext} onClick={onNext} aria-label="Next test"><Icon name="chev" size={15} /></button>
+          <button className="btn quiet icon" onClick={() => onChange(null)} aria-label={`Delete ${c.id}`} title="Delete this test"><Icon name="trash" size={15} /></button>
+        </div>
+      </div>
+
+      <div className="row between" style={{ gap: 16 }}>
+        <TagInput tags={c.tags} onChange={(tags) => onChange({ ...c, tags })} />
+        <label className="switch">
+          <input type="checkbox" checked={c.critical} onChange={(e) => onChange({ ...c, critical: e.target.checked })} />
+          <span className="track" aria-hidden="true" /><span>Critical <span className="muted">· one miss rules a model out</span></span>
+        </label>
+      </div>
+
+      <div className="te-sec">
+        <span className="te-h">Input</span>
+        {keys.map((k) => (
+          <label key={k} className="kv">
+            <span className="mono">{`{${k}}`}</span>
+            <textarea className="field" rows={Math.min(8, Math.max(1, Math.ceil((c.input[k] ?? "").length / 70) + (c.input[k] ?? "").split("\n").length - 1))}
+              value={c.input[k] ?? ""} onChange={(e) => onChange({ ...c, input: { ...c.input, [k]: e.target.value } })} />
+          </label>
+        ))}
+      </div>
+
+      <div className="te-sec">
+        <span className="te-h">Right answer</span>
+        <AnswerEditor expect={c.expect} json={json} onChange={(expect) => onChange({ ...c, expect })} />
+      </div>
+
+      <div className="te-sec">
+        <span className="te-h">Why it matters</span>
+        <textarea className="field" rows={2} value={c.why ?? ""} placeholder="What goes wrong in the app if a model gets this one wrong"
+          onChange={(e) => onChange({ ...c, why: e.target.value })} />
+      </div>
+    </div>
   );
 }
+
+function TagInput({ tags, onChange }: { tags: string[]; onChange: (t: string[]) => void }) {
+  const [v, setV] = useState("");
+  const add = () => { const t = v.trim().replace(/,$/, ""); if (t && !tags.includes(t)) onChange([...tags, t]); setV(""); };
+  return (
+    <div className="tags">
+      {tags.map((t) => <span key={t} className="tag">{t}<button aria-label={`Remove tag ${t}`} onClick={() => onChange(tags.filter((x) => x !== t))}><Icon name="x" size={11} /></button></span>)}
+      <input aria-label="Add a tag" placeholder={tags.length ? "+ tag" : "+ add a tag"} value={v} onChange={(e) => setV(e.target.value)} onBlur={add}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === ",") { e.preventDefault(); add(); } else if (e.key === "Backspace" && !v && tags.length) onChange(tags.slice(0, -1)); }} />
+    </div>
+  );
+}
+
+const show = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
+const read = (s: string): unknown => { try { const x = JSON.parse(s); return typeof x === "string" ? s : x; } catch { return s; } };
+
+function AnswerEditor({ expect, json, onChange }: { expect: Record<string, unknown>; json: boolean; onChange: (e: Record<string, unknown>) => void }) {
+  const mode = "contains" in expect ? "contains" : "fields";
+  const rows = Object.entries(expect);
+  const set = (i: number, k: string, v: unknown) => onChange(Object.fromEntries(rows.map((r, j) => (j === i ? [k, v] : r))));
+  return (
+    <div className="stack" style={{ gap: 10 }}>
+      <div className="seg" role="group" aria-label="How the answer is checked">
+        <button aria-pressed={mode === "contains"} onClick={() => mode !== "contains" && onChange({ contains: "" })}>Answer contains</button>
+        <button aria-pressed={mode === "fields"} onClick={() => mode !== "fields" && onChange({})}>JSON fields equal</button>
+      </div>
+      {mode === "contains" ? (
+        <input className="field" aria-label="Text the answer must contain" value={String(expect.contains ?? "")} placeholder="Text the answer must contain"
+          onChange={(e) => onChange({ contains: e.target.value })} />
+      ) : (
+        <div className="stack" style={{ gap: 6 }}>
+          {rows.map(([k, v], i) => (
+            <div key={i} className="frow">
+              <input className="field mono" aria-label="Field" value={k} placeholder="field.path" onChange={(e) => set(i, e.target.value, v)} />
+              <span className="muted">=</span>
+              <input className="field mono" aria-label={`Value of ${k}`} value={show(v)} placeholder="value" onChange={(e) => set(i, k, read(e.target.value))} />
+              <button className="btn quiet icon" aria-label={`Remove ${k}`} onClick={() => onChange(Object.fromEntries(rows.filter((_, j) => j !== i)))}><Icon name="x" size={13} /></button>
+            </div>
+          ))}
+          <button className="btn quiet" style={{ alignSelf: "flex-start" }} onClick={() => onChange({ ...expect, [`field${rows.length ? rows.length + 1 : ""}`]: "" })}>
+            <Icon name="plus" size={13} />Add a field</button>
+          {json && rows.length === 0 && <span className="small muted">With no fields, any valid JSON answer passes.</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Route({ on, onPick, logo, title, tag, text, env, ok, disabled }: {
+  on: boolean; onPick: () => void; logo: string; title: string; tag?: string; text: string; env?: string; ok: boolean; disabled?: boolean;
+}) {
+  return (
+    <button role="radio" aria-checked={on} className={`route ${on ? "on" : ""}`} onClick={onPick} disabled={disabled}>
+      <Logo name={logo} size={34} />
+      <span className="stack" style={{ gap: 4, minWidth: 0 }}>
+        <span className="row" style={{ gap: 8 }}><b>{title}</b>{tag && <span className="badge accent">{tag}</span>}</span>
+        <span className="small muted">{text}</span>
+        {env && <span className={`keypill ${ok ? "ok" : "miss"}`}><Icon name={ok ? "check" : "key"} size={12} /><span className="mono">{env}</span>{ok ? "set" : "not set"}</span>}
+      </span>
+      <span className="route-radio" aria-hidden="true" />
+    </button>
+  );
+}
+

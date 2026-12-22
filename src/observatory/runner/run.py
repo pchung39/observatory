@@ -76,6 +76,7 @@ def _trial_from_events(base: dict, events: list[Event], d: Deployment) -> Trial:
         error_kind=None if ok else classify(events),
         http_status=_status(events),
         output_text=end.data.get("text") if ok else None,
+        finish_reason=end.data.get("finish_reason") if ok else None,
         served_model=end.data.get("served_model"),
         served_provider=end.data.get("served_provider"),
         first_byte_ms=t.first_byte_ms,

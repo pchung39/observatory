@@ -70,6 +70,18 @@ def test_approved_tests_are_saved_as_a_valid_project(repo: Path) -> None:
     assert deps[0]["id"] == "current" and deps[0]["role"] == "incumbent"
 
 
+def test_a_text_answer_check_is_saved_in_the_graders_own_shape(repo: Path) -> None:
+    draft = {"summary": "writes a report", "system": "", "user": "{question}",
+             "inputs": ["question"], "json_output": False, "critical": [],
+             "cases": [{"id": "one", "tags": ["common"], "input": {"question": "q"},
+                        "expect": {"contains": "heater"}, "critical": False}]}
+    current = {"model": "org/frontier", "name": "Frontier", "input_per_mtok": 3.0,
+               "output_per_mtok": 15.0}
+    ws.save_tests(repo, "lookup", draft, current, 500)
+    check = load_project(repo / ".observatory").cases["lookup"].cases[0].expect[0]
+    assert check.type == "contains" and check.value == "heater"
+
+
 def test_assessment_names_a_verdict_per_model_and_keeps_failures(repo: Path) -> None:
     rid = _run(repo)
     a = assess(load_project(repo / ".observatory"), rid)
@@ -92,3 +104,153 @@ def test_the_api_serves_the_scan_and_the_assessment(repo: Path) -> None:
     r = client.get(f"/api/assessment/{rid}", params={"path": str(repo)})
     assert r.status_code == 200 and r.json()["headline"]
     assert client.post("/api/open", json={"source": "/nope"}).status_code == 400
+
+
+def test_the_current_model_list_is_text_models_sorted_by_provider(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    def model(id: str, name: str, out: list[str]) -> dict:
+        return {"id": id, "name": name, "pricing": {"prompt": "0.000002", "completion": "0.00001"},
+                "architecture": {"output_modalities": out}}
+
+    data = [model("z/b", "Zed: Beta", ["text"]), model("g/img", "Google: Image", ["image"]),
+            model("a/a", "Acme: Alpha", ["text"]), model("z/a", "Zed: Alpha", ["text"]),
+            model("x/plain", "plain-name", ["text"])]
+
+    class Reply:
+        def raise_for_status(self) -> None: ...
+        def json(self) -> dict: return {"data": data}
+
+    monkeypatch.setattr(ws.httpx, "get", lambda *a, **k: Reply())
+    got = ws.frontier_models()
+    assert [m["model"] for m in got] == ["a/a", "x/plain", "z/a", "z/b"]
+    assert [m["provider"] for m in got] == ["Acme", "x", "Zed", "Zed"]
+    assert got[2]["name"] == "Alpha" and got[2]["input_per_mtok"] == pytest.approx(2.0)
+
+
+def test_an_answer_cut_off_by_the_token_limit_is_marked_cut_off_not_wrong(repo: Path) -> None:
+    script = repo / ".observatory" / "offline" / "cand-a.yaml"
+    s = yaml.safe_load(script.read_text())
+    s["responses"]["payments-match"] = {"text": '{"deployment_', "finish_reason": "length"}
+    script.write_text(yaml.safe_dump(s))
+    a = assess(load_project(repo / ".observatory"), _run(repo))
+    cell = a["grid"]["cand-a"]["payments-match"]
+    assert cell["kind"] == "cutoff" and "ran out of room" in cell["detail"]
+    assert next(m for m in a["models"] if m["id"] == "cand-a")["cutoff"] == 1
+
+
+def test_a_current_model_failing_its_own_tests_is_flagged(repo: Path) -> None:
+    script = repo / ".observatory" / "offline" / "incumbent.yaml"
+    s = yaml.safe_load(script.read_text())
+    for r in s["responses"].values():
+        r["text"] = "I cannot help with that."
+    script.write_text(yaml.safe_dump(s))
+    a = assess(load_project(repo / ".observatory"), _run(repo))
+    assert a["health"] and "your current model" in a["health"].lower()
+
+
+def test_runs_from_the_app_leave_room_for_models_that_think_first(repo: Path) -> None:
+    plan = ws.estimate(repo, "deployment-lookup", None)["plan"]
+    assert plan["max_output_tokens"] == ws.OUTPUT_CAP >= 4096
+
+
+def test_run_status_grades_answers_as_they_arrive(repo: Path) -> None:
+    rid = _run(repo)
+    s = ws.run_status(repo, rid)
+    kinds = {k for row in s["cells"].values() for k in row.values()}
+    assert kinds <= {"pass", "wrong", "format", "error", "cutoff"} and "pass" in kinds
+    stats = s["stats"]["cand-a"]
+    assert stats["answered"] > 0 and stats["passed"] <= stats["answered"]
+    assert stats["median_ms"] is not None and s["latest"]
+
+
+def test_the_current_model_can_be_called_directly_like_the_app_does(repo: Path) -> None:
+    draft = {"summary": "s", "system": "", "user": "{question}", "inputs": ["question"],
+             "json_output": True, "critical": [],
+             "cases": [{"id": "one", "tags": [], "input": {"question": "q"},
+                        "expect": {"deployment_id": "dep-1"}, "critical": False}]}
+    current = {"model": "anthropic/claude-sonnet-5", "name": "Claude Sonnet 5",
+               "input_per_mtok": 3.0, "output_per_mtok": 15.0,
+               "direct": {"provider": "anthropic", "model": "claude-sonnet-5"}}
+    ws.save_tests(repo, "lookup", draft, current, 500)
+    inc = load_project(repo / ".observatory").incumbent
+    assert inc.provider == "anthropic" and inc.model == "claude-sonnet-5"
+    assert inc.base_url == "https://api.anthropic.com" and inc.api_key_env == "ANTHROPIC_API_KEY"
+
+
+def test_which_keys_are_set_is_reported_without_their_values(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-secret")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    keys = ws.keys()
+    assert keys["ANTHROPIC_API_KEY"] is True and keys["OPENAI_API_KEY"] is False
+    assert "sk-secret" not in str(keys)
+
+
+def test_drafting_asks_for_ten_tests_by_default_and_more_avoid_repeats(repo: Path) -> None:
+    first = ws.draft_preview(repo, "lookup")["messages"][1]["content"]
+    assert "10 tests" in first
+    more = ws.draft_request(repo, "lookup", count=5, avoid=["payments-match"])
+    text = more["messages"][1]["content"]
+    assert "5 tests" in text and "payments-match" in text
+
+
+def test_the_api_reports_keys_as_yes_or_no(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-hidden")
+    r = TestClient(app).get("/api/keys")
+    assert r.status_code == 200 and r.json()["OPENAI_API_KEY"] is True
+    assert "sk-hidden" not in r.text
+
+
+def test_the_assessment_headline_is_short_and_reasons_are_a_list(repo: Path) -> None:
+    a = assess(load_project(repo / ".observatory"), _run(repo))
+    assert len(a["headline"]) <= 70 and "(" not in a["headline"]
+    assert a["subline"]
+    for m in a["models"]:
+        if not m["current"]:
+            assert m["reasons"] and all(r[0].isupper() for r in m["reasons"])
+            assert not any("(s)" in r or "1 tests" in r for r in m["reasons"])
+
+
+def test_the_models_considered_are_summarised_with_plain_reasons() -> None:
+    from observatory.selection.eligibility import Exclusion
+    out = [Exclusion("a/one", None, "t", "context", "too small"),
+           Exclusion("a/one", None, "t2", "price", "no price"),
+           Exclusion("b/two", None, "t", "context", "too small"),
+           Exclusion("c/three", None, "t", "structured_outputs", "no json")]
+    c = ws.considered(out, fit=["d/four", "e/five", "f/six", "g/seven"],
+                      picked=["d/four", "e/five", "f/six"],
+                      names={"a/one": "One", "b/two": "Two", "c/three": "Three",
+                             "d/four": "Four", "e/five": "Five", "f/six": "Six",
+                             "g/seven": "Seven"})
+    assert (c["models"], c["fit"], c["picked"]) == (7, 4, 3)
+    assert c["out"][0] == {"rule": "context", "label": "too small for your inputs",
+                           "count": 2, "examples": ["One", "Two"]}
+    assert c["runners_up"] == ["Seven"]
+
+
+def test_every_lab_with_its_own_api_can_be_called_directly(repo: Path) -> None:
+    draft = {"summary": "s", "system": "", "user": "{question}", "inputs": ["question"],
+             "json_output": True, "critical": [], "sources": ["app/lookup.py:12"],
+             "cases": [{"id": "one", "tags": [], "input": {"question": "q"},
+                        "expect": {"deployment_id": "dep-1"}, "critical": False}]}
+    current = {"model": "google/gemini-3-pro", "name": "Gemini 3 Pro",
+               "input_per_mtok": 2.0, "output_per_mtok": 12.0,
+               "direct": {"provider": "google", "model": "gemini-3-pro"}}
+    ws.save_tests(repo, "lookup", draft, current, 500)
+    inc = load_project(repo / ".observatory").incumbent
+    assert inc.provider == "openai_compat" and inc.model == "gemini-3-pro"
+    assert inc.base_url == "https://generativelanguage.googleapis.com/v1beta/openai"
+    assert inc.api_key_env == "GEMINI_API_KEY"
+    labs = {lab["id"]: lab for lab in ws.labs()}
+    assert {"anthropic", "openai", "google", "deepseek", "mistralai", "x-ai"} <= set(labs)
+    assert set(ws.keys()) >= {lab["key_env"] for lab in labs.values()}
+
+
+def test_the_assessment_says_how_to_switch_to_the_best_model(repo: Path) -> None:
+    p = load_project(repo / ".observatory")
+    a = assess(p, _run(repo))
+    best = next(d for d in p.deployments if d.id == a["best"])
+    s = a["switch"]
+    assert s["model"] == best.model and s["key_env"] == best.api_key_env
+    assert s["base_url"] == best.base_url and s["params"] == best.params
+    assert a["next"] and all(step["title"] and step["action"] for step in a["next"])

@@ -35,7 +35,7 @@ export type Draft = {
   summary: string; system: string; user: string; inputs: string[]; json_output: boolean; critical: string[]; cases: DraftCase[];
 };
 export type Preview = { model: string; destination: string; files: string[]; characters: number; messages: { role: string; content: string }[] };
-export type Frontier = { model: string; name: string; input_per_mtok: number; output_per_mtok: number; context: number | null };
+export type Frontier = { model: string; name: string; provider: string; input_per_mtok: number; output_per_mtok: number; context: number | null };
 
 export type Pick = {
   role: string; model: string; name: string; host: string; precision: string | null; context: number | null;
@@ -46,23 +46,31 @@ export type Pick = {
 export type Candidates = {
   current: { model: string; cost_per_call: number | null; monthly_cost: number | null };
   eligible: number; excluded: Record<string, number>; picks: Pick[]; shortfall: string[]; warnings: string[];
+  considered?: { models: number; fit: number; picked: number; runners_up: string[]; out: { rule: string; label: string; count: number; examples: string[] }[] };
 };
 
 export type Estimate = { requests: number; typical_usd: number; ceiling_usd: number; destinations: string[] };
 export type RunStatus = { run_id: string; planned: number | null; finished: number; done: boolean; error: string | null;
-  cells: Record<string, Record<string, string>>; names: Record<string, string> };
+  cells: Record<string, Record<string, string>>; names: Record<string, string>;
+  stats: Record<string, { answered: number; passed: number; errors: number; cutoff: number; cost: number; median_ms: number | null }>;
+  latest: { model: string; name: string; test: string; kind: string; ms: number | null; excerpt: string }[] };
+export type Keys = Record<string, boolean>;
 
 export type Cell = { kind: string; answer: string | null; detail: string; ms?: number | null; cost?: number | null };
 export type Part = { tag: string; tests: number; current_passed: number; passed: number; broken: string[]; can_move: boolean };
 export type ModelResult = {
-  id: string; name: string; current: boolean; passed: number; total: number; errors: number;
+  id: string; name: string; current: boolean; passed: number; total: number; errors: number; cutoff: number;
   cost_per_call: number | null; monthly_cost: number | null; median_ms: number | null;
   broken?: string[]; fixed?: string[]; critical?: string[]; parts?: Part[]; saving?: number | null;
-  verdict?: "replace" | "partial" | "not_yet"; why?: string; movable?: string[];
+  verdict?: "replace" | "partial" | "not_yet"; why?: string; reasons?: string[]; movable?: string[];
 };
+export type Lab = { id: string; name: string; base_url: string; key_env: string };
+export type Step = { title: string; text: string; action: "copy" | "tests" | "models" | "grid" | "rollout" };
 export type Assessment = {
-  run_id: string; workload: string; description: string; best: string | null; headline: string; caveat: string | null;
-  offline: boolean; raw: string; models: ModelResult[]; grid: Record<string, Record<string, Cell>>;
+  run_id: string; workload: string; description: string; best: string | null; headline: string; subline: string; caveat: string | null;
+  offline: boolean; raw: string; health: string | null; next: Step[];
+  switch: { name: string; model: string; host: string | null; base_url: string | null; key_env: string | null; params: Record<string, unknown>; where: string[]; parts?: string[] } | null;
+  models: ModelResult[]; grid: Record<string, Record<string, Cell>>;
   tests: { id: string; tags: string[]; critical: boolean; input: Record<string, string>; expect: Record<string, unknown>[] }[];
 };
 

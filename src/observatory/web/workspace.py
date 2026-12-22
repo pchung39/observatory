@@ -33,6 +33,7 @@ from observatory.selection.deploy import OPENROUTER_BASE, OPENROUTER_KEY_ENV, de
 from observatory.selection.eligibility import eligible
 from observatory.selection.picks import choose
 from observatory.selection.profile import profile as selection_profile
+from observatory.web import demo
 
 REPOS = Path.home() / ".observatory" / "repos"
 GITHUB = re.compile(r"^(https://github\.com/|git@github\.com:)[\w.-]+/[\w.-]+?(\.git)?/?$")
@@ -44,10 +45,17 @@ class WorkspaceError(Exception):
 
 # 1. open --------------------------------------------------------------------------------------
 
+def obs_dir(root: Path) -> Path:
+    """Where Observatory keeps its files in a project: apart from real ones in demo mode."""
+    return root / (demo.FOLDER if demo.on() else ".observatory")
+
+
 def open_source(source: str) -> Path:
     """A local folder as it is, or a GitHub repo cloned (shallow) once and reused."""
     source = source.strip()
     if GITHUB.match(source):
+        if demo.on():
+            raise WorkspaceError("demo mode never uses the network: open a local folder")
         name = source.rstrip("/").removesuffix(".git").split("/")[-1].split(":")[-1]
         dest = REPOS / name
         if not dest.exists():
@@ -137,7 +145,7 @@ def _snippet(root: Path, rel: str, line: int, before: int = 12, after: int = 18)
 
 def project_state(root: Path) -> dict | None:
     """What is already saved under .observatory/, if anything."""
-    obs = root / ".observatory"
+    obs = obs_dir(root)
     if not (obs / "workloads.yaml").exists():
         return None
     try:
@@ -171,13 +179,57 @@ You get the code around the call and what static analysis found. Return JSON onl
      "critical": false}
   ]
 }
-Write 12 to 20 cases: the common path, edge cases, inputs that tempt a plausible wrong answer,
-missing or ambiguous information, and the mistakes in "critical". Expected answers must follow
-from the input alone. Prefer realistic inputs."""
+Write exactly the number of cases asked for: the common path, edge cases, inputs that tempt a
+plausible wrong answer, missing or ambiguous information, and the mistakes in "critical".
+Expected answers must follow from the input alone. Prefer realistic inputs. A "contains" check
+must name something only a correct answer would include (a specific value, id or conclusion),
+never a generic word such as the name of the format."""
+
+DRAFT_COUNT = 10
+OUTPUT_CAP = 4096  # room for models that reason before answering; 512 cut most of them off
+# Labs whose own API can be called directly, keyed by their OpenRouter id prefix. Anthropic has
+# its own request format; every other lab here accepts OpenAI-style chat completions, so only
+# the address and the key differ. Addresses are from each lab's API docs.
+LABS: dict[str, tuple[str, str, str, str]] = {  # id: (name, adapter, base_url, key env)
+    "anthropic": ("Anthropic", "anthropic", "https://api.anthropic.com", "ANTHROPIC_API_KEY"),
+    "openai": ("OpenAI", "openai_compat", "https://api.openai.com/v1", "OPENAI_API_KEY"),
+    "google": ("Google", "openai_compat",
+               "https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY"),
+    "deepseek": ("DeepSeek", "openai_compat", "https://api.deepseek.com", "DEEPSEEK_API_KEY"),
+    "x-ai": ("xAI", "openai_compat", "https://api.x.ai/v1", "XAI_API_KEY"),
+    "mistralai": ("Mistral", "openai_compat", "https://api.mistral.ai/v1", "MISTRAL_API_KEY"),
+    "moonshotai": ("Moonshot AI", "openai_compat", "https://api.moonshot.ai/v1",
+                   "MOONSHOT_API_KEY"),
+    "z-ai": ("Z.ai", "openai_compat", "https://api.z.ai/api/paas/v4", "ZAI_API_KEY"),
+    "qwen": ("Alibaba Cloud", "openai_compat",
+             "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "DASHSCOPE_API_KEY"),
+    "cohere": ("Cohere", "openai_compat", "https://api.cohere.ai/compatibility/v1",
+               "COHERE_API_KEY"),
+}
+KEY_ENVS = ("OPENROUTER_API_KEY", *dict.fromkeys(lab[3] for lab in LABS.values()))
+
+
+def labs() -> list[dict]:
+    """The labs that can be called directly: names, addresses and key names, never key values."""
+    return [{"id": k, "name": n, "base_url": b, "key_env": e} for k, (n, _, b, e) in LABS.items()]
+
+
+def keys() -> dict[str, bool]:
+    """Which API keys are set in the shell that started Observatory. Never their values."""
+    import os
+    if demo.on():
+        return dict.fromkeys(KEY_ENVS, True)  # nothing is called, so no key is needed
+    return {k: bool(os.environ.get(k)) for k in KEY_ENVS}
 
 
 def draft_preview(root: Path, call_id: str, drafter: str = DRAFTER) -> dict:
     """Exactly what drafting would send, so the user can approve it first."""
+    return draft_request(root, call_id, drafter=drafter)
+
+
+def draft_request(root: Path, call_id: str, count: int = DRAFT_COUNT,
+                  avoid: list[str] | None = None, drafter: str = DRAFTER) -> dict:
+    """The drafting request for `count` tests, steering clear of tests that already exist."""
     scanned = {c["id"]: c for c in scan(root)["calls"]}
     if call_id not in scanned:
         raise WorkspaceError(f"no call with id {call_id}")
@@ -186,8 +238,14 @@ def draft_preview(root: Path, call_id: str, drafter: str = DRAFTER) -> dict:
     code = "\n\n".join(f"# file: {f}\n{(root / f).read_text(errors='replace')[:20000]}"
                        for f in files)
     facts = {"call": c["workload"], "harness": c["harness"]}
-    user = f"Static analysis:\n{json.dumps(facts, indent=1)[:12000]}\n\nCode:\n{code}"
-    return {"model": drafter, "destination": "openrouter.ai", "files": files,
+    ask = f"Write {count} tests."
+    if avoid:
+        ask += (" These tests already exist; cover different situations and do not reuse "
+                f"their ids: {', '.join(avoid)}.")
+    user = (f"{ask}\n\nStatic analysis:\n{json.dumps(facts, indent=1)[:12000]}"
+            f"\n\nCode:\n{code}")
+    return {"model": "made up locally (demo mode)" if demo.on() else drafter,
+            "destination": "nowhere: demo mode" if demo.on() else "openrouter.ai", "files": files,
             "characters": len(DRAFT_SYSTEM) + len(user),
             "messages": [{"role": "system", "content": DRAFT_SYSTEM},
                          {"role": "user", "content": user}]}
@@ -201,8 +259,14 @@ def _key() -> str:
     return key
 
 
-def draft_tests(root: Path, call_id: str, drafter: str = DRAFTER) -> dict:
-    preview = draft_preview(root, call_id, drafter)
+def draft_tests(root: Path, call_id: str, count: int = DRAFT_COUNT,
+                avoid: list[str] | None = None, drafter: str = DRAFTER) -> dict:
+    if demo.on():
+        calls = {c["id"]: c for c in scan(root)["calls"]}
+        if call_id not in calls:
+            raise WorkspaceError(f"no call with id {call_id}")
+        return demo.draft(calls[call_id], count, avoid or [])
+    preview = draft_request(root, call_id, count, avoid, drafter)
     r = httpx.post(f"{OPENROUTER_BASE}/chat/completions", timeout=180,
                    headers={"authorization": f"Bearer {_key()}"},
                    json={"model": drafter, "messages": preview["messages"],
@@ -218,7 +282,7 @@ def draft_tests(root: Path, call_id: str, drafter: str = DRAFTER) -> dict:
 
 def _checks(expect: dict, json_output: bool) -> list[dict]:
     if "contains" in expect:
-        return [{"type": "contains", "text": str(expect["contains"])}]
+        return [{"type": "contains", "value": str(expect["contains"])}]
     checks: list[dict] = [{"type": "json_object"}] if json_output else []
     checks += [{"type": "field_equals", "field": k, "value": v} for k, v in expect.items()]
     return checks or [{"type": "json_object"}]
@@ -228,7 +292,7 @@ def save_tests(root: Path, workload_id: str, draft: dict, current: dict,
                calls_per_day: int | None) -> dict:
     """Write the approved tests and the current model under .observatory/. The user approved
     each case in the app, so they are saved as confirmed."""
-    obs = root / ".observatory"
+    obs = obs_dir(root)
     (obs / "cases").mkdir(parents=True, exist_ok=True)
     workload = {"id": workload_id, "description": draft.get("summary", workload_id),
                 "task_type": "extraction", "sources": draft.get("sources", []),
@@ -245,13 +309,20 @@ def save_tests(root: Path, workload_id: str, draft: dict, current: dict,
               "expect": _checks(c["expect"], bool(draft.get("json_output"))),
               "confirmed": True} for c in draft["cases"]]
     deployments = _deployments(obs)
+    route = (OPENROUTER_BASE, OPENROUTER_KEY_ENV, "openai_compat", current["model"])
+    direct = current.get("direct")
+    if direct and direct.get("provider") in LABS:  # the lab's own API, as the app calls it
+        _, kind, base, env = LABS[direct["provider"]]
+        route = (base, env, kind, direct["model"])
     incumbent = {"id": "current", "name": current["name"], "role": "incumbent",
-                 "provider": "openai_compat", "model": current["model"],
-                 "base_url": OPENROUTER_BASE, "api_key_env": OPENROUTER_KEY_ENV,
+                 "provider": route[2], "model": route[3],
+                 "base_url": route[0], "api_key_env": route[1],
                  "price": {"input_per_mtok": current["input_per_mtok"],
                            "output_per_mtok": current["output_per_mtok"],
                            "source": "openrouter.ai/api/v1/models",
                            "as_of": date.today().isoformat()}}
+    if demo.on():
+        incumbent = demo.incumbent(current)
     deployments = [incumbent] + [d for d in deployments if d["role"] != "incumbent"]
     others = []
     if (obs / "workloads.yaml").exists():
@@ -264,6 +335,8 @@ def save_tests(root: Path, workload_id: str, draft: dict, current: dict,
     (obs / "cases" / f"{workload_id}.yaml").write_text(yaml.safe_dump(
         {"version": 1, "workload": workload_id, "cases": cases}, sort_keys=False, width=100))
     load_project(obs)  # refuse to leave invalid files: raises with the reason
+    if demo.on():
+        demo.write_scripts(obs)
     return project_state(root) or {}
 
 
@@ -275,26 +348,36 @@ def _deployments(obs: Path) -> list[dict]:
 
 
 def frontier_models() -> list[dict]:
-    """Every model OpenRouter lists, with prices, for choosing the current model."""
+    """Every text model OpenRouter lists, with prices, sorted by provider then name."""
+    if demo.on():
+        return demo.frontier()
     r = httpx.get(f"{OPENROUTER_BASE}/models", timeout=30)
     r.raise_for_status()
     out = []
     for m in r.json()["data"]:
+        if "text" not in ((m.get("architecture") or {}).get("output_modalities") or ["text"]):
+            continue  # image and audio generators cannot be the current model of a text job
         p = m.get("pricing") or {}
         try:
             i, o = float(p.get("prompt") or 0) * 1e6, float(p.get("completion") or 0) * 1e6
         except ValueError:
             continue
-        out.append({"model": m["id"], "name": m.get("name", m["id"]), "input_per_mtok": i,
+        full = m.get("name", m["id"])
+        provider, _, name = full.partition(": ")
+        if not name:  # no "Provider: " prefix; fall back to the id's organisation
+            provider, name = m["id"].split("/")[0], full
+        out.append({"model": m["id"], "name": name, "provider": provider, "input_per_mtok": i,
                     "output_per_mtok": o, "context": m.get("context_length")})
-    return out
+    return sorted(out, key=lambda m: (m["provider"].lower(), m["name"].lower()))
 
 
 # 4. models ------------------------------------------------------------------------------------
 
 def candidates(root: Path, workload_id: str, refresh: bool = False) -> dict:
     """Three open-weight picks from the catalog, with why, evidence and risks."""
-    obs = root / ".observatory"
+    if demo.on():
+        return demo.candidates(obs_dir(root), workload_id)
+    obs = obs_dir(root)
     snap = obs / "catalog" / "snapshot.json"
     now = datetime.now(UTC)
     cat = None if refresh else load_snapshot(snap)
@@ -307,8 +390,8 @@ def candidates(root: Path, workload_id: str, refresh: bool = False) -> dict:
     p = load_project(obs)
     prof = selection_profile(p, workload_id)
     licenses = load_licenses()
-    elig = eligible(resolve(cat, load_patches(obs / "catalog")), prof,
-                    p.workload(workload_id).constraints, licenses, now=now)
+    resolved = resolve(cat, load_patches(obs / "catalog"))
+    elig = eligible(resolved, prof, p.workload(workload_id).constraints, licenses, now=now)
     sel = choose(elig, prof, licenses=licenses)
     picks = []
     for pick in sel.picks:
@@ -326,17 +409,58 @@ def candidates(root: Path, workload_id: str, refresh: bool = False) -> dict:
     return {"current": {"model": prof.incumbent_model, "cost_per_call":
                         prof.incumbent_cost_per_call, "monthly_cost": prof.monthly_cost},
             "eligible": len(elig.eligible), "excluded": elig.by_rule(), "picks": picks,
-            "shortfall": sel.shortfall, "warnings": warnings + staleness(cat, now)}
+            "shortfall": sel.shortfall, "warnings": warnings + staleness(cat, now),
+            "considered": considered(
+                elig.excluded, [c.model.id for c in elig.eligible],
+                [pk.model.id for pk in sel.picks],
+                {m.id: m.name for m in resolved.catalog.models})}
+
+
+RULE_LABELS = {
+    "variant": "a preview or free route", "service_tier": "a limited service tier",
+    "provider": "a host you excluded", "status": "not available right now",
+    "uptime": "unreliable uptime", "license": "license does not allow it",
+    "gated": "download needs approval", "expiring": "being retired soon",
+    "region": "not in your region", "precision": "too heavily compressed",
+    "structured_outputs": "cannot guarantee JSON", "tools": "cannot use tools",
+    "context": "too small for your inputs", "max_output": "answers too short",
+    "reasoning": "lacks the reasoning this job needs", "price": "no published price",
+    "price_ceiling": "over your price limit", "cost_vs_current": "not cheaper than now",
+}
+
+
+def considered(excluded: list, fit: list[str], picked: list[str],
+               names: dict[str, str]) -> dict:
+    """How the three picks were reached: every model looked at, the ones that fit, and why
+    the rest were ruled out (a model is out when none of its hosts passed; its reason is the
+    rule most of its hosts failed)."""
+    fit_set = set(fit)
+    rules_by_model: dict[str, list[str]] = {}
+    for x in excluded:
+        if x.model_id not in fit_set:
+            rules_by_model.setdefault(x.model_id, []).append(x.rule)
+    groups: dict[str, list[str]] = {}
+    for model_id, rules in rules_by_model.items():
+        rule = max(dict.fromkeys(rules), key=rules.count)
+        groups.setdefault(rule, []).append(names.get(model_id, model_id))
+    out = sorted(({"rule": r, "label": RULE_LABELS.get(r, r.replace("_", " ")),
+                   "count": len(ms), "examples": sorted(ms)[:3]} for r, ms in groups.items()),
+                 key=lambda g: -g["count"])
+    runners = [names.get(m, m) for m in dict.fromkeys(fit) if m not in set(picked)]
+    return {"models": len(fit_set) + len(rules_by_model), "fit": len(fit_set),
+            "picked": len(picked), "out": out, "runners_up": runners[:8]}
 
 
 def use_models(root: Path, chosen: list[dict]) -> dict:
     """Replace the candidate deployments with the chosen ones."""
-    obs = root / ".observatory"
+    obs = obs_dir(root)
     keep = [d for d in _deployments(obs) if d["role"] == "incumbent"]
     (obs / "deployments.yaml").write_text(yaml.safe_dump(
         {"version": 1, "deployments": keep + [d | {"role": "candidate"} for d in chosen]},
         sort_keys=False, width=100))
     load_project(obs)
+    if demo.on():
+        demo.write_scripts(obs)
     return project_state(root) or {}
 
 
@@ -346,22 +470,26 @@ _RUNNING: dict[str, dict[str, Any]] = {}
 
 
 def estimate(root: Path, workload_id: str, budget_usd: float | None) -> dict:
-    p = load_project(root / ".observatory")
-    plan = build_plan(p, workload_id, split="dev", budget_usd=budget_usd)
+    p = load_project(obs_dir(root))
+    plan = build_plan(p, workload_id, split="dev", budget_usd=budget_usd,
+                      max_output_tokens=OUTPUT_CAP)
     return {"plan": json.loads(plan.model_dump_json()), "requests": plan.requests,
             "typical_usd": plan.typical_usd, "ceiling_usd": plan.ceiling_usd,
             "destinations": sorted({d.destination for d in plan.deployments})}
 
 
 def start_run(root: Path, workload_id: str, budget_usd: float) -> str:
-    p = load_project(root / ".observatory")
-    plan = build_plan(p, workload_id, split="dev", budget_usd=budget_usd)
+    if demo.on():
+        demo.write_scripts(obs_dir(root))  # answers for the tests as they are now
+    p = load_project(obs_dir(root))
+    plan = build_plan(p, workload_id, split="dev", budget_usd=budget_usd,
+                      max_output_tokens=OUTPUT_CAP)
     rid = new_run_id()
     _RUNNING[rid] = {"planned": plan.requests, "error": None, "done": False}
 
     def work() -> None:
         try:
-            run_plan(p, plan, run_id=rid)
+            run_plan(p, plan, run_id=rid, provider_factory=demo.paced if demo.on() else None)
         except Exception as e:  # noqa: BLE001 - reported to the app
             _RUNNING[rid]["error"] = str(e)
         _RUNNING[rid]["done"] = True
@@ -372,17 +500,51 @@ def start_run(root: Path, workload_id: str, budget_usd: float) -> str:
 
 def run_status(root: Path, run_id: str) -> dict:
     state = _RUNNING.get(run_id, {"planned": None, "error": None, "done": True})
-    store = Store(root / ".observatory" / "runs" / "observatory.db")
+    store = Store(obs_dir(root) / "runs" / "observatory.db")
     try:
         trials = store.trials(run_id)
     finally:
         store.close()
-    cells: dict[str, dict[str, str]] = {}
-    for t in trials:
-        if t.status != "sent":
-            cells.setdefault(t.deployment_id, {})[t.case_id] = t.status
-    p = load_project(root / ".observatory")
+    p = load_project(obs_dir(root))
     names = {d.id: d.display_name for d in p.deployments}
-    return {"run_id": run_id, "planned": state["planned"],
-            "finished": sum(len(v) for v in cells.values()), "cells": cells, "names": names,
+    last: dict[tuple[str, str], Any] = {}
+    for t in trials:  # retries: the latest attempt for each model and test stands
+        if t.status != "sent":
+            last.pop((t.deployment_id, t.case_id), None)
+            last[(t.deployment_id, t.case_id)] = t
+    done = list(last.values())
+    graded = _graded(p, run_id) if done else {}
+    cells: dict[str, dict[str, str]] = {}
+    stats: dict[str, dict] = {}
+    for t in done:
+        kind = graded.get(t.deployment_id, {}).get(t.case_id) or (
+            "error" if t.status == "error" else "wrong")
+        cells.setdefault(t.deployment_id, {})[t.case_id] = kind
+        s = stats.setdefault(t.deployment_id, {"answered": 0, "passed": 0, "errors": 0,
+                                               "cutoff": 0, "cost": 0.0, "times": []})
+        s["answered"] += 1
+        s["passed"] += kind == "pass"
+        s["errors"] += kind == "error"
+        s["cutoff"] += kind == "cutoff"
+        s["cost"] += t.cost_usd or 0.0
+        if t.total_ms is not None:
+            s["times"].append(t.total_ms)
+    for s in stats.values():
+        times = sorted(s.pop("times"))
+        s["median_ms"] = times[len(times) // 2] if times else None
+    latest = [{"model": t.deployment_id, "name": names.get(t.deployment_id, t.deployment_id),
+               "test": t.case_id, "kind": cells[t.deployment_id][t.case_id], "ms": t.total_ms,
+               "excerpt": (t.output_text or t.error or "")[:220]} for t in done[-6:]][::-1]
+    return {"run_id": run_id, "planned": state["planned"], "finished": len(done),
+            "cells": cells, "stats": stats, "latest": latest, "names": names,
             "done": state["done"], "error": state["error"]}
+
+
+def _graded(p: Any, run_id: str) -> dict[str, dict[str, str]]:
+    """Grade what has arrived so far, with the same fixed rules as the final assessment."""
+    from observatory.web.assess import assess
+    try:
+        grid = assess(p, run_id)["grid"]
+    except Exception:  # noqa: BLE001 - a partial run may not grade yet; show ok/error instead
+        return {}
+    return {d: {c: v["kind"] for c, v in row.items()} for d, row in grid.items()}

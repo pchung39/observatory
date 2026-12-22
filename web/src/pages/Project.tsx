@@ -41,21 +41,27 @@ export default function Project({ scan, onScan, onChoose, onSaved }: Props) {
 
   if (!scan) {
     return (
-      <>
-        <Bar crumb={<b>New project</b>} />
-        <div className="content" style={{ gap: 56, paddingTop: 64 }}>
-          <section className="stack" style={{ gap: 24 }}>
-            <LogoMark size={34} />
-            <h1 className="hero" style={{ maxWidth: 780 }}>Can an open-weight model do your frontier model's job?</h1>
-            <p className="lede">Point Observatory at your app. It finds every AI call, tests cheaper open-weight models on the exact job each
-              one does, and tells you what you can switch.</p>
-            {box}
-          </section>
-          <ol className="how" aria-label="How it works">
-            {HOW.map(([k, v], i) => <li key={k}><span className="mono faint">0{i + 1}</span><h3>{k}</h3><span className="small muted">{v}</span></li>)}
-          </ol>
-        </div>
-      </>
+      <div className="landing">
+        <div className="land-bg" aria-hidden="true" />
+        <section className="land-hero">
+          <span className="land-logo"><LogoMark size={46} alive /></span>
+          <span className="eyebrow"><span className="pulse" />Open-weight model testing, on your machine</span>
+          <h1 className="hero">Can an open model do your <span className="hl">frontier model's</span> job?</h1>
+          <p className="lede">Point Observatory at your app. It finds every AI call, tests cheaper open models on the exact job each one does,
+            and tells you plainly what you can switch.</p>
+          <div style={{ width: "100%", maxWidth: 680 }}>{box}</div>
+          <div className="trust">
+            <span><Icon name="lock" size={14} />Runs locally</span>
+            <span><Icon name="eye" size={14} />Shows you everything before it is sent</span>
+            <span><Icon name="rule" size={14} />Graded by fixed rules, not by AI</span>
+          </div>
+        </section>
+        <ol className="land-steps" aria-label="How it works">
+          {HOW.map(([k, v], i) => (
+            <li key={k}><span className="node-n">{i + 1}</span><h3>{k}</h3><span className="small muted">{v}</span></li>
+          ))}
+        </ol>
+      </div>
     );
   }
 
