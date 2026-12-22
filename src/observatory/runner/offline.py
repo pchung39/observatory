@@ -26,6 +26,7 @@ class OfflineResponse(BaseModel):
 
     text: str | None = None
     error: ErrorKind | None = None
+    finish_reason: str | None = None  # e.g. "length": the answer hit max_tokens
     input_tokens: int | None = None
     output_tokens: int | None = None
     first_byte_ms: float = 50
@@ -99,4 +100,4 @@ class OfflineProvider:
         if r.input_tokens is not None or r.output_tokens is not None:
             yield Event("usage", at(r.total_ms),
                         {"input_tokens": r.input_tokens, "output_tokens": r.output_tokens})
-        yield Event("done", at(r.total_ms), {"text": r.text})
+        yield Event("done", at(r.total_ms), {"text": r.text, "finish_reason": r.finish_reason})

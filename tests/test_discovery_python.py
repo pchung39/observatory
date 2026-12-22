@@ -279,3 +279,73 @@ def test_a_repo_with_only_example_calls_says_so(tmp_path: Path) -> None:
     assert inv.workloads == [] and len(inv.other_calls) == 1
     assert any("No production model calls" in n and "1 call in tests, mocks or examples" in n
                for n in inv.notes)
+
+
+# --- wrapped clients (tracing, instructor) and one name reused per function ------------------
+
+WRAPPED = '''
+def run(provider, user):
+    if provider == "anthropic":
+        return _anthropic(user)
+    return _openai(user)
+
+
+def _openai(user):
+    from openai import OpenAI
+    from agent.tracing import wrap_openai_client
+    client = wrap_openai_client(OpenAI())
+    resp = client.chat.completions.create(model="gpt-4.1",
+                                          messages=[{"role": "user", "content": user}])
+    return resp.choices[0].message.content
+
+
+def _anthropic(user):
+    import anthropic
+    from agent.tracing import wrap_anthropic_client
+    client = wrap_anthropic_client(anthropic.Anthropic())
+    resp = client.messages.create(model="claude-sonnet-5", max_tokens=100,
+                                  messages=[{"role": "user", "content": user}])
+    return resp.content[0].text
+'''
+
+
+def test_a_client_wrapped_for_tracing_is_still_the_sdk_client(tmp_path: Path) -> None:
+    repo = make(tmp_path / "r", {"agent/llm.py": WRAPPED, "agent/tracing.py": "def x(): pass\n"})
+    inv = discover(repo)
+    assert not inv.possible
+    by_api = {w.call.api: w.call for w in inv.workloads}
+    assert by_api["chat.completions.create"].provider.value == "OpenAI"
+    assert by_api["messages.create"].provider.value == "Anthropic"
+
+
+def test_each_function_uses_its_own_client(tmp_path: Path) -> None:
+    repo = make(tmp_path / "r", {"agent/llm.py": WRAPPED})
+    calls = {w.call.api: w.call for w in discover(repo).workloads}
+    assert calls["chat.completions.create"].provider.cite == ["agent/llm.py:11"]
+    assert calls["messages.create"].provider.cite == ["agent/llm.py:20"]
+
+
+DEFAULTED = '''
+import os
+from openai import OpenAI
+
+DEFAULT_MODELS = {"anthropic": "claude-sonnet-5", "openai": "gpt-4.1"}
+
+
+def run(provider="openai", model=None):
+    model = model or os.environ.get("ORBIT_MODEL") or DEFAULT_MODELS[provider]
+    return _loop(model)
+
+
+def _loop(model):
+    client = OpenAI()
+    return client.chat.completions.create(model=model, messages=[{"role": "user", "content": "hi"}])
+'''
+
+
+def test_a_model_chosen_by_an_or_chain_names_its_defaults_and_overrides(tmp_path: Path) -> None:
+    repo = make(tmp_path / "r", {"app/llm.py": DEFAULTED})
+    model = discover(repo).workloads[0].call.model
+    assert model.status == "inferred"
+    assert "gpt-4.1" in model.value and "claude-sonnet-5" in model.value
+    assert "ORBIT_MODEL" in (model.note or "")

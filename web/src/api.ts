@@ -1,0 +1,93 @@
+// Calls to the local FastAPI server. Every error comes back as { detail } and is thrown as text.
+
+export async function api<T>(path: string, body?: unknown): Promise<T> {
+  const r = await fetch(path, body === undefined ? undefined : {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await r.json().catch(() => ({ detail: r.statusText }));
+  if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail));
+  return data as T;
+}
+
+export const q = (params: Record<string, string | number | boolean>) =>
+  new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString();
+
+export type Fact = { value: string; status: "observed" | "inferred" | "unknown"; cite: string[]; note?: string | null };
+export type CallSite = {
+  path: string; line: number; function: string | null; provider: Fact; api: string; model: Fact; prompt: Fact;
+  inputs: Fact; response_format: Fact; downstream: Fact; validation: Fact; retries: Fact; side_effects: Fact;
+};
+export type Workload = { name: string; entry: string; path: string; line: number; call: CallSite; via: string[] };
+export type Harness = {
+  upstream: Fact; schema: Fact; null_handling: Fact; on_bad_output: Fact; fallback: Fact; retries: Fact;
+  side_effects: Fact; unknowns: string[]; callers: { path: string; line: number; function: string | null; uses: Fact }[];
+};
+export type AppRequest = {
+  copied: boolean; fill_system: boolean; prefill: string | null; settings: Record<string, unknown>; max_tokens: number | null;
+  parsing: { code_fence: boolean; prepend: string }; files: string[]; not_copied: string[];
+};
+export type Call = { id: string; agent: string | null; unsupported: string | null; workload: Workload; harness: Harness | null; snippet: { path: string; start: number; focus: number; lines: string[] } };
+export type Scan = {
+  root: string; files_read: number; calls: Call[]; other_calls: CallSite[]; possible: { path: string; line: number; why: string }[];
+  notes: string[]; project: { workloads?: { id: string }[]; cases?: Record<string, unknown[]>; error?: string } | null;
+};
+
+export type DraftCase = { id: string; tags: string[]; why?: string; input: Record<string, string>; expect: Record<string, unknown>; critical: boolean };
+export type Draft = {
+  summary: string; system: string; user: string; inputs: string[]; json_output: boolean; critical: string[]; cases: DraftCase[];
+  request: AppRequest;
+};
+export type Preview = { model: string; destination: string; files: string[]; characters: number; messages: { role: string; content: string }[] };
+export type Frontier = { model: string; name: string; provider: string; input_per_mtok: number; output_per_mtok: number; context: number | null };
+
+export type Pick = {
+  role: string; model: string; name: string; host: string; precision: string | null; context: number | null;
+  input_per_mtok: number; output_per_mtok: number; monthly_cost: number | null; monthly_savings: number | null;
+  hypothesis: string; reasons: string[]; risks: string[]; evidence: { tier: string; label: string; value: string }[];
+  deployment: Record<string, unknown>;
+};
+export type Candidates = {
+  current: { model: string; cost_per_call: number | null; monthly_cost: number | null };
+  eligible: number; excluded: Record<string, number>; picks: Pick[]; shortfall: string[]; warnings: string[];
+  considered?: { models: number; fit: number; picked: number; runners_up: string[]; out: { rule: string; label: string; count: number; examples: string[] }[] };
+};
+
+export type Estimate = { requests: number; typical_usd: number; ceiling_usd: number; destinations: string[] };
+export type RunStatus = { run_id: string; planned: number | null; finished: number; done: boolean; error: string | null;
+  cells: Record<string, Record<string, string>>; names: Record<string, string>;
+  stats: Record<string, { answered: number; passed: number; errors: number; cutoff: number; cost: number; median_ms: number | null }>;
+  latest: { model: string; name: string; test: string; kind: string; ms: number | null; excerpt: string }[] };
+export type Keys = Record<string, boolean>;
+
+export type Cell = { kind: string; answer: string | null; detail: string; ms?: number | null; cost?: number | null };
+export type ModelResult = {
+  id: string; name: string; current: boolean; passed: number; total: number; errors: number; cutoff: number;
+  cost_per_call: number | null; monthly_cost: number | null; median_ms: number | null;
+  broken?: string[]; fixed?: string[]; critical?: string[]; saving?: number | null;
+  verdict?: "replace" | "close" | "not_yet" | "unclear"; why?: string; reasons?: string[]; cap?: number | null;
+};
+export type Lab = { id: string; name: string; base_url: string; key_env: string };
+export type Step = { title: string; text: string; action: "copy" | "tests" | "models" | "grid" };
+export type Assessment = {
+  run_id: string; workload: string; description: string; best: string | null; headline: string; subline: string; calls_per_month?: number | null;
+  offline: boolean; raw: string; health: string | null; fidelity: string | null; next: Step[];
+  switch: { name: string; model: string; host: string | null; base_url: string | null; key_env: string | null; params: Record<string, unknown>; where: string[] } | null;
+  models: ModelResult[]; grid: Record<string, Record<string, Cell>>;
+  tests: { id: string; tags: string[]; critical: boolean; input: Record<string, string>; expect: Record<string, unknown>[] }[];
+};
+
+export const usd = (n: number | null | undefined, digits = 2) =>
+  n == null ? "—" : n < 0.01 && n > 0 ? `$${n.toPrecision(2)}` : `$${n.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+/** A change as words. Never "100% less" for something that still costs money. */
+export const share = (x: number) => { const p = Math.round(Math.abs(x) * 100); return x < 0 && x > -1 && p === 100 ? "over 99%" : `${p}%`; };
+/** How many times cheaper or faster. "98% less" and "99% less" look alike; 45x and 200x do not. */
+export const times = (mine: number | null, yours: number | null, better: string, worse: string): { text: string; tone: "good" | "bad" | "same" } | null => {
+  if (mine == null || !yours) return null;
+  if (mine === 0) return { text: "free", tone: "good" };
+  const r = yours / mine, n = r > 1 ? r : 1 / r;
+  if (n < 1.05) return { text: "about the same", tone: "same" };
+  return { text: `${n >= 10 ? Math.round(n) : n.toFixed(1)}× ${r > 1 ? better : worse}`, tone: r > 1 ? "good" : "bad" };
+};
+export const secs = (ms: number | null | undefined) => (ms == null ? "—" : `${(ms / 1000).toFixed(1)} s`);

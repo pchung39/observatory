@@ -21,6 +21,7 @@ class Trial(BaseModel):
     error_kind: str | None = None
     http_status: int | None = None
     output_text: str | None = None  # the full answer text; None when the attempt failed
+    finish_reason: str | None = None  # why the answer ended: stop, length (hit max_tokens), ...
     served_model: str | None = None  # what the server says it ran; None if not reported
     served_provider: str | None = None  # e.g. the host OpenRouter routed to
     input_hash: str | None = None  # sha256 of the rendered request
@@ -60,7 +61,7 @@ class Run(BaseModel):
     observatory_version: str
     plan_id: str | None = None
     status: Literal["running", "done", "paused_budget", "interrupted", "uncertain"] = "running"
-    kind: Literal["screen", "probe", "verify", "investigate"] = "screen"
+    kind: Literal["screen", "probe", "verify", "investigate"] = "screen"  # older runs
     repeats: int = 1
     max_output_tokens: int = 512
     budget_usd: float | None = None

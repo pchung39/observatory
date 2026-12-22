@@ -4,10 +4,8 @@ from pathlib import Path
 
 import httpx
 import pytest
-from typer.testing import CliRunner
 
 from observatory.catalog.sync import diff, load_snapshot, sync, write_snapshot
-from observatory.cli import app
 
 FIX = Path(__file__).parent / "fixtures" / "catalog"
 AT = datetime(2026, 12, 20, tzinfo=UTC)
@@ -111,19 +109,6 @@ def test_snapshot_round_trips(tmp_path: Path) -> None:
     write_snapshot(cat, path)
     assert load_snapshot(path) == cat
     assert load_snapshot(tmp_path / "missing.json") is None
-
-
-def test_cli_sync_writes_only_after_approval(tmp_path: Path, monkeypatch) -> None:
-    (tmp_path / ".observatory").mkdir()
-    client, _ = routes()
-    monkeypatch.setattr("observatory.cli.catalog_client", lambda: client)
-    runner = CliRunner()
-    r = runner.invoke(app, ["catalog", "sync", "--project", str(tmp_path)], input="n\n")
-    assert r.exit_code == 1 and "2 models added" in r.output
-    snapshot = tmp_path / ".observatory" / "catalog" / "snapshot.json"
-    assert not snapshot.exists()
-    r = runner.invoke(app, ["catalog", "sync", "--project", str(tmp_path), "--yes"])
-    assert r.exit_code == 0 and snapshot.exists()
 
 
 def test_renamed_hugging_face_repos_are_followed() -> None:

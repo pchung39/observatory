@@ -1,0 +1,615 @@
+"""What the local app does for each step, on a project folder. The API layer only calls these.
+
+1. open: a local folder, or a GitHub URL cloned to ~/.observatory/repos
+2. scan: deterministic discovery of model calls and the harness around each one
+3. tests: drafted by a model through OpenRouter (after the user approves what is sent), then
+   edited and approved by the user, saved under <project>/.observatory/
+4. models: three open-weight picks from the live catalog, plus the current model
+5. run and assess: every approved test on every model, graded by fixed rules
+"""
+
+import ast
+import json
+import re
+import subprocess
+import threading
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+import httpx
+import yaml
+
+from observatory.catalog.merge import load_licenses, load_patches, resolve, staleness
+from observatory.catalog.sync import catalog_client, load_snapshot, sync, write_snapshot
+from observatory.contracts import load_project
+from observatory.discovery import discover
+from observatory.discovery.harness import build
+from observatory.discovery.request import Request, read_request
+from observatory.discovery.scan import frames, generic_wrapper
+from observatory.discovery.scan import scan as raw_scan
+from observatory.plan import build_plan
+from observatory.runner.run import new_run_id, run_plan
+from observatory.runner.store import Store
+from observatory.selection.deploy import OPENROUTER_BASE, OPENROUTER_KEY_ENV, deployment_for
+from observatory.selection.eligibility import eligible
+from observatory.selection.picks import choose
+from observatory.selection.profile import profile as selection_profile
+from observatory.web import demo
+
+REPOS = Path.home() / ".observatory" / "repos"
+GITHUB = re.compile(r"^(https://github\.com/|git@github\.com:)[\w.-]+/[\w.-]+?(\.git)?/?$")
+
+
+class WorkspaceError(Exception):
+    pass
+
+
+# 1. open --------------------------------------------------------------------------------------
+
+def obs_dir(root: Path) -> Path:
+    """Where Observatory keeps its files in a project: apart from real ones in demo mode."""
+    return root / (demo.FOLDER if demo.on() else ".observatory")
+
+
+def open_source(source: str) -> Path:
+    """A local folder as it is, or a GitHub repo cloned (shallow) once and reused."""
+    source = source.strip()
+    if GITHUB.match(source):
+        if demo.on():
+            raise WorkspaceError("demo mode never uses the network: open a local folder")
+        name = source.rstrip("/").removesuffix(".git").split("/")[-1].split(":")[-1]
+        dest = REPOS / name
+        if not dest.exists():
+            REPOS.mkdir(parents=True, exist_ok=True)
+            r = subprocess.run(["git", "clone", "--depth", "1", source, str(dest)],
+                               capture_output=True, text=True, timeout=300)
+            if r.returncode != 0:
+                raise WorkspaceError(f"git clone failed: {r.stderr.strip()[-300:]}")
+        return dest
+    path = Path(source).expanduser().resolve()
+    if not path.is_dir():
+        raise WorkspaceError(f"not a folder: {path}")
+    return path
+
+
+# 2. scan --------------------------------------------------------------------------------------
+
+def _where(w) -> tuple:
+    """What tells two calls apart: entries can share a name, and callers can share a wrapper."""
+    return (w.path, w.line, w.entry, w.call.path, w.call.line, tuple(w.call.prompt.cite))
+
+
+def _harnesses(root: Path) -> dict[tuple, dict]:
+    """What surrounds every call: its harness, where the app asks for it, and its tools."""
+    s = raw_scan(root)
+    out = {}
+    for e in s.entries:
+        w, site = e.workload, None
+        if len(e.chain) > 1 and generic_wrapper(e.found, e.found.func):
+            site = (e.chain[0][0].path, e.chain[1][2].lineno)  # the prompt is there
+        out[_where(w)] = {"harness": build(s, e).model_dump(by_alias=True),
+                          "site": site or (w.call.path, w.call.line),
+                          "request": read_request(e.found.call, frames(e.chain), s.modules,
+                                                  s.root).model_dump(),
+                          "tools": any(kw.arg in ("tools", "functions")
+                                       for kw in e.found.call.keywords)}
+    if s.ts is not None:
+        from observatory.discovery import harness_ts
+        for e in s.ts.entries:
+            w = e.workload
+            out[_where(w)] = {"harness": harness_ts.build(
+                str(s.root), s.ts, e).model_dump(by_alias=True),
+                "site": (w.call.path, w.call.line), "tools": False,
+                "request": _unread("prompts in TypeScript and JavaScript")}
+    return out
+
+
+def _unread(what: str) -> dict:
+    return Request(copied=False, not_copied=[f"the prompt: Observatory cannot copy {what} yet"]
+                   ).model_dump()
+
+
+def _call_ids(workloads: list) -> list[str]:
+    """A short id per call, unique in the repo: the entry name, then its provider or line."""
+    ids = []
+    for w in workloads:
+        same = [x for x in workloads if x.name == w.name]
+        if len(same) == 1:
+            ids.append(w.name)
+            continue
+        provider = re.sub(r"[^a-z0-9]+", "-", w.call.provider.value.lower()).strip("-")
+        clash = [x for x in same if x.call.provider.value == w.call.provider.value]
+        ids.append(f"{w.name}-{provider}" if len(clash) == 1 else f"{w.name}-{w.call.line}")
+    return ids
+
+
+def _agent_loop(root: Path, w) -> str | None:
+    """Why a call looks like a multi-turn agent loop with tools, if it does."""
+    text = w.call.response_format.value + " " + w.call.prompt.value
+    if "tools=" not in text and "tools" not in w.call.response_format.value:
+        return None
+    try:
+        tree = ast.parse((root / w.call.path).read_text(errors="replace"))
+    except SyntaxError:
+        return "it passes tools to the model"
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.For, ast.While)) and any(
+                getattr(n, "lineno", 0) == w.call.line for n in ast.walk(node)):
+            return (f"it passes tools and calls the model inside a loop "
+                    f"({w.call.path}:{node.lineno}), so one test checks one step, "
+                    "not the whole run")
+    return "it passes tools to the model, so the answer may be a tool call"
+
+
+TOOLS_LATER = ("it gives the model tools, and tool calls cannot be graded yet, so a right answer "
+               "would be marked wrong")
+
+
+def _call(root: Path, call_id: str) -> dict:
+    """One scanned call that tests can be written for, or a plain refusal."""
+    scanned = {c["id"]: c for c in scan(root)["calls"]}
+    if call_id not in scanned:
+        raise WorkspaceError(f"no call with id {call_id}")
+    if scanned[call_id]["unsupported"]:
+        raise WorkspaceError(f"{call_id} is not supported yet: {scanned[call_id]['unsupported']}")
+    return scanned[call_id]
+
+
+def scan(root: Path) -> dict:
+    """Every model call the code shows, with its harness. Reads source only; runs nothing."""
+    inv = discover(root)
+    around = _harnesses(root)
+    calls = []
+    for cid, w in zip(_call_ids(inv.workloads), inv.workloads, strict=True):
+        near = around.get(_where(w)) or {"harness": None, "tools": False,
+                                         "site": (w.call.path, w.call.line),
+                                         "request": _unread("this prompt")}
+        agent = _agent_loop(root, w)
+        tools = bool(agent) or near["tools"]
+        calls.append({"id": cid, "workload": w.model_dump(), "harness": near["harness"],
+                      "agent": agent, "unsupported": TOOLS_LATER if tools else None,
+                      "request": near["request"], "snippet": _snippet(root, *near["site"])})
+    return {"root": str(root), "files_read": len(inv.files_read), "calls": calls,
+            "other_calls": [c.model_dump() for c in inv.other_calls],
+            "possible": [p.model_dump() for p in inv.possible], "notes": inv.notes,
+            "data": inv.data, "project": project_state(root)}
+
+
+def _snippet(root: Path, rel: str, line: int, before: int = 12, after: int = 18) -> dict:
+    lines = (root / rel).read_text(errors="replace").splitlines()
+    start = max(1, line - before)
+    return {"path": rel, "start": start, "focus": line,
+            "lines": lines[start - 1: line + after]}
+
+
+def project_state(root: Path) -> dict | None:
+    """What is already saved under .observatory/, if anything."""
+    obs = obs_dir(root)
+    if not (obs / "workloads.yaml").exists():
+        return None
+    try:
+        p = load_project(obs)
+    except Exception as e:  # noqa: BLE001 - shown to the user as is
+        return {"error": str(e)}
+    return {"workloads": [w.model_dump(mode="json") for w in p.workloads],
+            "deployments": [d.model_dump(mode="json") for d in p.deployments],
+            "cases": {k: [c.model_dump(mode="json", by_alias=True) for c in v.cases]
+                      for k, v in p.cases.items()}}
+
+
+# 3. tests -------------------------------------------------------------------------------------
+
+DRAFTER = "anthropic/claude-sonnet-4.5"
+DRAFT_SYSTEM = """You design test cases for one AI call in a developer's app, to find out whether \
+a cheaper open-weight model can do the same job as the frontier model it uses now.
+
+You get the code around the call and what static analysis found. Return JSON only:
+{
+  "summary": "one sentence: what the call does, in the developer's terms",
+  "system": "the system prompt, copied from the code (empty if none)",
+  "user": "the user message template, with {placeholders} for the inputs",
+  "inputs": ["placeholder names"],
+  "json_output": true or false,
+  "critical": ["mistakes that must never happen, as short snake_case names"],
+  "cases": [
+    {"id": "short-kebab-id", "tags": ["situation"], "why": "what this tests and why it matters",
+     "input": {"placeholder": "value"},
+     "expect": {"field.path": "expected value"} for JSON answers, or {"contains": "text"},
+     "critical": false}
+  ]
+}
+Write exactly the number of cases asked for: the common path, edge cases, inputs that tempt a
+plausible wrong answer, missing or ambiguous information, and the mistakes in "critical".
+Expected answers must follow from the input alone. Prefer realistic inputs. A "contains" check
+must name something only a correct answer would include (a specific value, id or conclusion),
+never a generic word such as the name of the format."""
+
+DRAFT_COUNT = 10
+OUTPUT_CAP = 4096  # room for models that reason before answering; 512 cut most of them off
+# Labs whose own API can be called directly, keyed by their OpenRouter id prefix. Anthropic has
+# its own request format; every other lab here accepts OpenAI-style chat completions, so only
+# the address and the key differ. Addresses are from each lab's API docs.
+LABS: dict[str, tuple[str, str, str, str]] = {  # id: (name, adapter, base_url, key env)
+    "anthropic": ("Anthropic", "anthropic", "https://api.anthropic.com", "ANTHROPIC_API_KEY"),
+    "openai": ("OpenAI", "openai_compat", "https://api.openai.com/v1", "OPENAI_API_KEY"),
+    "google": ("Google", "openai_compat",
+               "https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY"),
+    "deepseek": ("DeepSeek", "openai_compat", "https://api.deepseek.com", "DEEPSEEK_API_KEY"),
+    "x-ai": ("xAI", "openai_compat", "https://api.x.ai/v1", "XAI_API_KEY"),
+    "mistralai": ("Mistral", "openai_compat", "https://api.mistral.ai/v1", "MISTRAL_API_KEY"),
+    "moonshotai": ("Moonshot AI", "openai_compat", "https://api.moonshot.ai/v1",
+                   "MOONSHOT_API_KEY"),
+    "z-ai": ("Z.ai", "openai_compat", "https://api.z.ai/api/paas/v4", "ZAI_API_KEY"),
+    "qwen": ("Alibaba Cloud", "openai_compat",
+             "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "DASHSCOPE_API_KEY"),
+    "cohere": ("Cohere", "openai_compat", "https://api.cohere.ai/compatibility/v1",
+               "COHERE_API_KEY"),
+}
+KEY_ENVS = ("OPENROUTER_API_KEY", *dict.fromkeys(lab[3] for lab in LABS.values()))
+
+
+def labs() -> list[dict]:
+    """The labs that can be called directly: names, addresses and key names, never key values."""
+    return [{"id": k, "name": n, "base_url": b, "key_env": e} for k, (n, _, b, e) in LABS.items()]
+
+
+def keys() -> dict[str, bool]:
+    """Which API keys are set in the shell that started Observatory. Never their values."""
+    import os
+    if demo.on():
+        return dict.fromkeys(KEY_ENVS, True)  # nothing is called, so no key is needed
+    return {k: bool(os.environ.get(k)) for k in KEY_ENVS}
+
+
+def draft_preview(root: Path, call_id: str, drafter: str = DRAFTER) -> dict:
+    """Exactly what drafting would send, so the user can approve it first."""
+    return draft_request(root, call_id, drafter=drafter)
+
+
+def draft_request(root: Path, call_id: str, count: int = DRAFT_COUNT,
+                  avoid: list[str] | None = None, drafter: str = DRAFTER) -> dict:
+    """The drafting request for `count` tests, steering clear of tests that already exist."""
+    c = _call(root, call_id)
+    real = c["request"]
+    files = sorted({c["workload"]["path"], c["workload"]["call"]["path"], *real["files"]})
+    code = "\n\n".join(f"# file: {f}\n{(root / f).read_text(errors='replace')[:20000]}"
+                       for f in files)
+    facts = {"call": c["workload"], "harness": c["harness"]}
+    ask = f"Write {count} tests."
+    if avoid:
+        ask += (" These tests already exist; cover different situations and do not reuse "
+                f"their ids: {', '.join(avoid)}.")
+    if real["copied"]:
+        sent = {k: real[k] for k in ("system", "user", "inputs", "json_output")}
+        ask += ("\n\nThe request the app really sends is below. Copy its system and user text as "
+                f"they are, and give every case exactly these inputs: {', '.join(real['inputs'])}. "
+                f"Take the expected answers from its rules.\n{json.dumps(sent, indent=1)}")
+    user = (f"{ask}\n\nStatic analysis:\n{json.dumps(facts, indent=1)[:12000]}"
+            f"\n\nCode:\n{code}")
+    return {"model": "made up locally (demo mode)" if demo.on() else drafter,
+            "destination": "nowhere: demo mode" if demo.on() else "openrouter.ai", "files": files,
+            "characters": len(DRAFT_SYSTEM) + len(user),
+            "messages": [{"role": "system", "content": DRAFT_SYSTEM},
+                         {"role": "user", "content": user}]}
+
+
+def _key() -> str:
+    import os
+    key = os.environ.get(OPENROUTER_KEY_ENV)
+    if not key:
+        raise WorkspaceError(f"set {OPENROUTER_KEY_ENV} in the shell that starts Observatory")
+    return key
+
+
+def draft_tests(root: Path, call_id: str, count: int = DRAFT_COUNT,
+                avoid: list[str] | None = None, drafter: str = DRAFTER) -> dict:
+    if demo.on():
+        call = _call(root, call_id)
+        return _with_request(demo.draft(call, count, avoid or []), call)
+    preview = draft_request(root, call_id, count, avoid, drafter)
+    r = httpx.post(f"{OPENROUTER_BASE}/chat/completions", timeout=180,
+                   headers={"authorization": f"Bearer {_key()}"},
+                   json={"model": drafter, "messages": preview["messages"],
+                         "response_format": {"type": "json_object"}, "max_tokens": 8000})
+    if r.status_code != 200:
+        raise WorkspaceError(f"drafting failed: HTTP {r.status_code} {r.text[:300]}")
+    text = r.json()["choices"][0]["message"]["content"]
+    match = re.search(r"\{.*\}", text, re.S)
+    if not match:
+        raise WorkspaceError("the drafter did not return JSON")
+    return _with_request(json.loads(match.group(0)), _call(root, call_id))
+
+
+def _with_request(draft: dict, call: dict) -> dict:
+    """The draft with the app's own prompt in place of whatever the drafter wrote. When the
+    prompt could not be read, the drafter's version stays and is marked as reconstructed."""
+    real = call["request"]
+    out = draft | {"request": {k: real[k] for k in (
+        "copied", "fill_system", "prefill", "settings", "max_tokens", "parsing", "files",
+        "not_copied")}}
+    if real["json_output"]:
+        out["json_output"] = True
+    if not real["copied"]:
+        return out
+    names = real["inputs"]
+    cases = [c | {"input": {n: str(c.get("input", {}).get(n, "")) for n in names}}
+             for c in draft["cases"]]
+    return out | {"system": real["system"] or "", "user": real["user"], "inputs": names,
+                  "cases": cases}
+
+
+def _checks(expect: dict, json_output: bool) -> list[dict]:
+    if "contains" in expect:
+        return [{"type": "contains", "value": str(expect["contains"])}]
+    checks: list[dict] = [{"type": "json_object"}] if json_output else []
+    checks += [{"type": "field_equals", "field": k, "value": v} for k, v in expect.items()]
+    return checks or [{"type": "json_object"}]
+
+
+def save_tests(root: Path, workload_id: str, draft: dict, current: dict,
+               calls_per_day: int | None) -> dict:
+    """Write the approved tests and the current model under .observatory/. The user approved
+    each case in the app, so they are saved as confirmed."""
+    obs = obs_dir(root)
+    (obs / "cases").mkdir(parents=True, exist_ok=True)
+    real = draft.get("request") or {}
+    workload = {"id": workload_id, "description": draft.get("summary", workload_id),
+                "task_type": "extraction", "sources": draft.get("sources", []),
+                "request": {"system": draft.get("system") or None, "user": draft["user"]}
+                | {k: real[k] for k in ("fill_system", "prefill", "settings", "max_tokens",
+                                        "copied", "not_copied") if real.get(k) is not None},
+                "parsing": real.get("parsing") or {},
+                "required": {"json_output": bool(draft.get("json_output"))},
+                "critical_errors": draft.get("critical", [])}
+    if calls_per_day:
+        workload["traffic"] = {"calls_per_day": calls_per_day}
+    if workload["request"]["system"] is None:
+        del workload["request"]["system"]
+    cases = [{"id": c["id"], "group": c["id"], "split": "dev", "origin": "generated",
+              "critical": bool(c.get("critical")), "tags": c.get("tags", []),
+              "input": {k: str(v) for k, v in c["input"].items()},
+              "expect": _checks(c["expect"], bool(draft.get("json_output"))),
+              "confirmed": True} for c in draft["cases"]]
+    deployments = _deployments(obs)
+    route = (OPENROUTER_BASE, OPENROUTER_KEY_ENV, "openai_compat", current["model"])
+    direct = current.get("direct")
+    if direct and direct.get("provider") in LABS:  # the lab's own API, as the app calls it
+        _, kind, base, env = LABS[direct["provider"]]
+        route = (base, env, kind, direct["model"])
+    incumbent = {"id": "current", "name": current["name"], "role": "incumbent",
+                 "provider": route[2], "model": route[3],
+                 "base_url": route[0], "api_key_env": route[1],
+                 "price": {"input_per_mtok": current["input_per_mtok"],
+                           "output_per_mtok": current["output_per_mtok"],
+                           "source": "openrouter.ai/api/v1/models",
+                           "as_of": date.today().isoformat()}}
+    if demo.on():
+        incumbent = demo.incumbent(current)
+    deployments = [incumbent] + [d for d in deployments if d["role"] != "incumbent"]
+    others = []
+    if (obs / "workloads.yaml").exists():
+        old = yaml.safe_load((obs / "workloads.yaml").read_text()) or {}
+        others = [w for w in old.get("workloads", []) if w.get("id") != workload_id]
+    (obs / "workloads.yaml").write_text(yaml.safe_dump(
+        {"version": 1, "workloads": others + [workload]}, sort_keys=False, width=100))
+    (obs / "deployments.yaml").write_text(yaml.safe_dump(
+        {"version": 1, "deployments": deployments}, sort_keys=False, width=100))
+    (obs / "cases" / f"{workload_id}.yaml").write_text(yaml.safe_dump(
+        {"version": 1, "workload": workload_id, "cases": cases}, sort_keys=False, width=100))
+    load_project(obs)  # refuse to leave invalid files: raises with the reason
+    if demo.on():
+        demo.write_scripts(obs)
+    return project_state(root) or {}
+
+
+def _deployments(obs: Path) -> list[dict]:
+    path = obs / "deployments.yaml"
+    if not path.exists():
+        return []
+    return (yaml.safe_load(path.read_text()) or {}).get("deployments", [])
+
+
+def frontier_models() -> list[dict]:
+    """Every text model OpenRouter lists, with prices, sorted by provider then name."""
+    if demo.on():
+        return demo.frontier()
+    r = httpx.get(f"{OPENROUTER_BASE}/models", timeout=30)
+    r.raise_for_status()
+    out = []
+    for m in r.json()["data"]:
+        if "text" not in ((m.get("architecture") or {}).get("output_modalities") or ["text"]):
+            continue  # image and audio generators cannot be the current model of a text job
+        p = m.get("pricing") or {}
+        try:
+            i, o = float(p.get("prompt") or 0) * 1e6, float(p.get("completion") or 0) * 1e6
+        except ValueError:
+            continue
+        full = m.get("name", m["id"])
+        provider, _, name = full.partition(": ")
+        if not name:  # no "Provider: " prefix; fall back to the id's organisation
+            provider, name = m["id"].split("/")[0], full
+        out.append({"model": m["id"], "name": name, "provider": provider, "input_per_mtok": i,
+                    "output_per_mtok": o, "context": m.get("context_length")})
+    return sorted(out, key=lambda m: (m["provider"].lower(), m["name"].lower()))
+
+
+# 4. models ------------------------------------------------------------------------------------
+
+def candidates(root: Path, workload_id: str, refresh: bool = False) -> dict:
+    """Three open-weight picks from the catalog, with why, evidence and risks."""
+    if demo.on():
+        return demo.candidates(obs_dir(root), workload_id)
+    obs = obs_dir(root)
+    snap = obs / "catalog" / "snapshot.json"
+    now = datetime.now(UTC)
+    cat = None if refresh else load_snapshot(snap)
+    warnings: list[str] = []
+    if cat is None:
+        with catalog_client() as client:
+            result = sync(client, at=now)
+        cat, warnings = result.catalog, result.warnings
+        write_snapshot(cat, snap)
+    p = load_project(obs)
+    prof = selection_profile(p, workload_id)
+    licenses = load_licenses()
+    resolved = resolve(cat, load_patches(obs / "catalog"))
+    elig = eligible(resolved, prof, p.workload(workload_id).constraints, licenses, now=now)
+    sel = choose(elig, prof, licenses=licenses)
+    picks = []
+    for pick in sel.picks:
+        e = pick.candidate.endpoint
+        d = deployment_for(pick, prof, schema=None)
+        picks.append({
+            "role": pick.role, "model": pick.model.id, "name": pick.model.name,
+            "host": e.provider, "precision": e.precision, "context": e.context,
+            "input_per_mtok": e.input_per_mtok, "output_per_mtok": e.output_per_mtok,
+            "monthly_cost": pick.monthly_cost, "monthly_savings": pick.monthly_savings,
+            "hypothesis": pick.hypothesis, "reasons": pick.reasons, "risks": pick.risks,
+            "evidence": [{"tier": x.tier, "label": x.label, "value": x.value}
+                         for x in pick.evidence],
+            "deployment": d.model_dump(mode="json", exclude_none=True)})
+    return {"current": {"model": prof.incumbent_model, "cost_per_call":
+                        prof.incumbent_cost_per_call, "monthly_cost": prof.monthly_cost},
+            "eligible": len(elig.eligible), "excluded": elig.by_rule(), "picks": picks,
+            "shortfall": sel.shortfall, "warnings": warnings + staleness(cat, now),
+            "considered": considered(
+                elig.excluded, [c.model.id for c in elig.eligible],
+                [pk.model.id for pk in sel.picks],
+                {m.id: m.name for m in resolved.catalog.models})}
+
+
+RULE_LABELS = {
+    "variant": "a preview or free route", "service_tier": "a limited service tier",
+    "provider": "a host you excluded", "status": "not available right now",
+    "uptime": "unreliable uptime", "license": "license does not allow it",
+    "gated": "download needs approval", "expiring": "being retired soon",
+    "region": "not in your region", "precision": "too heavily compressed",
+    "structured_outputs": "cannot guarantee JSON", "tools": "cannot use tools",
+    "context": "too small for your inputs", "max_output": "answers too short",
+    "reasoning": "lacks the reasoning this job needs", "price": "no published price",
+    "price_ceiling": "over your price limit", "cost_vs_current": "not cheaper than now",
+}
+
+
+def considered(excluded: list, fit: list[str], picked: list[str],
+               names: dict[str, str]) -> dict:
+    """How the three picks were reached: every model looked at, the ones that fit, and why
+    the rest were ruled out (a model is out when none of its hosts passed; its reason is the
+    rule most of its hosts failed)."""
+    fit_set = set(fit)
+    rules_by_model: dict[str, list[str]] = {}
+    for x in excluded:
+        if x.model_id not in fit_set:
+            rules_by_model.setdefault(x.model_id, []).append(x.rule)
+    groups: dict[str, list[str]] = {}
+    for model_id, rules in rules_by_model.items():
+        rule = max(dict.fromkeys(rules), key=rules.count)
+        groups.setdefault(rule, []).append(names.get(model_id, model_id))
+    out = sorted(({"rule": r, "label": RULE_LABELS.get(r, r.replace("_", " ")),
+                   "count": len(ms), "examples": sorted(ms)[:3]} for r, ms in groups.items()),
+                 key=lambda g: -g["count"])
+    runners = [names.get(m, m) for m in dict.fromkeys(fit) if m not in set(picked)]
+    return {"models": len(fit_set) + len(rules_by_model), "fit": len(fit_set),
+            "picked": len(picked), "out": out, "runners_up": runners[:8]}
+
+
+def use_models(root: Path, chosen: list[dict]) -> dict:
+    """Replace the candidate deployments with the chosen ones."""
+    obs = obs_dir(root)
+    keep = [d for d in _deployments(obs) if d["role"] == "incumbent"]
+    (obs / "deployments.yaml").write_text(yaml.safe_dump(
+        {"version": 1, "deployments": keep + [d | {"role": "candidate"} for d in chosen]},
+        sort_keys=False, width=100))
+    load_project(obs)
+    if demo.on():
+        demo.write_scripts(obs)
+    return project_state(root) or {}
+
+
+# 5. run and assess ----------------------------------------------------------------------------
+
+_RUNNING: dict[str, dict[str, Any]] = {}
+
+
+def _cap(p: Any, workload_id: str) -> int:
+    """The app's own limit on the answer, so every model gets the room it would get there."""
+    return p.workload(workload_id).request.max_tokens or OUTPUT_CAP
+
+
+def estimate(root: Path, workload_id: str, budget_usd: float | None) -> dict:
+    p = load_project(obs_dir(root))
+    plan = build_plan(p, workload_id, split="dev", budget_usd=budget_usd,
+                      max_output_tokens=_cap(p, workload_id))
+    return {"plan": json.loads(plan.model_dump_json()), "requests": plan.requests,
+            "typical_usd": plan.typical_usd, "ceiling_usd": plan.ceiling_usd,
+            "destinations": sorted({d.destination for d in plan.deployments})}
+
+
+def start_run(root: Path, workload_id: str, budget_usd: float) -> str:
+    if demo.on():
+        demo.write_scripts(obs_dir(root), workload_id)  # answers for the tests as they are now
+    p = load_project(obs_dir(root))
+    plan = build_plan(p, workload_id, split="dev", budget_usd=budget_usd,
+                      max_output_tokens=_cap(p, workload_id))
+    rid = new_run_id()
+    _RUNNING[rid] = {"planned": plan.requests, "error": None, "done": False}
+
+    def work() -> None:
+        try:
+            run_plan(p, plan, run_id=rid, provider_factory=demo.paced if demo.on() else None)
+        except Exception as e:  # noqa: BLE001 - reported to the app
+            _RUNNING[rid]["error"] = str(e)
+        _RUNNING[rid]["done"] = True
+
+    threading.Thread(target=work, daemon=True).start()
+    return rid
+
+
+def run_status(root: Path, run_id: str) -> dict:
+    state = _RUNNING.get(run_id, {"planned": None, "error": None, "done": True})
+    store = Store(obs_dir(root) / "runs" / "observatory.db")
+    try:
+        trials = store.trials(run_id)
+    finally:
+        store.close()
+    p = load_project(obs_dir(root))
+    names = {d.id: d.display_name for d in p.deployments}
+    last: dict[tuple[str, str], Any] = {}
+    for t in trials:  # retries: the latest attempt for each model and test stands
+        if t.status != "sent":
+            last.pop((t.deployment_id, t.case_id), None)
+            last[(t.deployment_id, t.case_id)] = t
+    done = list(last.values())
+    graded = _graded(p, run_id) if done else {}
+    cells: dict[str, dict[str, str]] = {}
+    stats: dict[str, dict] = {}
+    for t in done:
+        kind = graded[t.deployment_id][t.case_id]
+        cells.setdefault(t.deployment_id, {})[t.case_id] = kind
+        s = stats.setdefault(t.deployment_id, {"answered": 0, "passed": 0, "errors": 0,
+                                               "cutoff": 0, "cost": 0.0, "times": []})
+        s["answered"] += 1
+        s["passed"] += kind == "pass"
+        s["errors"] += kind == "error"
+        s["cutoff"] += kind == "cutoff"
+        s["cost"] += t.cost_usd or 0.0
+        if t.total_ms is not None:
+            s["times"].append(t.total_ms)
+    for s in stats.values():
+        times = sorted(s.pop("times"))
+        s["median_ms"] = times[len(times) // 2] if times else None
+    latest = [{"model": t.deployment_id, "name": names.get(t.deployment_id, t.deployment_id),
+               "test": t.case_id, "kind": cells[t.deployment_id][t.case_id], "ms": t.total_ms,
+               "excerpt": (t.output_text or t.error or "")[:220]} for t in done[-6:]][::-1]
+    return {"run_id": run_id, "planned": state["planned"], "finished": len(done),
+            "cells": cells, "stats": stats, "latest": latest, "names": names,
+            "done": state["done"], "error": state["error"]}
+
+
+def _graded(p: Any, run_id: str) -> dict[str, dict[str, str]]:
+    """Grade what has arrived so far, with the same fixed rules as the final assessment."""
+    from observatory.report.terminal import _load
+    from observatory.web.assess import grade_grid
+    return {d: {c: v["kind"] for c, v in row.items()}
+            for d, row in grade_grid(_load(p, run_id)).items()}

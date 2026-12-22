@@ -60,7 +60,7 @@ def walk(root: Path) -> Walk:
                 continue
             if d in DEPENDENCIES:
                 skip(DEPS_REASON, rel)
-            elif d == OBSERVATORY:
+            elif d in (OBSERVATORY, OBSERVATORY + "-demo"):
                 skip(OBS_REASON, rel)
             elif d.startswith("."):
                 continue

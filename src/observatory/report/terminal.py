@@ -14,7 +14,6 @@ from observatory.decisions.paired import Paired, compare
 from observatory.grading import Grade, grade
 from observatory.runner.run import latest_attempts
 from observatory.runner.store import Store
-from observatory.selection.probes import ruled_out
 
 INCOMPLETE_ERROR_SHARE = 0.10  # more errored attempts than this: too few results to judge
 
@@ -117,6 +116,7 @@ def _load(project: Project, run_id: str) -> RunView:
     finally:
         store.close()
     cases = {c.id: c for c in project.cases[run.workload_id].cases}
+    parsing = project.workload(run.workload_id).parsing
     by_dep: dict[str, list[Trial]] = {d: [] for d in run.deployment_ids}
     uncertain = 0
     for t in latest_attempts(trials).values():  # grade only each key's latest attempt
@@ -128,7 +128,7 @@ def _load(project: Project, run_id: str) -> RunView:
     for d, ts in by_dep.items():
         per_case: dict[str, list[tuple[Trial, Grade]]] = {}
         for t in sorted(ts, key=lambda t: t.repetition):
-            per_case.setdefault(t.case_id, []).append((t, grade(cases[t.case_id], t)))
+            per_case.setdefault(t.case_id, []).append((t, grade(cases[t.case_id], t, parsing)))
         results[d] = {cid: _case_result(per_case[cid]) for cid in run.case_ids
                       if cid in per_case}
     return RunView(project, run_id, run.workload_id, cases, by_dep, results, uncertain,
@@ -168,7 +168,7 @@ def _row(view: RunView, dep_id: str, ruled_out: bool = False) -> ScreenRow:
 
 def screen(project: Project, run_id: str) -> dict[str, ScreenRow]:
     view = _load(project, run_id)
-    out = ruled_out(project)
+    out: dict[str, list[str]] = {}
     return {d: _row(view, d, d in out) for d in view.trials}
 
 
@@ -356,7 +356,7 @@ def build(project: Project, run_id: str) -> Report:
         spent = store.spent(run_id)
     finally:
         store.close()
-    probe_failures = ruled_out(project)
+    probe_failures: dict[str, list[str]] = {}
     rows = {d: _row(view, d, d in probe_failures) for d in view.trials}
     offline = all(d.provider == "offline" for d in project.deployments
                   if d.id in run.deployment_ids)

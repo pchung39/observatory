@@ -1,229 +1,174 @@
-<p align="center">
-  <img src="docs/assets/observatory-mark.svg" width="112" height="112" alt="Observatory mark: an amber circle and a teal circle overlap in a white lens with a dark point at its center">
-</p>
+<div align="center">
 
-<h1 align="center">Observatory</h1>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+  <img src="docs/assets/logo-light.svg" alt="" width="96">
+</picture>
 
-<p align="center">
-  <b>An open-weight inference engineer that lives inside your coding agent.</b><br>
-  Should this workload move to an open-weight model? Observatory tests it on your app's own cases,<br>
-  shows where candidates fail and why, and only recommends a switch the evidence supports.
-</p>
+# Observatory
 
-<p align="center">
-  <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-3776ab">
-  <img alt="Status: milestone 1 of 7" src="https://img.shields.io/badge/status-milestone%201%20of%207-f4a259">
-  <img alt="Runs locally" src="https://img.shields.io/badge/runs-locally-1fa3b8">
-</p>
+**Can an open-weight model do your frontier model's job?**<br>
+Observatory finds the AI calls in your code, tests open models on them, and shows you the evidence.
 
----
+[![ci](https://github.com/pchung39/observatory/actions/workflows/ci.yml/badge.svg)](https://github.com/pchung39/observatory/actions/workflows/ci.yml)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-2448f0)
+[![MIT license](https://img.shields.io/badge/license-MIT-2448f0)](LICENSE)
 
-You call a frontier model somewhere in your app: classifying tickets, extracting fields,
-answering from logs. Open-weight models are much cheaper, and some are good enough for
-some of that work. Which work, which model, and what breaks if you switch? Generic
-benchmarks can't answer that. Your own cases can.
+[Quick start](#quick-start) · [How it works](#how-it-works) · [What counts as a match](#what-counts-as-a-match) · [Your data](#your-data) · [Contributing](#contributing)
 
-Observatory is built for one developer question:
+</div>
 
-> Which open-weight model should handle this workload? Show me where it fails, what I can
-> change, and whether switching is worth it.
+![The assessment page: an open model that matched the current one, beside two that are not ready](docs/assets/assessment.jpg)
 
-It is **opinionated and honest**. It will tell you a small open model suits this workload;
-that your retrieval step, not the model, causes the misses; to keep the current model here;
-or that there isn't enough evidence yet. Keeping what you have is a perfectly good answer.
+<p align="center"><sub>Demo mode. The answers, prices and speeds in this picture are made up.</sub></p>
 
-## The trust rule
+## Why
 
-**The agent proposes. You confirm what "correct" means. A deterministic engine decides.**
+Open-weight models can cost far less than the model you use today. Public benchmarks won't tell you
+whether one can do *your* job, with your prompt, your output format and your length limit.
 
-Your coding agent reads your repo and drafts cases, candidates and experiments. You confirm the
-expected answers. Then a versioned engine with fixed rules runs, grades and compares. The agent
-never grades its own guesses, and every claim in a report links back to the cases, settings and
-raw responses behind it.
+Observatory answers that for one AI call at a time:
 
-## How an investigation goes
+- **Your real call.** It copies the prompt, settings and limits from your code, and reads the answer
+  the way your app does.
+- **Your tests.** An AI model drafts them. You edit and approve them before anything runs.
+- **Fixed rules.** A program grades every answer. No model judges another.
+- **Nothing hidden.** Failed calls are kept and shown, and every raw request and response is saved.
 
-| Step | What you see |
+## Quick start
+
+You need [uv](https://docs.astral.sh/uv/) and [Node.js](https://nodejs.org) 20.19 or newer.
+
+```sh
+git clone https://github.com/pchung39/observatory.git
+cd observatory
+uv sync
+(cd web && npm ci && npm run build)
+```
+
+**Try the demo first.** It needs no keys and costs nothing:
+
+```sh
+OBSERVATORY_DEMO=1 uv run observatory
+```
+
+Your browser opens at `http://127.0.0.1:8765`. Point it at one of your own projects, or at
+`examples/receipts` in this repo. Reading the code and grading are real; the tests, model lists and
+answers are made up.
+
+**Then run it for real.** It uses [OpenRouter](https://openrouter.ai) to draft tests and to reach the
+open models:
+
+```sh
+export OPENROUTER_API_KEY=...
+uv run observatory
+```
+
+You see the estimated cost before each run starts.
+
+## How it works
+
+| Step | What happens |
 | --- | --- |
-| **Discover** | "I found three model calls. This one already has useful tests." |
-| **Define success** | "Which mistakes matter? What's your traffic?" |
-| **Review** ⏸ | Cases, providers, estimated cost, and exactly what data leaves your machine |
-| **Screen** | "Two candidates passed. One broke the output format." |
-| **Investigate** ⏸ | "It picks staging instead of production. Let's test why." |
-| **Replay** | "Reordering fixed some cases and broke others." |
-| **Decide** | "Pilot this model for these requests; keep the current one elsewhere." |
-| **Reuse** | A saved case suite you can rerun when a prompt or provider changes |
+| **1. Project** | Choose a folder or a GitHub URL. Observatory reads the code without running it and lists every AI call it finds, with the file and line. |
+| **2. Tests** | An AI model drafts 10 tests for the call you pick. You check exactly what will be sent first, then edit and approve the tests. |
+| **3. Models** | It suggests three open models: the strongest, the best value and the cheapest. You can swap in others. |
+| **4. Run** | Every model takes the same tests, including the one you use now. |
+| **5. Assessment** | Each open model is a match or not ready, with its cost, its speed and every answer to compare. |
 
-⏸ = Observatory stops and waits for you. Nothing paid or external runs without your approval.
+## What counts as a match
 
-## Try it (offline, no keys)
+An open model is a **match** when all three are true:
 
-The engine core works today on a built-in example: a support tool that finds a production
-deployment ID in log records, where staging IDs differ from production by one character.
-Three scripted deployments stand in for real models, so this costs nothing and gives the
-same result every time.
+1. It gets at least as many tests right as your current model.
+2. It misses no test you marked as critical.
+3. It answers every call.
 
-```sh
-git clone https://github.com/pchung39/observatory.git && cd observatory
-uv sync
-uv run observatory run --project examples/support-logs --workload deployment-lookup
-```
+Anything else is **not ready**. A match can still get something wrong that your model gets right.
+Those are listed as new mistakes, so you can read them before you switch.
 
-In a terminal, the report looks like this:
+If your current model fails most of the tests, there is no verdict: the tests need fixing first.
 
-<p align="center">
-  <img src="docs/assets/report-example.svg" alt="Observatory report: a bottom-line card per candidate, a scoreboard, a case-by-case grid, and the comparison with the current model" width="100%">
-</p>
+> [!NOTE]
+> Ten tests can show a problem, but they can't rule one out. Add the cases you most fear getting
+> wrong, and start with a small share of real traffic.
 
-How to read it:
+## What it can read
 
-- **Bottom line:** one card per candidate. It has a status, a one-sentence takeaway, quality,
-  critical failures, speed and cost against the current model, and the next test to run.
-  The takeaway comes from fixed rules over the grades, never from a model's opinion.
-- **Scoreboard:** one row per model, with one coloured block per case.
-- **Case by case:** ✓ pass, ◐ right value in the wrong format, ✗ wrong answer, ! no answer,
-  ★ critical case. A column of ◐ means a format problem, not a knowledge problem.
-- **Against the current model:** cases fixed and broken on the same inputs, and how many of
-  the broken ones are only format problems.
+| | Finds the calls | Copies the prompt and settings |
+| --- | :---: | :---: |
+| **Python** | Yes | Yes |
+| **TypeScript and JavaScript** | Yes | Not yet: the drafting model reconstructs the prompt, and the app says so |
 
-When the output goes to a file, a pipe or a coding agent, Observatory prints the same content
-as plain text instead. Choose either with `--view pretty` or `--view plain`; `NO_COLOR` also
-selects plain.
+It recognises the OpenAI, Anthropic, Google Gemini, Mistral, Cohere, Groq, Together and Ollama
+libraries, plus LiteLLM in Python and the Vercel AI SDK in TypeScript.
 
-Run the untouched holdout with `--split holdout`. On those cases Open Model B is perfect and
-the current model misses an ambiguous question, which is why dev results rank and holdout
-results decide.
+**Listed but not testable yet:** calls that give the model tools, embeddings, and plain HTTP calls in
+Python. If part of a request can't be copied, the app tells you which part.
 
-## Choosing candidates
+## Your data
 
-Observatory picks open-weight candidates for one workload from a catalog of real hosts:
+Observatory runs on your computer, but testing models means sending them text:
 
-```sh
-uv run observatory catalog sync --project .     # public data from OpenRouter and Hugging Face
-uv run observatory candidates --workload deployment-lookup --project .
-```
+- **Drafting tests** sends the code around the chosen call to OpenRouter. You see the exact text
+  before it goes.
+- **Running tests** sends your prompt and the test inputs to each model's host.
+- **API keys** are read from your shell. The app shows which ones are set, never their values.
+- **Results** are saved in your project under `.observatory/`. Raw requests and responses are in
+  `.observatory/runs/<run_id>/raw/`, so add `.observatory/runs/` to your `.gitignore`.
 
-- **A candidate is an endpoint:** model × host × precision × service tier. The same model can
-  be fp8 on one host and bf16 on another, at different prices.
-- **Eligibility first.** Each endpoint is checked against what the workload needs (schema-
-  enforced JSON, tools, context, output cap) and your constraints in `workloads.yaml`
-  (license, precision, tier, region, hosts, price). Every exclusion gives one reason.
-- **Three picks, three hypotheses, three model families:** the strongest (if it fails too,
-  keep the current model), the best value, and the cheapest above a size floor.
-- **Your own results come first.** A model that knew the answers but broke the format is
-  retested with schema-enforced JSON. A model that made a critical error raises the floor.
-- **Evidence is labelled by tier:** own results, independent scores (Artificial Analysis),
-  model-card claims, then size as a labelled proxy. Every catalog fact keeps its source.
+## Settings
 
-`--add` writes the picks to `deployments.yaml`, pinned to one host and precision with no
-fallbacks. `observatory probe` then checks each pin on the shortest and longest cases: the
-pinned host served it, the JSON matches your schema, and no hidden reasoning ran. A failed
-probe rules the deployment out in reports, with the reason.
+| Variable | What it does |
+| --- | --- |
+| `OPENROUTER_API_KEY` | Drafts tests and runs models |
+| `OBSERVATORY_DEMO=1` | Demo mode. Files go to `.observatory-demo/`, apart from real results |
+| `OBSERVATORY_PORT` | Uses a port other than `8765` |
+| `OBSERVATORY_NO_BROWSER=1` | Doesn't open the browser at the start |
 
-## Investigating failures
+<details>
+<summary><b>Calling a lab directly instead of through OpenRouter</b></summary>
 
-A screen says *that* a candidate fails. An investigation tests *why*: it changes one thing,
-replays the same dev cases unchanged and changed in one run, and reports each case as fixed,
-broken or unchanged.
+<br>
 
-```sh
-uv run observatory investigate --run <screen-run> --test distractor --deployment cand-a \
-  --project examples/support-logs
-```
+Set the lab's key, then choose the direct route in the app.
 
-| Test | What it changes | Shows |
-| --- | --- | --- |
-| `input_integrity` | nothing: reads what was sent (free) | whether the right record reached the model, uncut |
-| `position` | moves the target record through five depths | whether placement changes recall |
-| `distractor` | swaps lookalike records for unrelated ones | whether lookalikes cause the errors |
-| `retrieval --field F` | keeps only records matching a request field | whether a filter the app could apply fixes it |
-| `schema_mode` | native JSON-schema enforcement, prompt unchanged | whether failures are the output format |
+| Lab | Variable |
+| --- | --- |
+| Alibaba Cloud (Qwen) | `DASHSCOPE_API_KEY` |
+| Anthropic | `ANTHROPIC_API_KEY` |
+| Cohere | `COHERE_API_KEY` |
+| DeepSeek | `DEEPSEEK_API_KEY` |
+| Google | `GEMINI_API_KEY` |
+| Mistral | `MISTRAL_API_KEY` |
+| Moonshot AI | `MOONSHOT_API_KEY` |
+| OpenAI | `OPENAI_API_KEY` |
+| xAI | `XAI_API_KEY` |
+| Z.ai | `ZAI_API_KEY` |
 
-In the example, removing the staging lookalikes fixes all three of Open Model A's wrong
-answers, while filtering by service and moving the record change nothing. Schema mode fixes
-Open Model B's two format failures. The reading and the next step come from fixed rules, and
-the confirmed answer key is only used to find which records to move or replace.
+</details>
 
-A change an app can make (`retrieval`, `schema_mode`) can then be verified on the holdout:
-`observatory verify --run <screen-run> --finalist cand-b --variant schema_mode`.
+## Contributing
 
-## Deciding
-
-When screening has a finalist, verify it against the current model on the untouched holdout:
+Issues and pull requests are welcome. Please write a failing test before the change, and keep each
+pull request to one thing.
 
 ```sh
-uv run observatory verify --run <screen-run> --finalist <deployment> --project .
+uv run pytest -q          # tests: no network, no keys
+uv run ruff check .       # lint
+cd web && npm run dev     # frontend with live reload; run `uv run observatory` beside it
 ```
 
-- **The bar comes first.** `acceptance` in `workloads.yaml` sets minimum quality, the most
-  you will lose against the current model, a bound on critical failures, a latency limit
-  and what a switch must improve. Verify refuses to run without it.
-- **Every requirement meets, fails or is uncertain.** Quality has a Wilson interval, the
-  difference from the current model a paired interval that resamples related cases
-  together, and zero critical failures still get an upper bound (8 clean cases: up to 31%).
-- **Four answers:** pilot open weights, pilot a hybrid routing rule, keep the current model,
-  or insufficient evidence, with how many cases would settle it.
-- **The holdout is spent once.** If a finalist, the prompt or the bar changed after an earlier
-  holdout run, the report asks for a fresh holdout instead of recommending a pilot.
+| Folder | What's inside |
+| --- | --- |
+| `src/observatory/discovery` | Finds AI calls and copies their requests, without running your code |
+| `src/observatory/catalog`, `selection` | The model list, and how the three suggestions are picked |
+| `src/observatory/runner` | Sends the calls, times them and saves everything |
+| `src/observatory/grading` | The fixed checks |
+| `src/observatory/web` | The local server, the five steps and the verdict |
+| `web` | The React frontend |
+| `examples` | Two small apps to try it on |
 
-## What makes a result trustworthy
+## License
 
-- **Your cases, confirmed by you.** Cases come from your fixtures and real examples. A case the
-  agent drafted doesn't count until you confirm its answer.
-- **Known wrong answers are named in advance.** A case can say "`dep-7f3a27` is the staging ID",
-  so a miss is reported as `wrong_environment` by lookup, not by a model's opinion.
-- **Failures are not quality results.** A timeout is `infrastructure_failure (not graded)`, and
-  a paired comparison excludes it rather than counting it as a wrong answer.
-- **Paired, not averaged.** Each candidate is compared with the current model on the same cases:
-  fixed, broken, both pass, both fail. There is no blended score.
-- **Dev ranks, holdout decides.** Related cases are grouped so one never leaks across the split.
-- **Everything is kept.** Every attempt's raw request and response is saved, failed ones included.
-  Client timings come from `perf_counter_ns`; server timings are stored separately; a missing
-  value is missing, never zero.
-
-## Your project's files
-
-Everything lives in `.observatory/` in your repository:
-
-```text
-.observatory/
-  workloads.yaml               the model calls being assessed and their request templates
-  deployments.yaml             the current model and candidates; keys by env-var name only
-  cases/<workload>.yaml        confirmed cases, checks, known wrong answers, dev/holdout split
-  catalog/snapshot.json        the synced open-weight catalog, with a source for every fact
-  catalog/overrides.yaml       facts you verified by hand (optional)
-  catalog/measured.yaml        facts the probes measured
-  runs/                        SQLite store and raw requests/responses (git-ignored)
-```
-
-See [`examples/support-logs/`](examples/support-logs/) for a complete set.
-
-## Status and roadmap
-
-This is early. **Milestones 1–3 are done**: the golden example, deterministic grading,
-paired comparison, the report; real inference through OpenAI- and Anthropic-compatible
-APIs with plans, approval, budget caps, retries and resume; and model selection with a
-sourced catalog, `candidates`, pinning and probes.
-
-| # | Milestone | |
-| --- | --- | --- |
-| 1 | Golden example, offline | ✅ |
-| 2 | Real inference: hosted providers, budget caps, resume | ✅ |
-| 3 | Model selection: a sourced open-weight catalog and `candidates` | ✅ |
-| 4 | Investigations: position, distractor and retrieval tests | before pilots |
-| 5 | Recommendation: holdout runs, confidence intervals, four dispositions | done |
-| 6 | The skill: from "investigate my app" to a decision in your coding agent | |
-| 7 | Pilots and private alpha | |
-
-The full design is in [SPEC.md](SPEC.md).
-
-## Development
-
-```sh
-uv sync
-uv run pytest -q
-uv run ruff check .
-```
-
-To accept an intended change to the golden reports:
-`OBSERVATORY_UPDATE_GOLDEN=1 uv run pytest tests/test_golden.py`, then review the diff.
+[MIT](LICENSE)

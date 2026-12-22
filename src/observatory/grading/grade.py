@@ -6,8 +6,8 @@ Rules:
 - A format failure (json_object, json_schema) is bad_format.
 - A wrong value takes the category of a matching known_wrong entry, else wrong_value.
 - Reasoning (<think>...</think>) is removed before grading and flagged.
-- JSON is parsed strictly: a markdown code fence is a format failure, because the
-  developer's app would fail on it too.
+- JSON is parsed the way the app does it: a Markdown code fence is a format failure unless
+  the app removes it, and text the app puts back in front is put back here too.
 - When strict parsing fails, the last JSON object inside the text is kept as `embedded`.
   It never changes the outcome; it only tells the report what the model meant.
 """
@@ -29,14 +29,16 @@ from observatory.contracts import (
     JsonObject,
     JsonSchemaCheck,
     MaxOutputTokens,
+    Parsing,
     Regex,
     Trial,
 )
 
-GRADER_VERSION = "2"
+GRADER_VERSION = "3"
 
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _STRAY_CLOSE = re.compile(r"^.*?</think>", re.DOTALL | re.IGNORECASE)
+_FENCE = re.compile(r"\A```(?:json)?\s*\n?(.*?)\s*```\Z", re.DOTALL | re.IGNORECASE)
 _MISSING = object()
 
 Status = Literal["pass", "fail", "not_run", "unknown"]
@@ -175,12 +177,20 @@ def _category(case: Case, check: Check, status: Status, text: str, answer: Any,
     return "wrong_value", ""
 
 
-def grade(case: Case, trial: Trial) -> Grade:
+def as_app_reads(text: str, parsing: Parsing) -> str:
+    """The answer after what the app does to it before parsing."""
+    if parsing.code_fence and (m := _FENCE.match(text.strip())):
+        text = m.group(1)
+    return parsing.prepend + text
+
+
+def grade(case: Case, trial: Trial, parsing: Parsing = Parsing()) -> Grade:  # noqa: B008
     base = {"case_id": case.id, "deployment_id": trial.deployment_id}
     if trial.status == "error" or trial.output_text is None:
         return Grade(**base, outcome="error", category="infrastructure_failure",
                      detail=trial.error or "no answer text")
     text, stripped = strip_reasoning(trial.output_text)
+    text = as_app_reads(text, parsing)
     answer = _parse(text)
     results: list[CheckResult] = []
     failed: tuple[Check, Status, str] | None = None
