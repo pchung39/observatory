@@ -28,9 +28,8 @@ const OUTCOMES: [string, string, string][] = [
 ];
 
 const VERDICTS: [string, string, string][] = [
-  ["good", "No problems found", "Right on every test your model gets right, no critical miss, and it answered every call. That is a reason to try it, not proof."],
-  ["accent", "Matches on part", "The same, but only for some kinds of request (the tags on your tests), with no critical miss anywhere."],
-  ["outline", "Falls short", "Anything less. Your current model stays."],
+  ["accent", "Match", "At least as many tests right as your model, no critical miss, and every call answered. Any test it gets wrong that yours gets right is listed as a new mistake, to read before you switch."],
+  ["bad", "Not ready", "Anything less. Keep your current model."],
   ["outline", "No verdict", "Your own model failed most of the tests, so there was nothing sound to compare with."],
 ];
 
@@ -119,7 +118,7 @@ export default function Method({ open, onClose, considered, start }: { open: boo
               <div><span className="te-h">Each answer comes out as</span>
                 <ul className="m-list out">{OUTCOMES.map(([k, w, d]) => <li key={k}><Mark kind={k} size={18} /><span><b>{w}</b> <span className="muted">{d}</span></span></li>)}</ul></div>
             </div>
-            <div className="callout plain"><span className="crit-pin" style={{ position: "static", flex: "none", marginTop: 7 }} /><span><b>Critical tests</b> are the mistakes you can't afford. One miss there, and a model can't take over any part of the job.</span></div>
+            <div className="callout plain"><span className="crit-pin" style={{ position: "static", flex: "none", marginTop: 7 }} /><span><b>Critical tests</b> are the mistakes you can't afford. One miss there, and a model is not ready.</span></div>
           </section>
 
           <section>

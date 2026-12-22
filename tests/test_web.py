@@ -90,7 +90,8 @@ def test_assessment_names_a_verdict_per_model_and_keeps_failures(repo: Path) -> 
     assert len(current) == 1
     for m in a["models"]:
         if not m["current"]:
-            assert m["verdict"] in {"replace", "partial", "not_yet"} and m["why"]
+            assert m["verdict"] in {"replace", "close", "not_yet"} and m["why"]
+            assert "parts" not in m and "movable" not in m
     kinds = {c["kind"] for row in a["grid"].values() for c in row.values()}
     assert "error" in kinds  # failed calls are shown, not dropped
     more = next(s for s in a["next"] if s["title"] == "Add more tests")
@@ -250,6 +251,10 @@ def test_every_lab_with_its_own_api_can_be_called_directly(repo: Path) -> None:
 
 
 def test_the_assessment_says_how_to_switch_to_the_best_model(repo: Path) -> None:
+    offline = repo / ".observatory" / "offline"
+    answers = yaml.safe_load((offline / "incumbent.yaml").read_text())["responses"]
+    script = offline / "cand-a.yaml"
+    script.write_text(yaml.safe_dump(yaml.safe_load(script.read_text()) | {"responses": answers}))
     p = load_project(repo / ".observatory")
     a = assess(p, _run(repo))
     best = next(d for d in p.deployments if d.id == a["best"])
@@ -257,6 +262,13 @@ def test_the_assessment_says_how_to_switch_to_the_best_model(repo: Path) -> None
     assert s["model"] == best.model and s["key_env"] == best.api_key_env
     assert s["base_url"] == best.base_url and s["params"] == best.params
     assert a["next"] and all(step["title"] and step["action"] for step in a["next"])
+
+
+def test_a_model_that_is_not_ready_comes_with_no_switch_settings(repo: Path) -> None:
+    a = assess(load_project(repo / ".observatory"), _run(repo))
+    assert all(m["verdict"] == "not_yet" for m in a["models"] if not m["current"])
+    assert a["switch"] is None and a["headline"].startswith("Keep ")
+    assert all(step["action"] != "copy" for step in a["next"])
 
 
 def test_the_assessment_says_how_many_calls_the_monthly_cost_is_for(repo: Path) -> None:

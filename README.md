@@ -1,7 +1,7 @@
 # Observatory
 
-Can an open-weight model do your frontier model's job, all of it or part of it? Observatory is a
-local app that finds out.
+Can an open-weight model do your frontier model's job? Observatory is a local app that finds out,
+one AI call at a time.
 
 1. **Project**: point it at a folder or a GitHub URL. It reads the code without running it, finds
    every AI call and shows the harness around each one (prompt, model, parsing, retries, fallbacks)
@@ -11,9 +11,9 @@ local app that finds out.
 3. **Models**: three open-weight picks from OpenRouter's live list: strongest, best value and cheapest.
 4. **Run**: shows the cost first, then runs every test on every model. Each raw request and response
    is saved under `.observatory/runs/<run_id>/raw/`.
-5. **Assessment**: a scoreboard (click any test to compare the answers), the cost per month, the
-   speed, which parts of the job can move, and a plain bottom line. Answers are graded by fixed
-   rules, never by a model.
+5. **Assessment**: a plain verdict (match or not ready), your model beside each open
+   one on tests, cost and speed, and every answer to compare. Answers are graded by fixed rules,
+   never by a model.
 
 ## Run it
 

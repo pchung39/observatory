@@ -174,15 +174,44 @@ def _model(name: str, **kw: object) -> dict:
             "saving": 0.9} | kw
 
 
-def test_a_clean_run_says_no_problems_found_not_can_do_the_job() -> None:
+def test_the_advice_is_it_is_a_match_or_keep_yours() -> None:
     cur = _model("Now", current=True)
-    head, sub = assess_mod._headline(_model("Open", verdict="replace"), [cur])
-    assert sub == "Right on every test Now gets right."
-    assert head == "Open: no problems found in 10 tests."
-    head, _ = assess_mod._headline(_model("Open", verdict="replace", passed=9), [cur])
-    assert head == "Open: no new mistakes in 10 tests."
-    head, _ = assess_mod._headline(_model("Open", verdict="partial", movable=["a"]), [cur])
-    assert "can do" not in head
+
+    def said(**kw: object) -> tuple[str, str]:
+        return assess_mod._headline(_model("Open", critical=[], errors=0, broken=[], **kw), [cur])
+
+    assert said(verdict="replace") == (
+        "Open is a match.", "It got everything right that Now did.")
+    head, sub = assess_mod._headline(
+        _model("Open", verdict="close", critical=[], errors=0, broken=["a"]), [cur])
+    assert head == "Open is a match."
+    assert sub == ("It got as many tests right as Now, with 1 new mistake to read first.")
+    head, sub = assess_mod._headline(
+        _model("Open", verdict="not_yet", critical=["a"], errors=0, broken=["a"]), [cur])
+    assert head == "Keep Now." and sub == "Open came closest, but missed 1 critical test."
+
+
+def _judge(broken: int, fixed: int, critical: int = 0, errors: int = 0) -> str:
+    def ids(n: int) -> list[str]:
+        return [str(i) for i in range(n)]
+    return assess_mod._verdict({"broken": ids(broken), "fixed": ids(fixed), "errors": errors,
+                                "critical": ids(critical), "format_only": 0, "cutoff": 0}
+                               )["verdict"]
+
+
+def test_each_verdict_follows_one_fixed_rule() -> None:
+    assert _judge(broken=0, fixed=0) == "replace"
+    assert _judge(broken=1, fixed=1) == "close"  # as many right as yours, one new mistake
+    assert _judge(broken=2, fixed=1) == "not_yet"  # fewer right than yours
+    assert _judge(broken=1, fixed=3, critical=1) == "not_yet"
+    assert _judge(broken=0, fixed=0, errors=1) == "not_yet"
+
+
+def test_a_close_model_sends_you_to_its_new_mistakes_first() -> None:
+    models = [_scored("Yours", 9, current=True), _scored("Open", 9, verdict="close", broken=["a"])]
+    steps = assess_mod._next(models[1], models, 10)
+    assert [s["action"] for s in steps] == ["grid", "copy", "tests"]
+    assert steps[0]["title"] == "Read the new mistake"
 
 
 # --- the request is the app's own ---------------------------------------------------------------

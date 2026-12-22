@@ -1,15 +1,13 @@
-"""The assessment: can an open-weight model do this job, all of it or some part of it?
+"""The assessment: can an open-weight model do this job?
 
 Fixed rules over graded results, never a model's opinion:
 - per model: passed, broken (cases the current model got right and it got wrong), fixed,
   critical failures, cost per call and per month, median latency
-- per part of the work (a test tag): whether the model matches the current model there, so a
-  model that fails the whole job can still take over the parts it handles
-- a verdict: replace, replace part, or not yet
+- a verdict: replace (no new mistakes) or close (as many right as yours, no critical miss, but some
+  new mistakes to read first), both shown as a match, or not yet
 """
 
 import statistics
-from collections import defaultdict
 
 from observatory.contracts import Project, RequestTemplate
 from observatory.report.terminal import _fail_line, build, cell_kind
@@ -59,20 +57,18 @@ def assess(project: Project, run_id: str) -> dict:
             fixed = [c.id for c in cases if grid[inc][c.id]["kind"] != "pass"
                      and cells[c.id]["kind"] == "pass"]
             critical = list(pair.critical_failures) if pair else []
-            parts = _parts(cases, grid[inc], cells)
             base = rep.rows[inc].cost_per_case
             saving = 1 - cost / base if cost is not None and base else None
-            entry |= {"broken": broken, "fixed": fixed, "critical": critical, "parts": parts,
+            entry |= {"broken": broken, "fixed": fixed, "critical": critical,
                       "saving": saving,
                       "format_only": sum(cells[c]["kind"] == "format" for c in broken)}
-            entry |= _verdict(entry, parts)
+            entry |= _verdict(entry)
         models.append(entry)
     candidates = [m for m in models if not m["current"]]
     health = _health(models)
     if health:  # nothing sound to compare with, so no model gets a verdict
         for m in candidates:
             m |= {"verdict": "unclear"}
-            m.pop("movable", None)
     best = None if health else _best(candidates)
     headline, subline = _headline(best, models)
     deps = {d.id: d for d in project.deployments}
@@ -81,7 +77,7 @@ def assess(project: Project, run_id: str) -> dict:
         d = deps[best["id"]]
         switch = {"name": best["name"], "model": d.model, "host": d.host,
                   "base_url": d.base_url, "key_env": d.api_key_env, "params": d.params,
-                  "where": w.sources, "parts": best.get("movable")}
+                  "where": w.sources}
     return {"run_id": run_id, "workload": view.workload_id, "description": w.description,
             "tests": [{"id": c.id, "tags": c.tags, "critical": c.critical, "input": c.input,
                        "expect": [e.model_dump(mode="json") for e in c.expect]}
@@ -116,51 +112,25 @@ def _next(best: dict | None, models: list[dict], n_tests: int) -> list[dict]:
                   "text": "New open models arrive every few weeks. Pick different ones and "
                           "run the same tests.", "action": "models"}]
         return steps + ([more] if n_tests < SMALL else [])
-    if best["verdict"] == "replace":
-        first = {"title": f"Try this call on {best['name']}",
-                 "text": "Change the settings below. Nothing else in your code moves."}
-    else:
-        first = {"title": f"Try part of this call on {best['name']}",
-                 "text": f"It matched {cur['name']} on {_join(best['movable'])} requests. Your "
-                         "app needs a way to tell those apart and send only them."}
-    steps = [first | {"action": "copy"}]
-    if n_tests < SMALL:
-        steps.append(more)
-    steps.append({"title": "Start with a small share of traffic",
-                  "text": f"Send a few percent of real requests to {best['name']} and compare "
-                          f"its answers with {cur['name']} before you move the rest.",
-                  "action": "rollout"})
-    return steps
-
-
-def _parts(cases, current: dict, cand: dict) -> list[dict]:
-    by: dict[str, list] = defaultdict(list)
-    for c in cases:
-        for tag in c.tags or ["untagged"]:
-            by[tag].append(c)
-    out = []
-    for tag, cs in sorted(by.items()):
-        cur = sum(current[c.id]["kind"] == "pass" for c in cs)
-        got = sum(cand[c.id]["kind"] == "pass" for c in cs)
-        broke = [c.id for c in cs if current[c.id]["kind"] == "pass"
-                 and cand[c.id]["kind"] != "pass"]
-        crit = [c.id for c in cs if c.critical and cand[c.id]["kind"] != "pass"]
-        out.append({"tag": tag, "tests": len(cs), "current_passed": cur, "passed": got,
-                    "broken": broke, "can_move": not broke and not crit and got >= cur})
-    return out
+    steps = []
+    if best["verdict"] == "close":
+        n = len(best["broken"])
+        steps.append({"title": f"Read the new mistake{'' if n == 1 else 's'}",
+                      "text": f"{cur['name']} got {'this test' if n == 1 else 'these tests'} right "
+                              f"and {best['name']} did not. If you can't live with that, keep "
+                              f"{cur['name']}.", "action": "grid"})
+    steps.append({"title": f"Try this call on {best['name']}",
+                  "text": "Change the settings below and send it a few percent of real requests "
+                          "first. Nothing else in your code changes.", "action": "copy"})
+    return steps + ([more] if n_tests < SMALL else [])
 
 
 def _n(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
-def _join(items: list[str]) -> str:
-    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
-
-
-def _verdict(m: dict, parts: list[dict]) -> dict:
+def _verdict(m: dict) -> dict:
     """The verdict and its reasons, each a short sentence a person can check against the grid."""
-    movable = [p["tag"] for p in parts if p["can_move"]]
     problems = []
     if m["critical"]:
         problems.append(f"Missed {_n(len(m['critical']), 'critical test')}")
@@ -179,15 +149,12 @@ def _verdict(m: dict, parts: list[dict]) -> dict:
             reasons.append(f"Also right on {_n(len(m['fixed']), 'test')} your model misses")
         reasons.append("No critical misses")
         verdict = "replace"
-    elif movable and not m["critical"]:
-        reasons = [f"Matches your model on {_join(movable)}"] + problems
-        verdict = "partial"
+    elif not m["critical"] and m["errors"] == 0 and len(m["fixed"]) >= len(m["broken"]):
+        reasons = ["As many tests right as your model"] + problems
+        verdict = "close"
     else:
         reasons, verdict = problems, "not_yet"
-    out = {"verdict": verdict, "reasons": reasons, "why": "; ".join(reasons) + "."}
-    if verdict == "partial":
-        out["movable"] = movable
-    return out
+    return {"verdict": verdict, "reasons": reasons, "why": "; ".join(reasons) + "."}
 
 
 def _best(candidates: list[dict]) -> dict | None:
@@ -198,7 +165,7 @@ def _best(candidates: list[dict]) -> dict | None:
 
 
 def _rank(v: str) -> int:
-    return {"replace": 2, "partial": 1}.get(v, 0)
+    return {"replace": 2, "close": 1}.get(v, 0)
 
 
 def _headline(best: dict | None, models: list[dict]) -> tuple[str, str]:
@@ -208,16 +175,22 @@ def _headline(best: dict | None, models: list[dict]) -> tuple[str, str]:
             return "Only your current model ran.", "Add open models to compare."
         return "No verdict yet.", _health(models) or ""
     cur = next(m for m in models if m["current"])
+    broken = len(best["broken"])
+    mistakes = _n(broken, "new mistake")
     if best["verdict"] == "replace":
-        found = "problems found" if best["passed"] == best["total"] else "new mistakes"
-        return (f"{best['name']}: no {found} in {_n(best['total'], 'test')}.",
-                f"Right on every test {cur['name']} gets right.")
-    if best["verdict"] == "partial":
-        return (f"{best['name']} matched on part of this job.",
-                f"Move {_join(best['movable'])} requests, and keep {cur['name']} for the rest.")
-    first = best["reasons"][0].lower() if best.get("reasons") else "fell short"
-    return (f"Keep {cur['name']} for now.",
-            f"{best['name']} came closest: {first}.")
+        return f"{best['name']} is a match.", f"It got everything right that {cur['name']} did."
+    if best["verdict"] == "close":
+        score = "more tests right than" if best["passed"] > cur["passed"] \
+            else "as many tests right as"
+        return (f"{best['name']} is a match.",
+                f"It got {score} {cur['name']}, with {mistakes} to read first.")
+    if best["critical"]:
+        why = f"missed {_n(len(best['critical']), 'critical test')}"
+    elif best["errors"]:
+        why = f"gave no answer on {_n(best['errors'], 'call')}"
+    else:
+        why = f"made {mistakes}"
+    return f"Keep {cur['name']}.", f"{best['name']} came closest, but {why}."
 
 
 def _fidelity(r: RequestTemplate) -> str | None:
