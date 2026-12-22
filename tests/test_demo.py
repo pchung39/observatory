@@ -116,3 +116,35 @@ def test_demo_picks_carry_the_settings_a_real_switch_needs(repo: Path, offline: 
     ws.save_tests(repo, call, ws.draft_tests(repo, call), ws.frontier_models()[0], 1000)
     dep = ws.candidates(repo, call)["picks"][0]["deployment"]
     assert dep["base_url"].startswith("https://") and dep["api_key_env"] and dep["params"]
+
+
+def test_a_second_call_with_the_same_test_names_keeps_its_own_answers(
+        repo: Path, offline: None) -> None:
+    """Test names repeat between calls. Each call's demo answers must be about its own tests."""
+    call = ws.scan(repo)["calls"][0]["id"]
+    current = ws.frontier_models()[0]
+    first = ws.draft_tests(repo, call)
+    other = first | {"cases": [c | {"expect": {k: "REF-OTHER" for k in c["expect"]}}
+                               for c in first["cases"]]}
+    ws.save_tests(repo, call, first, current, 100)
+    ws.save_tests(repo, "zz-other", other, current, 100)
+    obs = ws.obs_dir(repo)
+    demo.write_scripts(obs, call)
+    assert "REF-OTHER" not in (obs / "offline" / "current.yaml").read_text()
+
+
+def test_demo_answers_fit_a_call_that_starts_the_answer_itself(
+        repo: Path, offline: None) -> None:
+    """When the app writes the opening brace, a real model answers without it. So must the demo."""
+    call = ws.scan(repo)["calls"][0]["id"]
+    draft = ws.draft_tests(repo, call)
+    cases = [c | {"expect": {"answer": f"REF-{i}"}} for i, c in enumerate(draft["cases"])]
+    draft |= {"cases": cases, "json_output": True, "request": draft["request"] | {
+        "prefill": "{", "parsing": {"code_fence": False, "prepend": "{"}}}
+    ws.save_tests(repo, call, draft, ws.frontier_models()[0], 100)
+    ws.use_models(repo, [p["deployment"] for p in ws.candidates(repo, call)["picks"]])
+    rid = ws.start_run(repo, call, 5)
+    while not ws.run_status(repo, rid)["done"]:
+        time.sleep(0.02)
+    a = assess(load_project(ws.obs_dir(repo)), rid)
+    assert next(m for m in a["models"] if m["current"])["passed"] > 5

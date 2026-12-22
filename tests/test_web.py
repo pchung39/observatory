@@ -9,6 +9,7 @@ import yaml
 from fastapi.testclient import TestClient
 
 from observatory.contracts import load_project
+from observatory.web import server
 from observatory.web import workspace as ws
 from observatory.web.assess import assess
 from observatory.web.server import app
@@ -92,7 +93,9 @@ def test_assessment_names_a_verdict_per_model_and_keeps_failures(repo: Path) -> 
             assert m["verdict"] in {"replace", "partial", "not_yet"} and m["why"]
     kinds = {c["kind"] for row in a["grid"].values() for c in row.values()}
     assert "error" in kinds  # failed calls are shown, not dropped
-    assert a["caveat"]  # nine tests: say plainly it cannot rule problems out
+    more = next(s for s in a["next"] if s["title"] == "Add more tests")
+    assert "cannot rule one out" in more["text"]  # nine tests: said once, where you can act
+    assert "caveat" not in a
     assert (repo / ".observatory" / "runs" / rid / "raw").is_dir()
 
 
@@ -204,7 +207,7 @@ def test_the_api_reports_keys_as_yes_or_no(monkeypatch: pytest.MonkeyPatch) -> N
 def test_the_assessment_headline_is_short_and_reasons_are_a_list(repo: Path) -> None:
     a = assess(load_project(repo / ".observatory"), _run(repo))
     assert len(a["headline"]) <= 70 and "(" not in a["headline"]
-    assert a["subline"]
+    assert a["subline"] and len(a["subline"]) <= 140
     for m in a["models"]:
         if not m["current"]:
             assert m["reasons"] and all(r[0].isupper() for r in m["reasons"])
@@ -254,3 +257,20 @@ def test_the_assessment_says_how_to_switch_to_the_best_model(repo: Path) -> None
     assert s["model"] == best.model and s["key_env"] == best.api_key_env
     assert s["base_url"] == best.base_url and s["params"] == best.params
     assert a["next"] and all(step["title"] and step["action"] for step in a["next"])
+
+
+def test_the_assessment_says_how_many_calls_the_monthly_cost_is_for(repo: Path) -> None:
+    a = assess(load_project(repo / ".observatory"), _run(repo))
+    per_month = a["calls_per_month"]
+    assert per_month is None or per_month > 0
+    for m in a["models"]:
+        if m["monthly_cost"] is not None:
+            assert m["monthly_cost"] == pytest.approx(m["cost_per_call"] * per_month)
+
+
+def test_the_page_is_never_shown_from_an_old_build() -> None:
+    if not (server.DIST / "index.html").exists():
+        pytest.skip("the frontend is not built")
+    client = TestClient(app, base_url="http://127.0.0.1:8765")
+    for path in ("/", "/any/page"):
+        assert client.get(path).headers["cache-control"] == "no-cache"

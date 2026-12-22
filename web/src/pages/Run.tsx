@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { api, q, type Estimate, type RunStatus, secs, usd } from "../api";
-import { Bar, Icon, Legend, Mark, Spinner } from "../ui";
+import { Bar, Icon, Logo, Mark, OUTCOME, Spinner, Strip } from "../ui";
 
 type Plan = Estimate & { plan?: { deployments: { id: string; name?: string | null }[]; case_ids: string[] } };
 
 const clock = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`; };
-const WORD: Record<string, string> = { pass: "right", wrong: "wrong", format: "right value, wrong format", cutoff: "cut off", error: "no answer" };
 
 export default function Run({ root, workload, onDone }: { root: string; workload: string; onDone: (runId: string) => void }) {
   const [budget, setBudget] = useState(1);
@@ -50,31 +49,34 @@ export default function Run({ root, workload, onDone }: { root: string; workload
   const cur = status?.stats.current;
   const cutoffs = status ? Object.values(status.stats).reduce((a, s) => a + s.cutoff, 0) : 0;
 
+  const ids = tests.length ? tests : [...new Set(Object.values(status?.cells ?? {}).flatMap((row) => Object.keys(row)))];
+  const seen = new Set(Object.values(status?.cells ?? {}).flatMap((row) => Object.values(row)));
+  const kinds = ["pass", "wrong", "format", "cutoff", "error"].filter((k) => k === "pass" || k === "wrong" || seen.has(k));
+
   return (
     <>
       <Bar crumb={<><span>Run</span><Icon name="chev" size={12} /><b>{workload}</b></>}>
-        {!status && est && <button className="btn accent" onClick={start}>Run {est.requests} requests<Icon name="arrow" /></button>}
         {status && !status.done && <span className="row small muted"><Spinner />Running</span>}
         {status?.done && !status.error && <button className="btn accent" onClick={() => onDone(status.run_id)}>See the assessment<Icon name="arrow" /></button>}
       </Bar>
       <div className="content">
         <section className="intro"><div className="stack">
-          <h1>{!status ? "Ready to run" : status.done ? "All answers are in" : "Asking every model every test"}</h1>
-          <p className="lede">{!status ? "Every test goes to every model. Answers are graded the moment they arrive, by fixed rules, and saved with the raw request and response."
-            : "Answers are graded as they arrive. Failed calls are kept and shown, never dropped."}</p>
+          <h1>{!status ? "Ready to run" : status.done ? "All answers are in" : "Running your tests"}</h1>
+          <p className="lede">{!status ? "Every model takes every test. Fixed rules grade each answer as it arrives."
+            : status.done ? "Every answer is graded and saved, failed calls included." : "Every model is taking the same tests. Failed calls are kept and shown."}</p>
         </div></section>
-        {error && <p className="error" role="alert">{error}</p>}
+        {error && <p className="problem" role="alert">{error}</p>}
 
         {est && !status && (
           <section className="panel">
-            <div className="ph"><div className="stack"><h2>The bill, before you run</h2><p>Sent to {est.destinations.join(", ")}.</p></div></div>
+            <div className="ph"><div className="stack"><h2>What it will cost</h2><p>{est.destinations.every((d) => d.startsWith("offline")) ? "Demo mode: nothing is sent." : `Sent to ${est.destinations.join(", ")}.`}</p></div></div>
             <div className="stats">
               <div className="stat"><span className="k">Requests</span><span className="v">{est.requests}</span><span className="d">{tests.length} tests × {deps.length} models</span></div>
-              <div className="stat"><span className="k">Typical cost</span><span className="v">{usd(est.typical_usd, 2)}</span><span className="d">about 4 characters a token</span></div>
-              <div className="stat"><span className="k">At most</span><span className="v">{usd(est.ceiling_usd, 2)}</span><span className="d">if every answer runs to the limit</span></div>
+              <div className="stat"><span className="k">Typical cost</span><span className="v">{usd(est.typical_usd, 2)}</span><span className="d">for answers of a usual length</span></div>
+              <div className="stat"><span className="k">At most</span><span className="v">{usd(est.ceiling_usd, 2)}</span><span className="d">if every answer is as long as allowed</span></div>
             </div>
             <div className="pf">
-              <label className="row small" style={{ gap: 10 }}>Refuse to start above
+              <label className="row small" style={{ gap: 10 }}>Don't start if it could cost more than
                 <span className="row" style={{ gap: 4 }}>$<input className="field num" type="number" min={0.01} step={0.5} value={budget}
                   onChange={(e) => setBudget(Number(e.target.value))} style={{ width: 96 }} /></span></label>
               <button className="btn accent" onClick={start}>Run {est.requests} requests<Icon name="arrow" /></button>
@@ -84,73 +86,52 @@ export default function Run({ root, workload, onDone }: { root: string; workload
 
         {status && (
           <>
-            <section className="panel">
-              <div className="live-head">
-                <div className="ring" style={{ ["--p" as string]: `${pct}` }} aria-label={`${pct}% done`}><span className="num">{pct}%</span></div>
-                <div className="stats flat">
-                  <div className="stat"><span className="k">Answered</span><span className="v">{status.finished}<span className="faint">/{planned}</span></span></div>
-                  <div className="stat"><span className="k">Elapsed</span><span className="v">{clock(elapsed)}</span></div>
-                  <div className="stat"><span className="k">Time left</span><span className="v">{status.done ? "done" : eta != null ? `~${clock(eta)}` : "…"}</span></div>
-                  <div className="stat"><span className="k">Spent</span><span className="v">{usd(spent, 2)}</span><span className="d">of about {usd(est?.typical_usd, 2)}</span></div>
-                </div>
+            <section className="night watch">
+              <div className="watch-top">
+                <p className="watch-count"><b>{status.finished}</b> of {planned} answers in</p>
+                <dl className="watch-now">
+                  <div><dt>Time so far</dt><dd>{clock(elapsed)}</dd></div>
+                  <div><dt>Time left</dt><dd>{status.done ? "Done" : eta != null ? `~${clock(eta)}` : "…"}</dd></div>
+                  <div><dt>Spent</dt><dd>{usd(spent, 2)}{!!est?.typical_usd && <span> of ~{usd(est.typical_usd, 2)}</span>}</dd></div>
+                </dl>
               </div>
-              {cur && cur.answered >= 4 && cur.passed * 2 < cur.answered && (
-                <div className="callout warn flush"><Icon name="warn" />
-                  <span><b>Your current model is missing most tests so far</b> ({cur.passed} of {cur.answered} right). That usually means the tests ask for
-                    something your app does not, or the answers are being cut off. Worth checking before trusting the comparison.</span></div>
-              )}
-              {cutoffs > 0 && (
-                <div className="callout plain flush"><Icon name="info" />
-                  <span><b>{cutoffs} answer{cutoffs === 1 ? "" : "s"} ran out of room.</b> They are marked “cut off”, not wrong.</span></div>
-              )}
-            </section>
-
-            <section className="panel">
-              <div className="ph"><div className="stack"><h2>Live scoreboard</h2><p>One square per test, in the same order for every model.</p></div><Legend /></div>
-              <div className="lanes">
+              <div className="watch-bar" role="progressbar" aria-label="Answers in" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}><span style={{ width: `${pct}%` }} /></div>
+              <ul className="watch-models">
                 {deps.map((d) => {
-                  const s = status.stats[d];
-                  const row = status.cells[d] ?? {};
-                  const ids = tests.length ? tests : Object.keys(row);
-                  const next = ids.findIndex((t) => !row[t]);
+                  const s = status.stats[d], name = status.names[d] ?? d;
+                  const note = [d === "current" ? "Your model now" : "Open model", s?.cutoff ? `${s.cutoff} cut off` : null, s?.errors ? `${s.errors} no answer` : null].filter(Boolean).join(" · ");
                   return (
-                    <div key={d} className="lane">
-                      <div className="lane-name">
-                        <b>{status.names[d] ?? d}</b>
-                        <span className="small muted">{d === "current" ? "your model now" : "open model"}</span>
-                      </div>
-                      <div className="lane-score">
-                        <span className="num">{s?.passed ?? 0}</span><span className="faint num">/{s?.answered ?? 0}</span>
-                        <span className="small muted">right</span>
-                      </div>
-                      <div className="tiles" role="img" aria-label={`${s?.passed ?? 0} right of ${s?.answered ?? 0} answered`}>
-                        {ids.map((t, i) => {
-                          const k = row[t];
-                          return <span key={t} className={`tile ${k ?? (i === next && !status.done ? "wait" : "")}`} title={`${t}: ${k ? WORD[k] ?? k : "waiting"}`} />;
-                        })}
-                      </div>
-                      <div className="lane-meta small muted">
-                        <span className="row" style={{ gap: 4 }}><Icon name="clock" size={13} />{secs(s?.median_ms)}</span>
-                        <span>{usd(s?.cost ?? 0, 3)}</span>
-                        {!!s?.cutoff && <span className="badge warn">{s.cutoff} cut off</span>}
-                        {!!s?.errors && <span className="badge bad">{s.errors} no answer</span>}
-                      </div>
-                    </div>
+                    <li key={d}>
+                      <span className="wm-name"><Logo name={name} size={28} /><span><b>{name}</b><span>{note}</span></span></span>
+                      <Strip kinds={ids.map((t) => status.cells[d]?.[t])} names={ids} live={!status.done} />
+                      <span className="wm-score"><b>{s?.passed ?? 0}</b> of {s?.answered ?? 0} right</span>
+                      <span className="wm-meta">{secs(s?.median_ms)}<br />{usd(s?.cost ?? 0, 3)}</span>
+                    </li>
                   );
                 })}
-              </div>
+              </ul>
+              <div className="strip-key">{kinds.map((k) => <span key={k}><i className={k} />{OUTCOME[k]}</span>)}</div>
             </section>
+            {cur && cur.answered >= 4 && cur.passed * 2 < cur.answered && (
+              <div className="callout warn"><Icon name="warn" />
+                <span><b>Your current model is missing most tests so far</b> ({cur.passed} of {cur.answered} right). The tests may expect something your
+                  app doesn't, or answers may be getting cut off. Check that before you trust the comparison.</span></div>
+            )}
+            {cutoffs > 0 && (
+              <div className="callout plain"><Icon name="info" />
+                <span><b>{cutoffs} answer{cutoffs === 1 ? "" : "s"} hit the length limit.</b> They count as cut off, not wrong.</span></div>
+            )}
 
             {status.latest.length > 0 && (
               <section className="panel">
-                <div className="ph"><div className="stack"><h2>Just in</h2><p>The latest answers, newest first.</p></div></div>
+                <div className="ph"><div className="stack"><h2>Latest answers</h2></div></div>
                 <ul className="feed">
                   {status.latest.map((l) => (
                     <li key={`${l.model}-${l.test}`} className="fade">
-                      <Mark kind={l.kind} size={12} />
+                      <Mark kind={l.kind} size={18} />
                       <div className="stack" style={{ gap: 4, minWidth: 0 }}>
                         <span className="small"><b>{l.name}</b> <span className="muted">on</span> <span className="mono">{l.test}</span>
-                          <span className="muted"> · {WORD[l.kind] ?? l.kind} · {secs(l.ms)}</span></span>
+                          <span className="muted"> · {(OUTCOME[l.kind] ?? l.kind).toLowerCase()} · {secs(l.ms)}</span></span>
                         <span className="excerpt mono">{l.excerpt || "(empty answer)"}</span>
                       </div>
                     </li>

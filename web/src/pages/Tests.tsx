@@ -91,19 +91,20 @@ export default function Tests({ root, call, onSaved }: Props) {
   return (
     <>
       <Bar crumb={<><span>Tests</span><Icon name="chev" size={12} /><b>{id}</b></>}>
-        {draft && <button className="btn accent" onClick={save} disabled={busy || !!blocked} title={blocked ?? undefined}><Icon name="check" />Approve {draft.cases.length} tests</button>}
+        {draft && blocked && <span className="small muted">{blocked}</span>}
+        {draft && <button className="btn accent" onClick={save} disabled={busy || !!blocked} title={blocked ?? undefined}>Approve {draft.cases.length} tests<Icon name="arrow" /></button>}
       </Bar>
       <div className="content">
         <section className="intro"><div className="stack">
-          <h1>{draft ? "Review your tests" : "Draft tests"}</h1>
-          <p className="lede">{draft ? `${draft.cases.length} tests for ${id}. Edit, remove or add any, then approve.`
-            : `A model reads the code around ${id} and writes 10 tests. Nothing is sent until you say so.`}</p>
+          <h1>{draft ? "Check your tests" : `Write tests for ${id}`}</h1>
+          <p className="lede">{draft ? "Every model gets these. Fix any wrong answers, add the cases you worry about, then approve."
+            : `An AI model reads the code around ${id} and writes 10 tests for you to check.`}</p>
         </div></section>
-        {error && <p className="error" role="alert">{error}</p>}
+        {error && <p className="problem" role="alert">{error}</p>}
 
         {!draft && preview && (
           <section className="panel">
-            <div className="ph"><div className="stack"><h2>Before anything is sent</h2><p>Review what leaves this machine, then draft.</p></div><Icon name="lock" /></div>
+            <div className="ph"><div className="stack"><h2>What will be sent</h2><p>Nothing leaves this machine until you press the button.</p></div></div>
             <div className="pb stack" style={{ gap: 16 }}>
               <dl className="dl">
                 <dt>Sent to</dt><dd>{preview.destination} · {preview.model}</dd>
@@ -126,7 +127,7 @@ export default function Tests({ root, call, onSaved }: Props) {
           <>
             <section className="panel">
               <div className="ph">
-                <div className="stack"><h2>Your current model</h2><p>Every test also runs on it, as the baseline. Your code names <span className="mono">{call.workload.call.model.value}</span>.</p></div>
+                <div className="stack"><h2>Your current model</h2><p>The one to beat: it takes every test too. Your code names <span className="mono">{call.workload.call.model.value}</span>.</p></div>
                 <label className="row small muted" style={{ gap: 8 }}>Calls per day
                   <input className="field num" type="number" min={1} value={perDay} onChange={(e) => setPerDay(Number(e.target.value))} style={{ width: 110 }} /></label>
               </div>
@@ -159,9 +160,7 @@ export default function Tests({ root, call, onSaved }: Props) {
 
             <PromptCard draft={draft} setDraft={setDraft} />
             <TestEditor draft={draft} setDraft={setDraft} onMore={more} drafting={drafting} />
-            <div className="row between"><span className="small muted">Saved under <span className="mono">.observatory/</span> in your project.</span>
-              <span className="row">{blocked && <span className="small muted">{blocked}</span>}
-                <button className="btn accent" onClick={save} disabled={busy || !!blocked}>Approve {draft.cases.length} tests<Icon name="arrow" /></button></span></div>
+            <p className="small muted">Approved tests are saved in <span className="mono">.observatory/</span> in your project.</p>
           </>
         )}
       </div>
@@ -191,8 +190,9 @@ function PromptCard({ draft, setDraft }: { draft: Draft; setDraft: (d: Draft) =>
         <div className="row small" style={{ gap: 6 }}><span className="muted">Settings</span>
           {settings.length ? settings.map((s) => <span key={s} className="badge outline">{s}</span>) : <span className="muted">none found, so each model uses its defaults</span>}</div>
         {draft.json_output && (
-          <label className="row small" style={{ gap: 8 }}>
+          <label className="switch on-accent">
             <input type="checkbox" checked={r.parsing.code_fence} onChange={(e) => setDraft({ ...draft, request: { ...r, parsing: { ...r.parsing, code_fence: e.target.checked } } })} />
+            <span className="track" aria-hidden="true" />
             <span>My app accepts JSON inside a <span className="mono">```</span> code block <span className="muted">· when off, such an answer counts as wrong format</span></span>
           </label>
         )}
@@ -261,10 +261,10 @@ function TestEditor({ draft, setDraft, onMore, drafting }: { draft: Draft; setDr
   return (
     <section className="panel">
       <div className="ph">
-        <div className="stack"><h2>{cases.length} tests</h2><p>Pick a test to edit it. Answers are checked by fixed rules, never by a model.</p></div>
+        <div className="stack"><h2>{cases.length} tests</h2><p>Answers are checked by fixed rules, never by a model.</p></div>
         <div className="row" style={{ gap: 8 }}>
           <button className="btn ghost" onClick={add}><Icon name="plus" size={14} />Write one</button>
-          <button className="btn" onClick={() => onMore(5)} disabled={drafting}>{drafting ? <><Spinner />Drafting 5 more</> : <><Icon name="spark" size={14} />Draft 5 more</>}</button>
+          <button className="btn ghost" onClick={() => onMore(5)} disabled={drafting}>{drafting ? <><Spinner />Drafting 5 more</> : <><Icon name="spark" size={14} />Draft 5 more</>}</button>
         </div>
       </div>
       <div className="filters" role="group" aria-label="Filter tests">

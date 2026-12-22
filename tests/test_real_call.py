@@ -176,7 +176,8 @@ def _model(name: str, **kw: object) -> dict:
 
 def test_a_clean_run_says_no_problems_found_not_can_do_the_job() -> None:
     cur = _model("Now", current=True)
-    head, _ = assess_mod._headline(_model("Open", verdict="replace"), [cur])
+    head, sub = assess_mod._headline(_model("Open", verdict="replace"), [cur])
+    assert sub == "Right on every test Now gets right."
     assert head == "Open: no problems found in 10 tests."
     head, _ = assess_mod._headline(_model("Open", verdict="replace", passed=9), [cur])
     assert head == "Open: no new mistakes in 10 tests."
@@ -383,3 +384,21 @@ def test_a_schema_that_is_not_simple_is_reported_not_approximated(repo: Path) ->
     (repo / "agent/fields.py").write_text(MODEL.replace("float | None", "Money | None") + CALL)
     r = _request(repo, "fields")
     assert "response_format" not in r["settings"] and "response_format" in r["not_copied"][0]
+
+
+def _scored(name: str, passed: int, **more: object) -> dict:
+    return {"id": name, "name": name, "current": False, "passed": passed, "total": 10,
+            "cutoff": 0, "errors": 0, "verdict": "not_yet", "saving": 0.5, "reasons": ["x"]} | more
+
+
+def test_the_closest_model_is_the_one_that_got_most_right_not_the_cheapest() -> None:
+    best = assess_mod._best([_scored("cheap", 1, saving=0.99), _scored("good", 7, saving=0.5)])
+    assert best["name"] == "good"
+
+
+def test_no_verdict_when_your_own_model_fails_most_tests() -> None:
+    models = [_scored("Yours", 2, current=True), _scored("Open", 2, verdict="replace")]
+    head, sub = assess_mod._headline(None, models)
+    assert head == "No verdict yet." and "2 of 10" in sub
+    steps = assess_mod._next(None, models, 10)
+    assert steps[0]["action"] == "grid" and all("Try" not in s["title"] for s in steps)

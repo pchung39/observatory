@@ -1,7 +1,7 @@
 // "How this works": the method behind the picks and the grades, opened on demand in a side panel.
 import { useEffect, useRef } from "react";
 import type { Candidates } from "./api";
-import { Icon } from "./ui";
+import { Icon, Mark } from "./ui";
 
 type Considered = NonNullable<Candidates["considered"]>;
 
@@ -29,8 +29,9 @@ const OUTCOMES: [string, string, string][] = [
 
 const VERDICTS: [string, string, string][] = [
   ["good", "No problems found", "Right on every test your model gets right, no critical miss, and it answered every call. That is a reason to try it, not proof."],
-  ["accent", "Kept up on part", "The same, but only for some kinds of request (the tags on your tests), with no critical miss anywhere."],
-  ["outline", "Not yet", "Anything less. Your current model stays."],
+  ["accent", "Matches on part", "The same, but only for some kinds of request (the tags on your tests), with no critical miss anywhere."],
+  ["outline", "Falls short", "Anything less. Your current model stays."],
+  ["outline", "No verdict", "Your own model failed most of the tests, so there was nothing sound to compare with."],
 ];
 
 export default function Method({ open, onClose, considered, start }: { open: boolean; onClose: () => void; considered?: Considered | null; start?: "grading" }) {
@@ -110,15 +111,15 @@ export default function Method({ open, onClose, considered, start }: { open: boo
               <div className="m-ex-checks">
                 <span className="ok"><Icon name="check" size={13} />Valid JSON</span>
                 <span className="bad"><Icon name="x" size={13} />answer equals REF-1042</span>
-                <span className="tile wrong" /><b className="small">Wrong</b>
+                <span className="m-ex-end"><Mark kind="wrong" /></span><b className="small">Wrong</b>
               </div>
             </div>
             <div className="m-two">
               <div><span className="te-h">Checks a test can use</span><ul className="m-list">{CHECKS.map((x) => <li key={x}>{x}</li>)}</ul></div>
               <div><span className="te-h">Each answer comes out as</span>
-                <ul className="m-list out">{OUTCOMES.map(([k, w, d]) => <li key={k}><span className={`tile ${k}`} /><span><b>{w}</b> <span className="muted">{d}</span></span></li>)}</ul></div>
+                <ul className="m-list out">{OUTCOMES.map(([k, w, d]) => <li key={k}><Mark kind={k} size={18} /><span><b>{w}</b> <span className="muted">{d}</span></span></li>)}</ul></div>
             </div>
-            <div className="callout"><span className="crit-pin" style={{ position: "static" }} /><span><b>Critical tests</b> are the mistakes you can't afford. One miss there, and a model can't take over any part of the job.</span></div>
+            <div className="callout plain"><span className="crit-pin" style={{ position: "static", flex: "none", marginTop: 7 }} /><span><b>Critical tests</b> are the mistakes you can't afford. One miss there, and a model can't take over any part of the job.</span></div>
           </section>
 
           <section>
@@ -135,7 +136,7 @@ export default function Method({ open, onClose, considered, start }: { open: boo
             <ul className="m-list">
               <li>With fewer than 30 tests, a run can spot problems but can't rule them out.</li>
               <li>A grade is only as good as the expected answer. If your own model fails a test, check the test first.</li>
-              <li>Real traffic is messier than any test set. Switch a slice at a time and keep comparing.</li>
+              <li>Real traffic is messier than any test set. Move a small share first and keep comparing.</li>
             </ul>
           </section>
         </div>

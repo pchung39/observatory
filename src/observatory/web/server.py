@@ -149,7 +149,8 @@ if DIST.exists():
 
     @app.get("/{rest:path}")
     def spa(rest: str) -> FileResponse:
-        return FileResponse(DIST / "index.html")
+        # Ask every time: a page kept from an old build would point at that build's files.
+        return FileResponse(DIST / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 def main() -> None:

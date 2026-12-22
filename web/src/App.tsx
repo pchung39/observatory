@@ -22,20 +22,21 @@ export default function App() {
   const root = scan?.root ?? link.get("path") ?? "";
   const project = root ? root.split("/").filter(Boolean).pop() ?? root : null;
 
+  const start = step === 0 && !scan; // the first page stands alone, without the sidebar
+
   const steps = [
     { label: "Project", sub: scan ? `${scan.calls.length} AI call${scan.calls.length === 1 ? "" : "s"} found` : "Find the AI calls" },
     { label: "Tests", sub: workload ?? "Draft and approve" },
-    { label: "Models", sub: "Pick open-weight models" },
+    { label: "Models", sub: "Pick open models" },
     { label: "Run", sub: "Every test, every model" },
-    { label: "Assessment", sub: runId ? "Verdict ready" : "What can switch" },
+    { label: "Assessment", sub: runId ? "Verdict ready" : "What you can switch" },
   ];
 
   return (
-    <div className={`app ${demo ? "is-demo" : ""}`}>
-      {demo && <div className="demo-pill" role="status"><b>Demo mode</b><span>Made-up tests, models and answers. Nothing is sent, nothing costs money.</span></div>}
-      <Sidebar steps={steps} step={step} reached={reached} project={project} onStep={setStep} onHome={() => setStep(0)} />
+    <div className={`app ${start ? "is-start" : ""}`}>
+      {!start && <Sidebar demo={demo} steps={steps} step={step} reached={reached} project={project} onStep={setStep} onHome={() => setStep(0)} />}
       <div className="main fade" key={step}>
-        {step === 0 && <Project scan={scan} onScan={(s) => { setScan(s); setCall(null); setReached(0); }}
+        {step === 0 && <Project demo={demo} scan={scan} onScan={(s) => { setScan(s); setCall(null); setReached(0); }}
           onChoose={(c) => { setCall(c); setWorkload(c.id); go(1); }}
           onSaved={(w) => { setWorkload(w); go(2); }} />}
         {step === 1 && call && <Tests root={root} call={call} onSaved={(w) => { setWorkload(w); go(2); }} />}

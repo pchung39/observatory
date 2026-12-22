@@ -229,17 +229,21 @@ SPEED_MS = {"current": (2200, 5200), "strongest": (1200, 3200), "best_value": (9
             "cheapest": (400, 1400)}
 
 
-def write_scripts(obs: Path) -> None:
-    """An offline script per deployment, answering every current test in its fixed mix."""
+def write_scripts(obs: Path, workload_id: str | None = None) -> None:
+    """An offline script per deployment, answering every current test in its fixed mix. Answers
+    are keyed by test name, which calls can share, so a run asks only for its own call's."""
     p = load_project(obs)
     roles = {d: r for r, d, *_ in PICKS}
     (obs / "offline").mkdir(exist_ok=True)
     for d in p.deployments:
         role = "current" if d.role == "incumbent" else roles.get(d.id, "best_value")
         responses = {}
-        for w in p.workloads:
+        for w in p.workloads if workload_id is None else [p.workload(workload_id)]:
             for c in p.cases.get(w.id).cases if p.cases.get(w.id) else []:
-                responses[c.id] = _answer(d, role, c, w.required.json_output)
+                answer = _answer(d, role, c, w.required.json_output)
+                if "text" in answer:  # the app writes the start itself, so a model does not
+                    answer["text"] = answer["text"].removeprefix(w.parsing.prepend)
+                responses[c.id] = answer
         (obs / (d.script or f"offline/{d.id}.yaml")).write_text(yaml.safe_dump(
             {"version": 1, "responses": responses}, sort_keys=False, width=100))
 

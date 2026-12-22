@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
-import { api, q, type Candidates, type Pick, usd } from "../api";
+import { api, q, type Candidates, type Pick, share, usd } from "../api";
 import Method from "../Method";
 import { Bar, Icon, Logo, maker, Spinner } from "../ui";
 
-const ROLE: Record<string, { label: string; icon: string; tone: string; means: string }> = {
-  strongest: { label: "Strongest", icon: "target", tone: "ink", means: "Closest to your current model" },
-  best_value: { label: "Best value", icon: "scale", tone: "accent", means: "Best balance of quality and price" },
-  cheapest: { label: "Cheapest", icon: "coin", tone: "outline", means: "The lowest price that still fits" },
+const ROLE: Record<string, { label: string; icon: string; means: string }> = {
+  strongest: { label: "Strongest", icon: "target", means: "Closest to your current model" },
+  best_value: { label: "Best value", icon: "scale", means: "Best balance of quality and price" },
+  cheapest: { label: "Cheapest", icon: "coin", means: "The lowest price that still fits" },
 };
 
 type Note = { tone: "good" | "warn" | "info"; label: string; tip: string };
@@ -25,7 +25,7 @@ function plain(p: Pick): Note[] {
     else if (r === "no independent quality score") notes.push({ tone: "info", label: "No public benchmark yet", tip: "your tests will be the evidence" });
   }
   const lic = p.risks.map((r) => r.match(/^license rule for (\S+)/)?.[1]).find(Boolean);
-  if (lic && !restricted && /^(mit|apache-2\.0|bsd)/i.test(lic)) notes.unshift({ tone: "good", label: `Open license (${lic.toUpperCase()})`, tip: "few strings attached" });
+  if (lic && !restricted && /^(mit|apache-2\.0|bsd)/i.test(lic)) notes.unshift({ tone: "good", label: `Open license (${lic.replace(/^mit$/i, "MIT").replace(/^apache/i, "Apache").replace(/^bsd/i, "BSD")})`, tip: "few strings attached" });
   if (p.context && p.context >= 100_000) notes.unshift({ tone: "good", label: "Handles long inputs", tip: `about ${Math.round((p.context * 0.75) / 1000).toLocaleString()}k words at once` });
   return notes;
 }
@@ -64,11 +64,11 @@ export default function Models({ root, workload, onUsed }: { root: string; workl
       </Bar>
       <div className="content">
         <section className="intro"><div className="stack">
-          <h1>Three open models worth a try</h1>
-          <p className="lede">Each one can do this kind of job on paper. The test run shows whether it actually does, on your own examples.</p>
+          <h1>Open models to try</h1>
+          <p className="lede">On paper, each of these can do the job for less. The run shows whether it really can.</p>
         </div></section>
-        {error && <p className="error" role="alert">{error}</p>}
-        {busy && !data && <p className="row muted"><Spinner />Looking through today's open models</p>}
+        {error && <p className="problem" role="alert">{error}</p>}
+        {busy && !data && <p className="row muted"><Spinner />Checking today's open models</p>}
 
         {data && (
           <>
@@ -92,7 +92,7 @@ function Considered({ c, onMethod }: { c: NonNullable<Candidates["considered"]>;
     <section className="panel funnel">
       <div className="fun-row">
         <div className="fun-steps">
-          <span className="fun-step"><b className="num">{c.models}</b><span>open models looked at</span></span>
+          <span className="fun-step"><b className="num">{c.models}</b><span>open models checked</span></span>
           <Icon name="chev" size={14} />
           <span className="fun-step"><b className="num">{c.fit}</b><span>fit this job</span></span>
           <Icon name="chev" size={14} />
@@ -124,13 +124,13 @@ function Considered({ c, onMethod }: { c: NonNullable<Candidates["considered"]>;
 
 function ModelCard({ p, now, on, onToggle }: { p: Pick; now: number | null; on: boolean; onToggle: (v: boolean) => void }) {
   const [more, setMore] = useState(false);
-  const role = ROLE[p.role] ?? { label: p.role, icon: "spark", tone: "outline", means: "" };
-  const pct = now && p.monthly_cost != null ? Math.max(0, Math.round((1 - p.monthly_cost / now) * 100)) : null;
+  const role = ROLE[p.role] ?? { label: p.role, icon: "spark", means: "" };
+  const change = now && p.monthly_cost != null ? p.monthly_cost / now - 1 : null;
   const notes = plain(p);
   return (
     <section className={`panel mcard ${on ? "" : "off"}`}>
       <div className="mc-top">
-        <span className={`badge ${role.tone}`}><Icon name={role.icon} size={13} />{role.label}</span>
+        <b className="mc-role"><Icon name={role.icon} size={15} />{role.label}</b>
         <span className="small muted">{role.means}</span>
       </div>
       <div className="mc-body">
@@ -141,10 +141,10 @@ function ModelCard({ p, now, on, onToggle }: { p: Pick; now: number | null; on: 
         </div>
         <div className="mc-price">
           <span className="row" style={{ alignItems: "baseline", gap: 6 }}><span className="num big">{usd(p.monthly_cost)}</span><span className="muted">a month</span></span>
-          {pct != null && (
+          {change != null && (
             <>
-              <div className="vs" aria-hidden="true"><span style={{ width: `${Math.max(1.5, 100 - pct)}%` }} /></div>
-              <span className="small"><b style={{ color: "var(--good)" }}>{pct}% less</b> <span className="muted">than you pay now</span></span>
+              <div className="vs" aria-hidden="true"><span style={{ width: `${Math.min(100, Math.max(1.5, 100 + change * 100))}%` }} /></div>
+              <span className="small"><b className={change <= 0 ? "is-good" : "is-bad"}>{share(change)} {change <= 0 ? "less" : "more"}</b> <span className="muted">than you pay now</span></span>
             </>
           )}
         </div>
@@ -180,6 +180,3 @@ function ModelCard({ p, now, on, onToggle }: { p: Pick; now: number | null; on: 
   );
 }
 
-const CELLS = 50;
-
-/** Monthly cost as a strip of squares: each square is 2% of what you pay now. */

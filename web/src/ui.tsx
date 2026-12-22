@@ -13,27 +13,31 @@ export function LogoMark({ size = 40, alive = false }: { size?: number; alive?: 
 
 export type NavStep = { label: string; sub: string };
 
-export function Sidebar({ steps, step, reached, project, onStep, onHome }: {
-  steps: NavStep[]; step: number; reached: number; project: string | null; onStep: (n: number) => void; onHome: () => void;
+/** Demo mode, said once and quietly, where it never covers anything. */
+export function DemoNote() {
+  return <div className="demo-note" role="status"><b>Demo mode</b><span>Everything here is made up. Nothing is sent and nothing costs money.</span></div>;
+}
+
+export function Sidebar({ steps, step, reached, project, demo, onStep, onHome }: {
+  steps: NavStep[]; step: number; reached: number; project: string | null; demo: boolean; onStep: (n: number) => void; onHome: () => void;
 }) {
   return (
     <aside className="side">
       <button className="logo" onClick={onHome} aria-label="Observatory, back to the start"><LogoMark size={20} /><span>Observatory</span></button>
       {project && <div className="side-proj"><span className="k">Project</span><span className="v">{project}</span></div>}
       <nav className="nav" aria-label="Steps">
-        <span className="nav-h">Steps</span>
         {steps.map((s, i) => {
           const state = i === step ? "on" : i < reached || (i < step) ? "done" : "";
           return (
             <button key={s.label} className={`ni ${state}`} disabled={i > reached} onClick={() => onStep(i)}
               aria-current={i === step ? "step" : undefined} aria-label={`Step ${i + 1}: ${s.label}`}>
-              <span className="n">{state === "done" ? <Icon name="check" size={13} /> : i + 1}</span>
+              <span className="n" aria-hidden="true" />
               <span style={{ minWidth: 0, display: "flex", flexDirection: "column" }}><span className="l">{s.label}</span><span className="s">{s.sub}</span></span>
             </button>
           );
         })}
       </nav>
-      <div className="side-foot"><Icon name="lock" size={14} /><span>Runs on this machine. Nothing is sent without your approval.</span></div>
+      {demo ? <DemoNote /> : <p className="side-foot">Runs on this machine. Nothing is sent until you approve it.</p>}
     </aside>
   );
 }
@@ -124,24 +128,28 @@ export function Sure({ status }: { status: string }) {
   );
 }
 
-export function Mark({ kind, size = 11 }: { kind: string; size?: number }) {
-  if (kind === "pass") return <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="#111" /></svg>;
-  if (kind === "format") return <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.2" fill="none" stroke="#9a5800" strokeWidth="1.6" /></svg>;
-  if (kind === "cutoff") return <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1a5 5 0 010 10z" fill="#c98a12" /><circle cx="6" cy="6" r="4.4" fill="none" stroke="#c98a12" strokeWidth="1.2" /></svg>;
-  if (kind === "error" || kind === "missing") return <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" stroke="#a6a6a1" strokeWidth="2" strokeLinecap="round" /></svg>;
-  return <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="#c0361d" strokeWidth="1.8" strokeLinecap="round" /></svg>;
+/** What became of one answer. A shape as well as a colour, so neither is needed alone. */
+export const OUTCOME: Record<string, string> = { pass: "Right", wrong: "Wrong", format: "Wrong format", cutoff: "Cut off", error: "No answer", missing: "No result" };
+const GLYPH: Record<string, ReactNode> = {
+  pass: <path d="M6 10.4l2.7 2.7L14 7.4" />, wrong: <path d="M7 7l6 6M13 7l-6 6" />, format: <path d="M8.2 6.2L5.4 10l2.8 3.8M11.8 6.2l2.8 3.8-2.8 3.8" />,
+  cutoff: <path d="M6 10h.01M10 10h.01M14 10h.01" strokeWidth="2.4" />, error: <path d="M6.8 10h6.4" />, missing: <path d="M6.8 10h6.4" />,
+};
+export function Mark({ kind, size = 20 }: { kind: string; size?: number }) {
+  return (
+    <svg className={`mk ${kind}`} width={size} height={size} viewBox="0 0 20 20" aria-hidden="true">
+      <circle cx="10" cy="10" r="10" /><g fill="none" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{GLYPH[kind] ?? GLYPH.missing}</g>
+    </svg>
+  );
 }
 
-export function Spinner() { return <span className="spinner" aria-hidden="true" />; }
-
-export function Legend() {
+/** A score as one bar split into its tests: full height is right, low is not, faint is still to come. */
+export function Strip({ kinds, live, names }: { kinds: (string | undefined)[]; live?: boolean; names: string[] }) {
+  const next = live ? kinds.findIndex((k) => !k) : -1;
   return (
-    <div className="row small muted" style={{ gap: 14 }}>
-      <span className="row" style={{ gap: 6 }}><Mark kind="pass" />Right</span>
-      <span className="row" style={{ gap: 6 }}><Mark kind="fail" />Wrong</span>
-      <span className="row" style={{ gap: 6 }}><Mark kind="format" />Format only</span>
-      <span className="row" style={{ gap: 6 }}><Mark kind="cutoff" />Cut off</span>
-      <span className="row" style={{ gap: 6 }}><Mark kind="error" />No answer</span>
+    <div className="strip" role="img" aria-label={`${kinds.filter((k) => k === "pass").length} of ${kinds.length} right`}>
+      {kinds.map((k, i) => <span key={names[i]} className={k ?? (i === next ? "next" : "wait")} title={`${names[i]}: ${k ? (OUTCOME[k] ?? k).toLowerCase() : "waiting"}`} />)}
     </div>
   );
 }
+
+export function Spinner() { return <span className="spinner" aria-hidden="true" />; }

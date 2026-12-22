@@ -67,12 +67,12 @@ export type ModelResult = {
   id: string; name: string; current: boolean; passed: number; total: number; errors: number; cutoff: number;
   cost_per_call: number | null; monthly_cost: number | null; median_ms: number | null;
   broken?: string[]; fixed?: string[]; critical?: string[]; parts?: Part[]; saving?: number | null;
-  verdict?: "replace" | "partial" | "not_yet"; why?: string; reasons?: string[]; movable?: string[];
+  verdict?: "replace" | "partial" | "not_yet" | "unclear"; why?: string; reasons?: string[]; movable?: string[]; cap?: number | null;
 };
 export type Lab = { id: string; name: string; base_url: string; key_env: string };
 export type Step = { title: string; text: string; action: "copy" | "tests" | "models" | "grid" | "rollout" };
 export type Assessment = {
-  run_id: string; workload: string; description: string; best: string | null; headline: string; subline: string; caveat: string | null;
+  run_id: string; workload: string; description: string; best: string | null; headline: string; subline: string; calls_per_month?: number | null;
   offline: boolean; raw: string; health: string | null; fidelity: string | null; next: Step[];
   switch: { name: string; model: string; host: string | null; base_url: string | null; key_env: string | null; params: Record<string, unknown>; where: string[]; parts?: string[] } | null;
   models: ModelResult[]; grid: Record<string, Record<string, Cell>>;
@@ -81,4 +81,14 @@ export type Assessment = {
 
 export const usd = (n: number | null | undefined, digits = 2) =>
   n == null ? "—" : n < 0.01 && n > 0 ? `$${n.toPrecision(2)}` : `$${n.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+/** A change as words. Never "100% less" for something that still costs money. */
+export const share = (x: number) => { const p = Math.round(Math.abs(x) * 100); return x < 0 && x > -1 && p === 100 ? "over 99%" : `${p}%`; };
+/** How many times cheaper or faster. "98% less" and "99% less" look alike; 45x and 200x do not. */
+export const times = (mine: number | null, yours: number | null, better: string, worse: string): { text: string; tone: "good" | "bad" | "same" } | null => {
+  if (mine == null || !yours) return null;
+  if (mine === 0) return { text: "free", tone: "good" };
+  const r = yours / mine, n = r > 1 ? r : 1 / r;
+  if (n < 1.05) return { text: "about the same", tone: "same" };
+  return { text: `${n >= 10 ? Math.round(n) : n.toFixed(1)}× ${r > 1 ? better : worse}`, tone: r > 1 ? "good" : "bad" };
+};
 export const secs = (ms: number | null | undefined) => (ms == null ? "—" : `${(ms / 1000).toFixed(1)} s`);

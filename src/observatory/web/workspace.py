@@ -548,7 +548,7 @@ def estimate(root: Path, workload_id: str, budget_usd: float | None) -> dict:
 
 def start_run(root: Path, workload_id: str, budget_usd: float) -> str:
     if demo.on():
-        demo.write_scripts(obs_dir(root))  # answers for the tests as they are now
+        demo.write_scripts(obs_dir(root), workload_id)  # answers for the tests as they are now
     p = load_project(obs_dir(root))
     plan = build_plan(p, workload_id, split="dev", budget_usd=budget_usd,
                       max_output_tokens=_cap(p, workload_id))

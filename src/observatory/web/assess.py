@@ -68,8 +68,12 @@ def assess(project: Project, run_id: str) -> dict:
             entry |= _verdict(entry, parts)
         models.append(entry)
     candidates = [m for m in models if not m["current"]]
-    best = max(candidates, key=lambda m: (_rank(m["verdict"]), m.get("saving") or 0),
-               default=None)
+    health = _health(models)
+    if health:  # nothing sound to compare with, so no model gets a verdict
+        for m in candidates:
+            m |= {"verdict": "unclear"}
+            m.pop("movable", None)
+    best = None if health else _best(candidates)
     headline, subline = _headline(best, models)
     deps = {d.id: d for d in project.deployments}
     switch = None
@@ -84,11 +88,9 @@ def assess(project: Project, run_id: str) -> dict:
                       for c in cases],
             "models": models, "grid": grid, "best": best["id"] if best else None,
             "headline": headline, "subline": subline, "offline": rep.offline,
-            "health": _health(models), "fidelity": _fidelity(w.request), "switch": switch,
+            "health": health, "fidelity": _fidelity(w.request), "switch": switch,
             "next": _next(best, models, len(cases)),
-            "caveat": (f"{len(cases)} tests are enough to spot problems, not to rule them out. "
-                       "Add tests for the cases that matter most before switching.")
-            if len(cases) < SMALL else None,
+            "calls_per_month": per_day * 30 if per_day else None,
             "raw": str(project.root / "runs" / run_id / "raw")}
 
 
@@ -96,13 +98,20 @@ def _next(best: dict | None, models: list[dict], n_tests: int) -> list[dict]:
     """What to do with the verdict, most useful first. Each step names one action the app offers:
     copy (the settings to switch), tests, models or rerun."""
     cur = next(m for m in models if m["current"])
-    more = {"title": "Firm up the verdict with more tests",
+    more = {"title": "Add more tests",
             "text": f"{n_tests} tests can show a problem but cannot rule one out. Add the cases "
                     "you most fear getting wrong, then run again.", "action": "tests"}
-    if best is None or best["verdict"] == "not_yet":
-        steps = [{"title": "See where the open models slipped",
-                  "text": "Open the failed tests below: a wrong expected answer is fixable, "
-                          "a real miss is not.", "action": "grid"},
+    if best is None:
+        return [{"title": "Check the expected answers",
+                 "text": f"Read what {cur['name']} answered on the tests it failed. If its answer "
+                         "is fine, the test is wrong.", "action": "grid"},
+                {"title": "Fix the tests and run again",
+                 "text": "Correct the wrong answers, or remove tests that ask for something your "
+                         "app doesn't.", "action": "tests"}]
+    if best["verdict"] == "not_yet":
+        steps = [{"title": "Read the failed tests",
+                  "text": "If the expected answer is wrong, fix it and run again. If the "
+                          "model is wrong, that is your answer for now.", "action": "grid"},
                  {"title": "Try other open models",
                   "text": "New open models arrive every few weeks. Pick different ones and "
                           "run the same tests.", "action": "models"}]
@@ -117,9 +126,9 @@ def _next(best: dict | None, models: list[dict], n_tests: int) -> list[dict]:
     steps = [first | {"action": "copy"}]
     if n_tests < SMALL:
         steps.append(more)
-    steps.append({"title": "Roll it out a slice at a time",
-                  "text": f"Send a small share of real traffic to {best['name']} and compare "
-                          f"its answers with {cur['name']} before moving everything.",
+    steps.append({"title": "Start with a small share of traffic",
+                  "text": f"Send a few percent of real requests to {best['name']} and compare "
+                          f"its answers with {cur['name']} before you move the rest.",
                   "action": "rollout"})
     return steps
 
@@ -181,6 +190,13 @@ def _verdict(m: dict, parts: list[dict]) -> dict:
     return out
 
 
+def _best(candidates: list[dict]) -> dict | None:
+    """The best verdict, then the biggest saving. When none is ready, the most tests right."""
+    return max(candidates, default=None, key=lambda m: (
+        _rank(m["verdict"]), m["passed"] if m["verdict"] == "not_yet" else 0,
+        m.get("saving") or 0))
+
+
 def _rank(v: str) -> int:
     return {"replace": 2, "partial": 1}.get(v, 0)
 
@@ -188,21 +204,20 @@ def _rank(v: str) -> int:
 def _headline(best: dict | None, models: list[dict]) -> tuple[str, str]:
     """One short verdict sentence, and one line of detail under it."""
     if best is None:
-        return "Only your current model ran.", "Add open models to compare."
+        if len(models) == 1:
+            return "Only your current model ran.", "Add open models to compare."
+        return "No verdict yet.", _health(models) or ""
     cur = next(m for m in models if m["current"])
-    save = f", for {best['saving']:.0%} less" if best.get("saving") else ""
     if best["verdict"] == "replace":
         found = "problems found" if best["passed"] == best["total"] else "new mistakes"
         return (f"{best['name']}: no {found} in {_n(best['total'], 'test')}.",
-                f"{best['passed']} of {best['total']} tests right, against {cur['passed']} "
-                f"for {cur['name']}{save}.")
+                f"Right on every test {cur['name']} gets right.")
     if best["verdict"] == "partial":
-        return (f"{best['name']} kept up on part of this job.",
-                f"It matches {cur['name']} on {_join(best['movable'])}{save}. "
-                f"Keep {cur['name']} for the rest.")
+        return (f"{best['name']} matched on part of this job.",
+                f"Move {_join(best['movable'])} requests, and keep {cur['name']} for the rest.")
     first = best["reasons"][0].lower() if best.get("reasons") else "fell short"
     return (f"Keep {cur['name']} for now.",
-            f"No open model is ready yet. The closest, {best['name']}: {first}.")
+            f"{best['name']} came closest: {first}.")
 
 
 def _fidelity(r: RequestTemplate) -> str | None:
