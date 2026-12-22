@@ -3,6 +3,8 @@ name = "observatory"
 version = "0.2.0.dev0"
 description = "Can an open-weight model do your frontier model's job? A local app that finds out."
 requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
     "pydantic",
     "pyyaml",

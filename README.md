@@ -12,6 +12,7 @@ Observatory finds the AI calls in your code, tests open models on them, and show
 
 [![ci](https://github.com/pchung39/observatory/actions/workflows/ci.yml/badge.svg)](https://github.com/pchung39/observatory/actions/workflows/ci.yml)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-2448f0)
+[![MIT license](https://img.shields.io/badge/license-MIT-2448f0)](LICENSE)
 
 [Quick start](#quick-start) · [How it works](#how-it-works) · [What counts as a match](#what-counts-as-a-match) · [Your data](#your-data) · [Contributing](#contributing)
 
@@ -167,3 +168,7 @@ cd web && npm run dev     # frontend with live reload; run `uv run observatory` 
 | `src/observatory/web` | The local server, the five steps and the verdict |
 | `web` | The React frontend |
 | `examples` | Two small apps to try it on |
+
+## License
+
+[MIT](LICENSE)
