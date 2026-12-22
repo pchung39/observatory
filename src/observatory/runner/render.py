@@ -28,10 +28,13 @@ def messages_for(workload: Workload, case: Case, repo: Path,
     """The messages for a case; `inputs` replaces its template values (an investigation)."""
     t = workload.request
     messages = []
-    if t.system:
-        messages.append({"role": "system", "content": t.system})
     values = case_inputs(case, repo) if inputs is None else inputs
+    if t.system:
+        system = t.system.format_map(values) if t.fill_system else t.system
+        messages.append({"role": "system", "content": system})
     messages.append({"role": "user", "content": t.user.format_map(values)})
+    if t.prefill:
+        messages.append({"role": "assistant", "content": t.prefill})
     return messages
 
 
@@ -48,8 +51,11 @@ def render(workload: Workload, case: Case, deployment: Deployment, repo: Path,
     An investigation passes its changed `inputs` and extra `params`; `intervention` names the
     change in the metadata, which is never sent."""
     messages = messages_for(workload, case, repo, inputs)
+    settings = dict(workload.request.settings)  # the app's; a deployment's own params win
+    if deployment.provider == "anthropic":
+        settings.pop("response_format", None)  # an OpenAI-style setting that API refuses
     request = ChatRequest(model=deployment.model, messages=messages, max_tokens=max_tokens,
-                          extra=dict(deployment.params) | (params or {}),
+                          extra=settings | deployment.params | (params or {}),
                           metadata={"case_id": case.id}
                           | ({"intervention": intervention} if intervention != "none" else {}))
     body = {"model": request.model, "messages": messages, "max_tokens": request.max_tokens,

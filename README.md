@@ -46,3 +46,14 @@ real tests and runs.
 - `web/`: the React frontend
 
 Tests: `uv run pytest -q` · Lint: `uv run ruff check .`
+
+## What a test sends
+
+Observatory copies the call from your code: the prompt (including prompt files in the project),
+temperature, length limit and answer format. It also reads the answer the way your app does, for
+example removing a Markdown code fence if your app does. Anything it cannot copy is named on the
+Tests page and in the assessment.
+
+Not supported yet: calls that give the model tools, embeddings, and plain HTTP calls in Python.
+They are listed, but no tests are drafted for them. Prompts in TypeScript and JavaScript are
+reconstructed by the drafting model, and marked as such.

@@ -13,8 +13,22 @@ class RequestTemplate(Strict):
     """Shared parts of every request. `user` is filled from a case's input with {name}."""
 
     system: str | None = None
+    fill_system: bool = False  # `system` has {placeholders} too, and literal braces doubled
     user: str
+    prefill: str | None = None  # the start of the answer, which the app writes itself
     response_format: dict | None = None  # a JSON schema for native enforcement
+    settings: dict = Field(default_factory=dict)  # the app's own, e.g. temperature
+    max_tokens: int | None = None  # the app's own limit on the answer
+    # was the prompt read exactly from the app's code? None: written by hand
+    copied: bool | None = None
+    not_copied: list[str] = Field(default_factory=list)  # what the app sends and we do not
+
+
+class Parsing(Strict):
+    """What the app does to an answer before reading it. The grader does the same."""
+
+    code_fence: bool = False  # it removes a Markdown code fence around the answer
+    prepend: str = ""  # it puts this text back in front of the answer
 
 
 class Required(Strict):
@@ -76,6 +90,7 @@ class Workload(Strict):
     task_type: TaskType
     sources: list[str] = Field(default_factory=list)  # file:line where the call was found
     request: RequestTemplate
+    parsing: Parsing = Parsing()
     required: Required = Required()
     traffic: Traffic | None = None
     critical_errors: list[str] = Field(default_factory=list)  # error categories that block a switch

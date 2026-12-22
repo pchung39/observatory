@@ -78,7 +78,9 @@ def _json(call: dict) -> bool:
 def draft(call: dict, count: int, avoid: list[str]) -> dict:
     """Tests shaped to the call's inputs and answer format, as the drafting model would return."""
     time.sleep(THINK_S)
-    inputs, as_json = _inputs(call), _json(call)
+    real = call.get("request") or {}  # reading the app's prompt is free, so it is real here too
+    inputs = (real.get("inputs") if real.get("copied") else None) or _inputs(call)
+    as_json = bool(real.get("json_output")) or _json(call)
     taken, cases, n = set(avoid), [], 0
     while len(cases) < count:
         sid, tag, critical, text = SITUATIONS[n % len(SITUATIONS)]

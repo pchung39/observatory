@@ -159,5 +159,5 @@ def test_a_strict_pass_has_nothing_embedded() -> None:
     assert g.outcome == "pass" and g.embedded is None
 
 
-def test_grader_version_is_2() -> None:
-    assert GRADER_VERSION == "2"
+def test_grader_version_is_3() -> None:
+    assert GRADER_VERSION == "3"

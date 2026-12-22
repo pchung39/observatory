@@ -25,7 +25,8 @@ from observatory.catalog.sync import catalog_client, load_snapshot, sync, write_
 from observatory.contracts import load_project
 from observatory.discovery import discover
 from observatory.discovery.harness import build
-from observatory.discovery.scan import generic_wrapper
+from observatory.discovery.request import Request, read_request
+from observatory.discovery.scan import frames, generic_wrapper
 from observatory.discovery.scan import scan as raw_scan
 from observatory.plan import build_plan
 from observatory.runner.run import new_run_id, run_plan
@@ -89,6 +90,8 @@ def _harnesses(root: Path) -> dict[tuple, dict]:
             site = (e.chain[0][0].path, e.chain[1][2].lineno)  # the prompt is there
         out[_where(w)] = {"harness": build(s, e).model_dump(by_alias=True),
                           "site": site or (w.call.path, w.call.line),
+                          "request": read_request(e.found.call, frames(e.chain), s.modules,
+                                                  s.root).model_dump(),
                           "tools": any(kw.arg in ("tools", "functions")
                                        for kw in e.found.call.keywords)}
     if s.ts is not None:
@@ -97,8 +100,14 @@ def _harnesses(root: Path) -> dict[tuple, dict]:
             w = e.workload
             out[_where(w)] = {"harness": harness_ts.build(
                 str(s.root), s.ts, e).model_dump(by_alias=True),
-                "site": (w.call.path, w.call.line), "tools": False}
+                "site": (w.call.path, w.call.line), "tools": False,
+                "request": _unread("prompts in TypeScript and JavaScript")}
     return out
+
+
+def _unread(what: str) -> dict:
+    return Request(copied=False, not_copied=[f"the prompt: Observatory cannot copy {what} yet"]
+                   ).model_dump()
 
 
 def _call_ids(workloads: list) -> list[str]:
@@ -154,12 +163,13 @@ def scan(root: Path) -> dict:
     calls = []
     for cid, w in zip(_call_ids(inv.workloads), inv.workloads, strict=True):
         near = around.get(_where(w)) or {"harness": None, "tools": False,
-                                         "site": (w.call.path, w.call.line)}
+                                         "site": (w.call.path, w.call.line),
+                                         "request": _unread("this prompt")}
         agent = _agent_loop(root, w)
         tools = bool(agent) or near["tools"]
         calls.append({"id": cid, "workload": w.model_dump(), "harness": near["harness"],
                       "agent": agent, "unsupported": TOOLS_LATER if tools else None,
-                      "snippet": _snippet(root, *near["site"])})
+                      "request": near["request"], "snippet": _snippet(root, *near["site"])})
     return {"root": str(root), "files_read": len(inv.files_read), "calls": calls,
             "other_calls": [c.model_dump() for c in inv.other_calls],
             "possible": [p.model_dump() for p in inv.possible], "notes": inv.notes,
@@ -261,7 +271,8 @@ def draft_request(root: Path, call_id: str, count: int = DRAFT_COUNT,
                   avoid: list[str] | None = None, drafter: str = DRAFTER) -> dict:
     """The drafting request for `count` tests, steering clear of tests that already exist."""
     c = _call(root, call_id)
-    files = sorted({c["workload"]["path"], c["workload"]["call"]["path"]})
+    real = c["request"]
+    files = sorted({c["workload"]["path"], c["workload"]["call"]["path"], *real["files"]})
     code = "\n\n".join(f"# file: {f}\n{(root / f).read_text(errors='replace')[:20000]}"
                        for f in files)
     facts = {"call": c["workload"], "harness": c["harness"]}
@@ -269,6 +280,11 @@ def draft_request(root: Path, call_id: str, count: int = DRAFT_COUNT,
     if avoid:
         ask += (" These tests already exist; cover different situations and do not reuse "
                 f"their ids: {', '.join(avoid)}.")
+    if real["copied"]:
+        sent = {k: real[k] for k in ("system", "user", "inputs", "json_output")}
+        ask += ("\n\nThe request the app really sends is below. Copy its system and user text as "
+                f"they are, and give every case exactly these inputs: {', '.join(real['inputs'])}. "
+                f"Take the expected answers from its rules.\n{json.dumps(sent, indent=1)}")
     user = (f"{ask}\n\nStatic analysis:\n{json.dumps(facts, indent=1)[:12000]}"
             f"\n\nCode:\n{code}")
     return {"model": "made up locally (demo mode)" if demo.on() else drafter,
@@ -289,7 +305,8 @@ def _key() -> str:
 def draft_tests(root: Path, call_id: str, count: int = DRAFT_COUNT,
                 avoid: list[str] | None = None, drafter: str = DRAFTER) -> dict:
     if demo.on():
-        return demo.draft(_call(root, call_id), count, avoid or [])
+        call = _call(root, call_id)
+        return _with_request(demo.draft(call, count, avoid or []), call)
     preview = draft_request(root, call_id, count, avoid, drafter)
     r = httpx.post(f"{OPENROUTER_BASE}/chat/completions", timeout=180,
                    headers={"authorization": f"Bearer {_key()}"},
@@ -301,7 +318,25 @@ def draft_tests(root: Path, call_id: str, count: int = DRAFT_COUNT,
     match = re.search(r"\{.*\}", text, re.S)
     if not match:
         raise WorkspaceError("the drafter did not return JSON")
-    return json.loads(match.group(0))
+    return _with_request(json.loads(match.group(0)), _call(root, call_id))
+
+
+def _with_request(draft: dict, call: dict) -> dict:
+    """The draft with the app's own prompt in place of whatever the drafter wrote. When the
+    prompt could not be read, the drafter's version stays and is marked as reconstructed."""
+    real = call["request"]
+    out = draft | {"request": {k: real[k] for k in (
+        "copied", "fill_system", "prefill", "settings", "max_tokens", "parsing", "files",
+        "not_copied")}}
+    if real["json_output"]:
+        out["json_output"] = True
+    if not real["copied"]:
+        return out
+    names = real["inputs"]
+    cases = [c | {"input": {n: str(c.get("input", {}).get(n, "")) for n in names}}
+             for c in draft["cases"]]
+    return out | {"system": real["system"] or "", "user": real["user"], "inputs": names,
+                  "cases": cases}
 
 
 def _checks(expect: dict, json_output: bool) -> list[dict]:
@@ -318,9 +353,13 @@ def save_tests(root: Path, workload_id: str, draft: dict, current: dict,
     each case in the app, so they are saved as confirmed."""
     obs = obs_dir(root)
     (obs / "cases").mkdir(parents=True, exist_ok=True)
+    real = draft.get("request") or {}
     workload = {"id": workload_id, "description": draft.get("summary", workload_id),
                 "task_type": "extraction", "sources": draft.get("sources", []),
-                "request": {"system": draft.get("system") or None, "user": draft["user"]},
+                "request": {"system": draft.get("system") or None, "user": draft["user"]}
+                | {k: real[k] for k in ("fill_system", "prefill", "settings", "max_tokens",
+                                        "copied", "not_copied") if real.get(k) is not None},
+                "parsing": real.get("parsing") or {},
                 "required": {"json_output": bool(draft.get("json_output"))},
                 "critical_errors": draft.get("critical", [])}
     if calls_per_day:
@@ -493,10 +532,15 @@ def use_models(root: Path, chosen: list[dict]) -> dict:
 _RUNNING: dict[str, dict[str, Any]] = {}
 
 
+def _cap(p: Any, workload_id: str) -> int:
+    """The app's own limit on the answer, so every model gets the room it would get there."""
+    return p.workload(workload_id).request.max_tokens or OUTPUT_CAP
+
+
 def estimate(root: Path, workload_id: str, budget_usd: float | None) -> dict:
     p = load_project(obs_dir(root))
     plan = build_plan(p, workload_id, split="dev", budget_usd=budget_usd,
-                      max_output_tokens=OUTPUT_CAP)
+                      max_output_tokens=_cap(p, workload_id))
     return {"plan": json.loads(plan.model_dump_json()), "requests": plan.requests,
             "typical_usd": plan.typical_usd, "ceiling_usd": plan.ceiling_usd,
             "destinations": sorted({d.destination for d in plan.deployments})}
@@ -507,7 +551,7 @@ def start_run(root: Path, workload_id: str, budget_usd: float) -> str:
         demo.write_scripts(obs_dir(root))  # answers for the tests as they are now
     p = load_project(obs_dir(root))
     plan = build_plan(p, workload_id, split="dev", budget_usd=budget_usd,
-                      max_output_tokens=OUTPUT_CAP)
+                      max_output_tokens=_cap(p, workload_id))
     rid = new_run_id()
     _RUNNING[rid] = {"planned": plan.requests, "error": None, "done": False}
 

@@ -3,6 +3,9 @@ import { api, type Call, type Draft, type DraftCase, type Frontier, type Keys, t
 import ModelPicker from "../ModelPicker";
 import { Bar, Icon, Logo, Spinner } from "../ui";
 
+/** Labs and OpenRouter spell versions differently: claude-sonnet-4-5 and claude-sonnet-4.5. */
+const dash = (s: string) => s.toLowerCase().replace(/\./g, "-");
+
 type Props = { root: string; call: Call; onSaved: (workload: string) => void };
 
 export default function Tests({ root, call, onSaved }: Props) {
@@ -20,7 +23,7 @@ export default function Tests({ root, call, onSaved }: Props) {
   const [labs, setLabs] = useState<Lab[]>([]);
   const [nativeEdit, setNativeEdit] = useState<string | null>(null);
   const [drafting, setDrafting] = useState(false);
-  const hints = useMemo(() => call.workload.call.model.value.toLowerCase().split(" or ").map((h) => h.trim()), [call]);
+  const hints = useMemo(() => call.workload.call.model.value.toLowerCase().split(" or ").map((h) => dash(h.trim())), [call]);
 
   useEffect(() => {
     api<Keys>("/api/keys").then(setKeys).catch(() => undefined);
@@ -28,7 +31,7 @@ export default function Tests({ root, call, onSaved }: Props) {
     api<Preview>("/api/tests/preview", { path: root, call: id }).then(setPreview).catch((e) => setError(e.message));
     api<Frontier[]>("/api/frontier-models").then((list) => {
       setFrontier(list);
-      const guess = list.find((m) => hints.some((h) => m.model.toLowerCase().endsWith(h)));
+      const guess = list.find((m) => hints.some((h) => dash(m.model).endsWith(h)));
       if (guess) setCurrent(guess.model);
     }).catch(() => undefined);
   }, [root, id, call, hints]);
@@ -57,7 +60,7 @@ export default function Tests({ root, call, onSaved }: Props) {
   const keyEnv = lab?.key_env ?? "OPENROUTER_API_KEY";
   const guess = (() => {
     if (!picked || !lab) return "";
-    const hit = hints.find((h) => h && picked.model.toLowerCase().endsWith(h));
+    const hit = lab.id === "anthropic" ? hints.find((h) => h && dash(picked.model).endsWith(h))?.split("/").pop() : undefined;
     const bare = picked.model.split("/").pop()!.split(":")[0];
     return hit ?? (lab.id === "anthropic" ? bare.replace(/(\d)\.(\d)/g, "$1-$2") : bare);
   })();
@@ -154,6 +157,7 @@ export default function Tests({ root, call, onSaved }: Props) {
               )}
             </section>
 
+            <PromptCard draft={draft} setDraft={setDraft} />
             <TestEditor draft={draft} setDraft={setDraft} onMore={more} drafting={drafting} />
             <div className="row between"><span className="small muted">Saved under <span className="mono">.observatory/</span> in your project.</span>
               <span className="row">{blocked && <span className="small muted">{blocked}</span>}
@@ -162,6 +166,52 @@ export default function Tests({ root, call, onSaved }: Props) {
         )}
       </div>
     </>
+  );
+}
+
+// --- the request every test sends: read from the app's code, or marked as a reconstruction ------
+
+function PromptCard({ draft, setDraft }: { draft: Draft; setDraft: (d: Draft) => void }) {
+  const r = draft.request;
+  const [open, setOpen] = useState(!r.copied);
+  const literal = (t: string) => t.replace(/\{\{/g, "{").replace(/\}\}/g, "}");
+  const fill = (t: string) => t.split(/(\{\{|\}\}|\{\w+\})/g).map((p, i) => /^\{\w+\}$/.test(p) ? <span key={i} className="ph-pill">{p.slice(1, -1)}</span> : literal(p));
+  const settings = [...Object.entries(r.settings).map(([k, v]) => k === "response_format" ? `answer format: ${(v as { type?: string }).type ?? "set"}` : `${k} ${v}`),
+    ...(r.max_tokens ? [`max ${r.max_tokens} tokens`] : [])];
+  return (
+    <section className="panel">
+      <div className="ph">
+        <div className="stack"><h2>{r.copied ? "Your app's prompt" : "Reconstructed prompt"}</h2>
+          <p>{r.copied ? <>Read from <span className="mono">{r.files.join(", ")}</span>. Every model gets exactly this.</> : "Check it against your app, and correct it here."}</p></div>
+        {r.copied && <button className="btn ghost" onClick={() => setOpen((o) => !o)} aria-expanded={open}>{open ? "Hide" : "Show"}</button>}
+      </div>
+      <div className="pb stack" style={{ gap: 14 }}>
+        {!r.copied && <div className="callout warn"><Icon name="warn" /><span><b>This is a guess, not your app's prompt.</b> Observatory couldn't read all of it from the code, so an AI model filled it in.</span></div>}
+        {r.not_copied.length > 0 && <div className="callout warn"><Icon name="info" /><span><b>Not copied:</b> {r.not_copied.join("; ")}.</span></div>}
+        <div className="row small" style={{ gap: 6 }}><span className="muted">Settings</span>
+          {settings.length ? settings.map((s) => <span key={s} className="badge outline">{s}</span>) : <span className="muted">none found, so each model uses its defaults</span>}</div>
+        {draft.json_output && (
+          <label className="row small" style={{ gap: 8 }}>
+            <input type="checkbox" checked={r.parsing.code_fence} onChange={(e) => setDraft({ ...draft, request: { ...r, parsing: { ...r.parsing, code_fence: e.target.checked } } })} />
+            <span>My app accepts JSON inside a <span className="mono">```</span> code block <span className="muted">· when off, such an answer counts as wrong format</span></span>
+          </label>
+        )}
+        {open && (r.copied ? (
+          <div className="msgs">
+            {draft.system && <div className="msg system"><span className="te-h">Instructions</span><pre className="answer">{r.fill_system ? fill(draft.system) : draft.system}</pre></div>}
+            <div className="msg user"><span className="te-h">Message</span><pre className="answer">{fill(draft.user)}</pre>
+              {r.prefill && <span className="small muted">The answer is started for the model with <span className="mono">{r.prefill}</span></span>}</div>
+          </div>
+        ) : (
+          <div className="msgs">
+            {(["system", "user"] as const).map((role) => (
+              <label key={role} className="msg"><span className="te-h">{role === "system" ? "Instructions" : "Message"}</span>
+                <textarea className="field mono" rows={8} value={draft[role]} onChange={(e) => setDraft({ ...draft, [role]: e.target.value })} /></label>
+            ))}
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 

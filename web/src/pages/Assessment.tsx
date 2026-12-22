@@ -38,6 +38,11 @@ export default function Assessment({ root, runId, onGo }: { root: string; runId:
             <div className="stack" style={{ gap: 2 }}><b>Read this with care</b><span>{a.health}</span></div></div>
         )}
 
+        {a.fidelity && (
+          <div className="callout warn"><Icon name="info" size={18} />
+            <div className="stack" style={{ gap: 2 }}><b>Not exactly your app's call</b><span>{a.fidelity}</span></div></div>
+        )}
+
         <section className="panel verdict">
           <div className="v-main">
             {best?.verdict && <span className={`badge ${VERDICT[best.verdict][1]} lg`}>{VERDICT[best.verdict][0]}</span>}

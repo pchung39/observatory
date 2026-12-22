@@ -97,12 +97,12 @@ export default function Method({ open, onClose, considered, start }: { open: boo
 
           <section>
             <h2><span className="m-n">4</span>Run the same tests on every model</h2>
-            <p>Your current model and the three picks get the same prompt, the same tests and the same length limit. Every request, answer and timing is saved, failed calls included, so any grade can be checked by hand.</p>
+            <p>Your current model and the three picks get the same tests with your app's own prompt, settings and length limit, read from your code. If any of it can't be read, we say so. Every request, answer and timing is saved, failed calls included, so any grade can be checked by hand.</p>
           </section>
 
           <section id="method-grading">
             <h2><span className="m-n">5</span>Grade each answer by fixed checks</h2>
-            <p>Each test carries the checks a right answer must pass. A program applies them, the same way every time.</p>
+            <p>Each test carries the checks a right answer must pass. A program applies them, the same way every time, after reading the answer the way your app does.</p>
             <div className="m-example">
               <span className="te-h">Example test</span>
               <div className="m-ex-row"><span className="muted small">Expected</span><code>{'{"answer": "REF-1042"}'}</code></div>

@@ -43,7 +43,7 @@ export default function ModelPicker({ models, value, onChange, hints }: {
   const listRef = useRef<HTMLDivElement>(null);
 
   const groups = useMemo(() => group(models), [models]);
-  const matches = (g: Group) => [g.base, ...g.variants.map((v) => v.m)].some((m) => hints.some((h) => h && m.model.toLowerCase().endsWith(h)));
+  const matches = (g: Group) => [g.base, ...g.variants.map((v) => v.m)].some((m) => hints.some((h) => h && m.model.toLowerCase().replace(/\./g, "-").endsWith(h)));
   const suggested = useMemo(() => groups.filter(matches), [groups, hints]); // eslint-disable-line react-hooks/exhaustive-deps
   const providers = useMemo(() => {
     const m = new Map<string, number>();

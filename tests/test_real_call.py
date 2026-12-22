@@ -182,3 +182,204 @@ def test_a_clean_run_says_no_problems_found_not_can_do_the_job() -> None:
     assert head == "Open: no new mistakes in 10 tests."
     head, _ = assess_mod._headline(_model("Open", verdict="partial", movable=["a"]), [cur])
     assert "can do" not in head
+
+
+# --- the request is the app's own ---------------------------------------------------------------
+
+def _request(repo: Path, call_id: str) -> dict:
+    return _calls(repo)[call_id]["request"]
+
+
+def test_a_prompt_kept_in_a_file_is_read_with_its_settings(repo: Path) -> None:
+    r = _request(repo, "classify")
+    assert r["copied"] and r["not_copied"] == []
+    assert r["system"] == FILES["prompts/sort.md"]
+    assert r["user"] == "<ticket>\n{ticket}\n</ticket>" and r["inputs"] == ["ticket"]
+    assert r["settings"] == {"temperature": 0} and r["max_tokens"] == 200
+    assert r["parsing"]["code_fence"] is True and r["json_output"] is True
+    assert "prompts/sort.md" in r["files"]
+
+
+def test_literal_braces_constants_and_a_prefilled_answer_are_kept(repo: Path) -> None:
+    r = _request(repo, "make-plan")
+    assert r["copied"] and r["inputs"] == ["ticket"]
+    assert r["user"].format_map({"ticket": "T"}) == "T {x} ['billing', 'login']"
+    assert r["prefill"] == "{" and r["parsing"]["prepend"] == "{"
+
+
+def test_a_wrapper_call_gets_its_callers_prompt_and_the_wrappers_defaults(repo: Path) -> None:
+    r = _request(repo, "execute-step")
+    assert r["system"] == "Do one step."
+    assert r["user"] == "So far:\n{context}\n\nStep: {step_goal}"
+    assert r["settings"] == {"temperature": 0.2} and r["max_tokens"] == 800
+    assert r["copied"] and r["not_copied"] == []
+    c = _request(repo, "critique")
+    assert c["settings"] == {"temperature": 0, "response_format": {"type": "json_object"}}
+    assert c["json_output"] is True and c["parsing"]["code_fence"] is False
+
+
+def test_a_format_template_uses_the_callers_names(repo: Path) -> None:
+    r = _request(repo, "draft-reply")
+    assert r["user"] == "Write to {customer_name} about:\n{ticket}\nTone: {tone}\n"
+
+
+def test_what_cannot_be_read_is_said_and_never_guessed(repo: Path) -> None:
+    r = _request(repo, "opaque")
+    assert r["copied"] is False and r["system"] is None
+    text = " ".join(r["not_copied"])
+    assert "system" in text and "top_k" in text
+
+
+def test_a_prompt_path_outside_the_project_is_not_read(repo: Path) -> None:
+    (repo.parent / "secret.md").write_text("do not read")
+    src = (repo / "agent/triage.py").read_text().replace(
+        '.parent.parent / "prompts" / "sort.md"', '.parent.parent.parent / "secret.md"')
+    (repo / "agent/triage.py").write_text(src)
+    r = _request(repo, "classify")
+    assert r["copied"] is False and "do not read" not in str(r)
+
+
+def test_a_prompt_changed_along_the_way_is_not_copied(repo: Path) -> None:
+    src = (repo / "agent/reply.py").read_text().replace(
+        "    return llm", "    if tone == 'x':\n        prompt += 'Be brief.'\n    return llm")
+    (repo / "agent/reply.py").write_text(src)
+    assert _request(repo, "draft-reply")["copied"] is False
+
+
+# --- drafting, saving and sending use it --------------------------------------------------------
+
+DRAFT = {"summary": "s", "system": "GUESSED", "user": "GUESSED {message}", "inputs": ["message"],
+         "json_output": False, "critical": [], "sources": [],
+         "cases": [{"id": "one", "tags": [], "input": {"ticket": "Refund $6,400", "extra": "x"},
+                    "expect": {"priority": "urgent"}, "critical": True}]}
+CURRENT = {"model": "anthropic/claude-sonnet-4.5", "name": "Sonnet", "input_per_mtok": 3.0,
+           "output_per_mtok": 15.0, "direct": {"provider": "anthropic", "model": "claude-x"}}
+
+
+def test_the_drafter_gets_the_prompt_file_and_the_real_request(repo: Path) -> None:
+    p = ws.draft_preview(repo, "classify")
+    assert "prompts/sort.md" in p["files"]
+    assert "Over $5,000 is urgent." in p["messages"][1]["content"]
+
+
+def test_a_drafted_prompt_never_replaces_the_real_one(repo: Path) -> None:
+    d = ws._with_request(DRAFT, _calls(repo)["classify"])
+    assert d["system"] == FILES["prompts/sort.md"] and "GUESSED" not in d["user"]
+    assert d["inputs"] == ["ticket"] and d["cases"][0]["input"] == {"ticket": "Refund $6,400"}
+    assert d["json_output"] is True and d["request"]["copied"] is True
+    guessed = ws._with_request(DRAFT, _calls(repo)["opaque"])
+    assert guessed["system"] == "GUESSED" and guessed["request"]["copied"] is False
+
+
+def test_the_run_sends_what_the_app_sends(repo: Path) -> None:
+    from observatory.contracts import load_project
+    from observatory.runner.render import render
+    ws.save_tests(repo, "classify", ws._with_request(DRAFT, _calls(repo)["classify"]), CURRENT, 10)
+    p = load_project(repo / ".observatory")
+    w = p.workload("classify")
+    assert w.request.copied is True and w.parsing.code_fence
+    plan = ws.estimate(repo, "classify", 1.0)["plan"]
+    assert plan["max_output_tokens"] == 200
+    req, _ = render(w, p.cases["classify"].cases[0], p.incumbent, repo, max_tokens=200)
+    assert req.messages[0]["content"] == FILES["prompts/sort.md"]
+    assert req.messages[1]["content"] == "<ticket>\nRefund $6,400\n</ticket>"
+    assert req.extra == {"temperature": 0}
+
+
+def test_a_prefill_is_sent_and_response_format_stays_off_the_anthropic_api(repo: Path) -> None:
+    from observatory.contracts import Case, Deployment, RequestTemplate, Workload
+    from observatory.runner.render import render
+    w = Workload(id="w", description="d", task_type="extraction", request=RequestTemplate(
+        system="for {q}", fill_system=True, user="{q}", prefill="{",
+        settings={"temperature": 0, "response_format": {"type": "json_object"}}))
+    c = Case(id="c", group="c", split="dev", origin="generated", input={"q": "hi"},
+             expect=[{"type": "contains", "value": "x"}], confirmed=True)
+    d = {"id": "d", "role": "candidate", "model": "m", "base_url": "https://x.test"}
+    req, _ = render(w, c, Deployment(**d, provider="openai_compat", params={"temperature": 1}),
+                    repo)
+    assert [m["content"] for m in req.messages] == ["for hi", "hi", "{"]
+    assert req.messages[-1]["role"] == "assistant"
+    assert req.extra == {"temperature": 1, "response_format": {"type": "json_object"}}
+    req, _ = render(w, c, Deployment(**d, provider="anthropic"), repo)
+    assert req.extra == {"temperature": 0}
+
+
+# --- the grader reads an answer the way the app does --------------------------------------------
+
+@pytest.mark.parametrize("answer, parsing, outcome", [
+    ('```json\n{"priority": "urgent"}\n```', {"code_fence": True}, "pass"),
+    ('```\n{"priority": "urgent"}\n```', {"code_fence": True}, "pass"),
+    ('```json\n{"priority": "urgent"}\n```', {}, "fail"),
+    ('Sure! ```json\n{"priority": "urgent"}\n```', {"code_fence": True}, "fail"),
+    ('"priority": "urgent"}', {"prepend": "{"}, "pass"),
+    ('{"priority": "urgent"}', {"prepend": "{"}, "fail"),
+])
+def test_the_grader_parses_like_the_app(answer: str, parsing: dict, outcome: str) -> None:
+    from observatory.contracts import Case, Parsing, Trial
+    from observatory.grading.grade import grade
+    c = Case(id="c", group="c", split="dev", origin="generated", input={}, confirmed=True,
+             expect=[{"type": "json_object"},
+                     {"type": "field_equals", "field": "priority", "value": "urgent"}])
+    t = Trial(run_id="r", case_id="c", deployment_id="d", status="ok", output_text=answer)
+    assert grade(c, t, Parsing(**parsing)).outcome == outcome
+
+
+def test_an_assessment_says_when_the_prompt_was_reconstructed(repo: Path) -> None:
+    from observatory.contracts import RequestTemplate
+    assert "not read from your code" in assess_mod._fidelity(
+        RequestTemplate(user="x", copied=False, not_copied=["the system prompt"]))
+    assert assess_mod._fidelity(RequestTemplate(user="x", copied=True)) is None
+    assert "top_k" in assess_mod._fidelity(
+        RequestTemplate(user="x", copied=True, not_copied=["the setting top_k"]))
+
+
+def test_a_missing_prompt_file_inside_a_longer_prompt_is_not_an_input(repo: Path) -> None:
+    src = (repo / "agent/triage.py").read_text().replace("system=SYSTEM", 'system="Hi " + SYSTEM')
+    (repo / "agent/triage.py").write_text(src)
+    assert _request(repo, "classify")["system"].startswith("Hi Return only JSON")
+    (repo / "prompts/sort.md").unlink()
+    assert _request(repo, "classify")["copied"] is False
+
+
+def test_an_unused_branch_of_a_wrapper_does_not_decide_the_answer_format(repo: Path) -> None:
+    assert _request(repo, "execute-step")["json_output"] is False
+    assert _request(repo, "critique")["json_output"] is True
+
+
+MODEL = '''
+from typing import Literal, Optional
+from pydantic import BaseModel, Field
+
+class Fields(BaseModel):
+    """What a ticket says."""
+    order_ids: list[str]
+    customer: Optional[str]
+    amount: float | None = None
+    mood: Literal["angry", "happy"] = Field(description="How they feel")
+    refund: bool = False
+'''
+CALL = '''
+from openai import OpenAI
+
+def fields(ticket):
+    r = OpenAI().chat.completions.create(model="gpt-4.1", messages=[
+        {"role": "user", "content": ticket}], response_format={"type": "json_schema",
+        "json_schema": {"name": "f", "schema": Fields.model_json_schema()}})
+    return Fields.model_validate_json(r.choices[0].message.content)
+'''
+
+
+def test_a_simple_pydantic_schema_is_copied_exactly_without_running_it(repo: Path) -> None:
+    (repo / "agent/fields.py").write_text(MODEL + CALL)
+    space: dict = {}
+    exec(MODEL, space)  # the fixture itself, to compare with what pydantic really produces
+    r = _request(repo, "fields")
+    assert r["not_copied"] == []
+    schema = r["settings"]["response_format"]["json_schema"]["schema"]
+    assert schema == space["Fields"].model_json_schema()
+
+
+def test_a_schema_that_is_not_simple_is_reported_not_approximated(repo: Path) -> None:
+    (repo / "agent/fields.py").write_text(MODEL.replace("float | None", "Money | None") + CALL)
+    r = _request(repo, "fields")
+    assert "response_format" not in r["settings"] and "response_format" in r["not_copied"][0]

@@ -24,6 +24,10 @@ export type Harness = {
   upstream: Fact; schema: Fact; null_handling: Fact; on_bad_output: Fact; fallback: Fact; retries: Fact;
   side_effects: Fact; unknowns: string[]; callers: { path: string; line: number; function: string | null; uses: Fact }[];
 };
+export type AppRequest = {
+  copied: boolean; fill_system: boolean; prefill: string | null; settings: Record<string, unknown>; max_tokens: number | null;
+  parsing: { code_fence: boolean; prepend: string }; files: string[]; not_copied: string[];
+};
 export type Call = { id: string; agent: string | null; unsupported: string | null; workload: Workload; harness: Harness | null; snippet: { path: string; start: number; focus: number; lines: string[] } };
 export type Scan = {
   root: string; files_read: number; calls: Call[]; other_calls: CallSite[]; possible: { path: string; line: number; why: string }[];
@@ -33,6 +37,7 @@ export type Scan = {
 export type DraftCase = { id: string; tags: string[]; why?: string; input: Record<string, string>; expect: Record<string, unknown>; critical: boolean };
 export type Draft = {
   summary: string; system: string; user: string; inputs: string[]; json_output: boolean; critical: string[]; cases: DraftCase[];
+  request: AppRequest;
 };
 export type Preview = { model: string; destination: string; files: string[]; characters: number; messages: { role: string; content: string }[] };
 export type Frontier = { model: string; name: string; provider: string; input_per_mtok: number; output_per_mtok: number; context: number | null };
@@ -68,7 +73,7 @@ export type Lab = { id: string; name: string; base_url: string; key_env: string 
 export type Step = { title: string; text: string; action: "copy" | "tests" | "models" | "grid" | "rollout" };
 export type Assessment = {
   run_id: string; workload: string; description: string; best: string | null; headline: string; subline: string; caveat: string | null;
-  offline: boolean; raw: string; health: string | null; next: Step[];
+  offline: boolean; raw: string; health: string | null; fidelity: string | null; next: Step[];
   switch: { name: string; model: string; host: string | null; base_url: string | null; key_env: string | null; params: Record<string, unknown>; where: string[]; parts?: string[] } | null;
   models: ModelResult[]; grid: Record<string, Record<string, Cell>>;
   tests: { id: string; tags: string[]; critical: boolean; input: Record<string, string>; expect: Record<string, unknown>[] }[];

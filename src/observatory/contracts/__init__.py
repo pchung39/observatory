@@ -20,6 +20,7 @@ from .trial import Run, Trial
 from .workload import (
     Acceptance,
     Constraints,
+    Parsing,
     RequestTemplate,
     Required,
     Route,
@@ -31,7 +32,7 @@ from .workload import (
 __all__ = [
     "Case", "CaseFile", "Check", "Contains", "ContractError", "Deployment", "DeploymentsFile",
     "ExactText", "FieldEquals", "FieldIn", "JsonObject", "JsonSchemaCheck", "KnownWrong",
-    "Acceptance", "Constraints", "Route", "MaxOutputTokens", "Price", "Project", "Regex",
+    "Acceptance", "Constraints", "Route", "MaxOutputTokens", "Parsing", "Price", "Project", "Regex",
     "RequestTemplate", "Required", "Run", "Traffic",
     "Trial", "Workload", "WorkloadsFile", "load_project",
 ]

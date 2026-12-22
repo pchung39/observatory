@@ -11,7 +11,7 @@ Fixed rules over graded results, never a model's opinion:
 import statistics
 from collections import defaultdict
 
-from observatory.contracts import Project
+from observatory.contracts import Project, RequestTemplate
 from observatory.report.terminal import _fail_line, build, cell_kind
 
 SMALL = 30  # fewer tests than this: say plainly that it spots problems but cannot rule them out
@@ -48,6 +48,7 @@ def assess(project: Project, run_id: str) -> dict:
         entry = {"id": d, "name": rep.names[d], "current": d == inc,
                  "passed": row.passed, "total": row.cases, "errors": row.errors,
                  "cutoff": sum(c["kind"] == "cutoff" for c in cells.values()),
+                 "cap": w.request.max_tokens,
                  "cost_per_call": cost, "monthly_cost": cost * per_day * 30
                  if cost is not None and per_day else None,
                  "median_ms": statistics.median(times) if times else None}
@@ -83,7 +84,7 @@ def assess(project: Project, run_id: str) -> dict:
                       for c in cases],
             "models": models, "grid": grid, "best": best["id"] if best else None,
             "headline": headline, "subline": subline, "offline": rep.offline,
-            "health": _health(models), "switch": switch,
+            "health": _health(models), "fidelity": _fidelity(w.request), "switch": switch,
             "next": _next(best, models, len(cases)),
             "caveat": (f"{len(cases)} tests are enough to spot problems, not to rule them out. "
                        "Add tests for the cases that matter most before switching.")
@@ -158,7 +159,9 @@ def _verdict(m: dict, parts: list[dict]) -> dict:
         fmt = f" ({m['format_only']} only the format)" if m["format_only"] else ""
         problems.append(f"Wrong on {_n(len(m['broken']), 'test')} your model gets right{fmt}")
     if m["cutoff"]:
-        problems.append(f"{_n(m['cutoff'], 'answer')} cut off by the length limit")
+        problems.append(f"{_n(m['cutoff'], 'answer')} cut off by "
+                        + (f"your app's {m['cap']}-token limit" if m.get("cap")
+                           else "the length limit"))
     if m["errors"]:
         problems.append(f"No answer on {_n(m['errors'], 'call')}")
     if not m["broken"] and not m["critical"] and m["errors"] == 0:
@@ -202,6 +205,15 @@ def _headline(best: dict | None, models: list[dict]) -> tuple[str, str]:
             f"No open model is ready yet. The closest, {best['name']}: {first}.")
 
 
+def _fidelity(r: RequestTemplate) -> str | None:
+    """Say when the tests did not send exactly what the app sends."""
+    left_out = "; ".join(r.not_copied)
+    if r.copied is False:
+        return ("The prompt in these tests was reconstructed, not read from your code, so the "
+                f"results may not match your app. Not copied: {left_out or 'the prompt'}.")
+    return f"These tests left out something your app sends: {left_out}." if left_out else None
+
+
 def _health(models: list[dict]) -> str | None:
     """Say when the results say more about the tests or the setup than about the models."""
     cur = next((m for m in models if m["current"]), None)
@@ -209,7 +221,9 @@ def _health(models: list[dict]) -> str | None:
         return None
     if cur["cutoff"] * 2 >= cur["total"]:
         return (f"{cur['cutoff']} of {cur['name']}'s answers were cut off by the length limit, "
-                "so these results do not measure quality. Run again with more room.")
+                "so these results do not measure quality. "
+                + (f"Your app allows {cur['cap']} tokens." if cur.get("cap")
+                   else "Run again with more room."))
     if cur["passed"] * 2 < cur["total"]:
         return (f"Your current model, {cur['name']}, passed only {cur['passed']} of "
                 f"{cur['total']} tests. Check that the tests ask for what your app really "
