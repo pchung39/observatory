@@ -24,7 +24,7 @@ export type Harness = {
   upstream: Fact; schema: Fact; null_handling: Fact; on_bad_output: Fact; fallback: Fact; retries: Fact;
   side_effects: Fact; unknowns: string[]; callers: { path: string; line: number; function: string | null; uses: Fact }[];
 };
-export type Call = { id: string; agent: string | null; workload: Workload; harness: Harness | null; snippet: { path: string; start: number; focus: number; lines: string[] } };
+export type Call = { id: string; agent: string | null; unsupported: string | null; workload: Workload; harness: Harness | null; snippet: { path: string; start: number; focus: number; lines: string[] } };
 export type Scan = {
   root: string; files_read: number; calls: Call[]; other_calls: CallSite[]; possible: { path: string; line: number; why: string }[];
   notes: string[]; project: { workloads?: { id: string }[]; cases?: Record<string, unknown[]>; error?: string } | null;

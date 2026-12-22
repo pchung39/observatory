@@ -102,7 +102,6 @@ export default function Tests({ root, call, onSaved }: Props) {
           <section className="panel">
             <div className="ph"><div className="stack"><h2>Before anything is sent</h2><p>Review what leaves this machine, then draft.</p></div><Icon name="lock" /></div>
             <div className="pb stack" style={{ gap: 16 }}>
-              {call.agent && <div className="callout warn"><Icon name="warn" /><span>This call is an agent loop, so the tests will check single steps of it.</span></div>}
               <dl className="dl">
                 <dt>Sent to</dt><dd>{preview.destination} · {preview.model}</dd>
                 <dt>Key</dt><dd className="mono">OPENROUTER_API_KEY</dd>

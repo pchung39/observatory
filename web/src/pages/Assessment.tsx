@@ -3,7 +3,7 @@ import { api, q, type Assessment as A, type Cell, type ModelResult, secs, type S
 import Method from "../Method";
 import { Bar, Icon, Logo, Mark, Spinner } from "../ui";
 
-const VERDICT = { replace: ["Can replace", "good"], partial: ["Can take part", "accent"], not_yet: ["Not yet", "bad"] } as const;
+const VERDICT = { replace: ["No problems found", "good"], partial: ["Kept up on part", "accent"], not_yet: ["Not yet", "bad"] } as const;
 const WORD: Record<string, string> = { pass: "Right", wrong: "Wrong", format: "Right value, wrong format", cutoff: "Cut off", error: "No answer", missing: "No result" };
 const KINDS = ["pass", "wrong", "format", "cutoff", "error"] as const;
 

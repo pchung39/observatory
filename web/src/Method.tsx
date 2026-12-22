@@ -28,8 +28,8 @@ const OUTCOMES: [string, string, string][] = [
 ];
 
 const VERDICTS: [string, string, string][] = [
-  ["good", "Can replace", "Right on every test your model gets right, no critical miss, and it answered every call."],
-  ["accent", "Can do part", "The same, but only for some kinds of request (the tags on your tests), with no critical miss anywhere."],
+  ["good", "No problems found", "Right on every test your model gets right, no critical miss, and it answered every call. That is a reason to try it, not proof."],
+  ["accent", "Kept up on part", "The same, but only for some kinds of request (the tags on your tests), with no critical miss anywhere."],
   ["outline", "Not yet", "Anything less. Your current model stays."],
 ];
 

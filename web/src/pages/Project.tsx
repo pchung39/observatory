@@ -73,8 +73,8 @@ export default function Project({ scan, onScan, onChoose, onSaved }: Props) {
   return (
     <>
       <Bar crumb={<><span>Project</span><Icon name="chev" size={12} /><b>{name}</b>{call && <><Icon name="chev" size={12} /><b>{call.id}</b></>}</>}>
-        {call && saved.includes(call.id) && <button className="btn ghost" onClick={() => onSaved(call.id)}>Use saved tests</button>}
-        {call && <button className="btn accent" onClick={() => onChoose(call)}><Icon name="spark" />Draft tests</button>}
+        {call && !call.unsupported && saved.includes(call.id) && <button className="btn ghost" onClick={() => onSaved(call.id)}>Use saved tests</button>}
+        {call && <button className="btn accent" disabled={!!call.unsupported} title={call.unsupported ? "Not supported yet" : undefined} onClick={() => onChoose(call)}><Icon name="spark" />Draft tests</button>}
       </Bar>
       <div className="content">
         <section className="intro">
@@ -87,15 +87,15 @@ export default function Project({ scan, onScan, onChoose, onSaved }: Props) {
           <div className="stat"><span className="k">AI calls</span><span className="v">{scan.calls.length}</span><span className="d">jobs a model does</span></div>
           <div className="stat"><span className="k">Providers</span><span className="v">{providers.size}</span><span className="d">{[...providers].join(", ") || "none"}</span></div>
           <div className="stat"><span className="k">Files read</span><span className="v">{scan.files_read}</span><span className="d">never run</span></div>
-          <div className="stat"><span className="k">Unclear</span><span className="v" style={{ color: scan.possible.length ? "var(--warn)" : undefined }}>{scan.possible.length}</span>
-            <span className="d">{scan.possible.length ? "could not be traced" : "everything traced"}</span></div>
+          <div className="stat"><span className="k">Not testable</span><span className="v" style={{ color: scan.possible.length ? "var(--warn)" : undefined }}>{scan.possible.length}</span>
+            <span className="d">{scan.possible.length ? "found, listed below" : "every call traced"}</span></div>
         </section>
 
         {scan.calls.length === 0 ? (
           <section className="panel"><div className="pb stack">
             <h2>No AI calls found</h2>
-            <p className="muted">Observatory recognises the OpenAI, Anthropic, Mistral and OpenRouter SDKs, clients passed through wrappers, and plain HTTP
-              calls to them, in Python and TypeScript.</p></div></section>
+            <p className="muted">Observatory recognises the OpenAI, Anthropic, Mistral and OpenRouter SDKs, and clients passed through wrappers, in Python
+              and TypeScript. Plain HTTP calls in Python are listed but cannot be tested yet.</p></div></section>
         ) : (
           <div className="grid2">
             <section className="panel sticky">
@@ -105,12 +105,12 @@ export default function Project({ scan, onScan, onChoose, onSaved }: Props) {
                   const w = c.workload.call;
                   return (
                     <button key={c.id} className={`li ${i === sel ? "on" : ""}`} role="radio" aria-checked={i === sel} onClick={() => setSel(i)}>
-                      <span className="row between"><Provider name={w.provider.value} /><span className="mono faint">{w.path}:{w.line}</span></span>
+                      <span className="row between"><Provider name={w.provider.value} /><span className="mono faint">{c.snippet.path}:{c.snippet.focus}</span></span>
                       <span className="t">{c.id}</span>
                       <span className="row" style={{ gap: 6 }}>
                         <span className="badge outline mono" style={{ fontSize: 11.5 }}>{w.model.status === "unknown" ? "model set at runtime" : w.model.value}</span>
                         {/json/i.test(w.response_format.value) && <span className="badge">JSON</span>}
-                        {c.agent && <span className="badge warn">Agent loop</span>}
+                        {c.unsupported && <span className="badge warn">Uses tools · not supported yet</span>}
                         {saved.includes(c.id) && <span className="badge good">Tests saved</span>}
                       </span>
                     </button>
@@ -119,7 +119,7 @@ export default function Project({ scan, onScan, onChoose, onSaved }: Props) {
               </div>
               {scan.possible.length > 0 && (
                 <div className="pf" style={{ display: "block" }}>
-                  <span className="small muted">Unclear</span>
+                  <span className="small muted">Found, but not testable</span>
                   <ul className="plain small" style={{ marginTop: 6 }}>{scan.possible.map((p) => <li key={`${p.path}:${p.line}`}><span className="mono">{p.path}:{p.line}</span> · {p.why}</li>)}</ul>
                 </div>
               )}
@@ -159,8 +159,8 @@ function Detail({ call }: { call: Call }) {
       </div>
       {tab === "flow" ? (
         <div className="pb stack" style={{ gap: 20 }}>
-          {call.agent && <div className="callout warn"><Icon name="warn" />
-            <span><b>Agent loop.</b> Observatory found that {call.agent}. Tests check whether a model takes the right step, not a whole run.</span></div>}
+          {call.unsupported && <div className="callout warn"><Icon name="warn" />
+            <span><b>Not supported yet.</b> Observatory can't test this call fairly: {call.unsupported}.</span></div>}
           <div className="flow" role="list" aria-label="How the call flows through the app">
             {flow.map(([k, f]) => (
               <div key={k} role="listitem" className={`node ${f.status}`}>

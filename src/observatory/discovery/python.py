@@ -124,6 +124,16 @@ def module_name(path: str) -> str:
     return ".".join(parts)
 
 
+def import_source(mod: Module, node: ast.ImportFrom) -> str:
+    """The module a `from … import` reads, with leading dots resolved against this file."""
+    if not node.level:
+        return node.module or ""
+    package = mod.name.split(".")
+    drop = node.level - Path(mod.path).name.startswith("__init__.")
+    base = package[: len(package) - drop] if drop else package
+    return ".".join([*base, *([node.module] if node.module else [])])
+
+
 def load(root: Path, rel: str) -> Module:
     source = (root / rel).read_text(encoding="utf-8", errors="replace")
     tree = ast.parse(source, filename=rel)
@@ -133,9 +143,10 @@ def load(root: Path, rel: str) -> Module:
             for a in node.names:
                 mod.imports[a.asname or a.name.split(".")[0]] = (
                     a.name if a.asname else a.name.split(".")[0], node.lineno)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            for a in node.names:
-                mod.imports[a.asname or a.name] = (f"{node.module}.{a.name}", node.lineno)
+        elif isinstance(node, ast.ImportFrom):
+            source = import_source(mod, node)
+            for a in node.names if source else ():
+                mod.imports[a.asname or a.name] = (f"{source}.{a.name}", node.lineno)
     for node in tree.body:
         if isinstance(node, ast.Assign):
             for t in node.targets:
@@ -298,6 +309,11 @@ def model_fact(node: ast.expr | None, frame: Frame, call_cite: str,
         if const is not None:
             m, assign = const
             return model_fact(assign.value, Frame(m, None), call_cite, modules, note)
+    if isinstance(node, ast.Attribute):
+        const = module_const(node, frame.mod, modules)
+        if const is not None:
+            m, assign = const
+            return model_fact(assign.value, Frame(m, None), call_cite, modules, note)
     if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
         return or_chain(node, frame, here, modules)
     return Fact(value=unparse(node), status="unknown", cite=[here], note="computed at runtime")
@@ -337,6 +353,16 @@ def or_chain(node: ast.BoolOp, frame: Frame, here: str, modules: dict[str, Modul
     return Fact(value=" or ".join(dict.fromkeys(defaults)), status="inferred", cite=[here],
                 note=("by default; " + " or ".join(overrides) + " can choose another at runtime")
                 if overrides else None)
+
+
+def module_const(node: ast.Attribute, mod: Module,
+                 modules: dict[str, Module]) -> tuple[Module, ast.Assign] | None:
+    """`config.MODEL`, where config is another module of this repo."""
+    head = dotted(node.value)
+    other = modules.get(mod.imports.get(head or "", ("", 0))[0])
+    if other is not None and node.attr in other.consts:
+        return other, other.consts[node.attr]
+    return None
 
 
 def resolve_const(name: str, mod: Module,
@@ -636,9 +662,49 @@ def enclosing(mod: Module) -> dict[int, ast.FunctionDef | ast.AsyncFunctionDef]:
     return out
 
 
+def root_call(node: ast.expr) -> ast.Call | None:
+    """The call a method chain starts from: `client()` in `client().messages.create`."""
+    while isinstance(node, ast.Attribute):
+        node = node.value
+    return node if isinstance(node, ast.Call) else None
+
+
+def chain_name(node: ast.expr) -> str | None:
+    """`dotted`, but a chain may start from a call: `client().messages.create`."""
+    name = dotted(node)
+    start = root_call(node)
+    if name is not None or start is None:
+        return name
+    attrs: list[str] = []
+    while isinstance(node, ast.Attribute):
+        attrs.append(node.attr)
+        node = node.value
+    head = dotted(start.func)
+    return ".".join([f"{head}()", *reversed(attrs)]) if head else None
+
+
+EMBEDDINGS = ("embeddings", "create")
+HTTP_POSTS = {"post", "stream", "request"}
+
+
+def raw_http_call(call: ast.Call, func: ast.AST | None) -> bool:
+    """`httpx.post(url, json={"model": …, "messages": …})`: a model call without an SDK."""
+    name = dotted(call.func)
+    if name is None or name.rpartition(".")[2] not in HTTP_POSTS:
+        return False
+    body = next((kw.value for kw in call.keywords if kw.arg == "json"), None)
+    if isinstance(body, ast.Name) and func is not None:
+        body = next((n.value for n in ast.walk(func) if isinstance(n, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == body.id for t in n.targets)), body)
+    if not isinstance(body, ast.Dict):
+        return False
+    keys = {k.value for k in body.keys if isinstance(k, ast.Constant)}
+    return "model" in keys and bool(keys & {"messages", "prompt", "input", "contents"})
+
+
 def match(call: ast.Call) -> tuple[str, str, bool] | None:
     """(root, api, distinctive) when the call looks like a model call."""
-    name = dotted(call.func)
+    name = chain_name(call.func)
     if name is None:
         return None
     if name in FUNCTIONS:
@@ -666,11 +732,24 @@ def find_calls(mod: Module, modules: dict[str, Module], repo_sdks: set[str]) -> 
                                    f"calls a method of client `{root}` chosen at runtime with "
                                    "getattr, so the API cannot be read here"))
             continue
+        if raw_http_call(node, func):
+            found.append(Found(mod, node, func, "http", None,
+                               "a model call over plain HTTP, without an SDK. Observatory sees "
+                               "it but cannot test it yet"))
+            continue
+        name = chain_name(node.func) or ""
+        if tuple(name.split(".")[-2:]) == EMBEDDINGS and repo_sdks:
+            found.append(Found(mod, node, func, "embeddings.create", None,
+                               "an embeddings call: it returns numbers, not an answer, so these "
+                               "tests do not apply"))
+            continue
         hit = match(node)
         if hit is None:
             continue
         root, api, distinctive = hit
-        traced = trace_client(root, mod, modules, func)
+        start = root_call(node.func)
+        traced = (built_by(start, mod, modules) if start is not None else None
+                  ) or trace_client(root, mod, modules, func)
         if traced is not None:
             provider, client = traced
             found.append(Found(mod, node, func, api, provider, client=client))
@@ -679,6 +758,46 @@ def find_calls(mod: Module, modules: dict[str, Module], repo_sdks: set[str]) -> 
             continue
         found.append(Found(mod, node, func, api, None, untraced_why(root, mod, func)))
     return found
+
+
+def built_by(start: ast.Call, mod: Module, modules: dict[str, Module]
+             ) -> tuple[Fact, tuple[Module, ast.Call]] | None:
+    """The client a chain starts from: `Anthropic().messages…`, or `get_client().messages…`
+    where get_client is a function of this repo that builds one."""
+    where, call = mod, start
+    provider = client_provider(mod, start)
+    if provider is None:
+        hit = resolve_function(start.func, mod, modules)
+        if hit is None:
+            return None
+        where, func = hit
+        for node in ast.walk(func):
+            if isinstance(node, ast.Call) and client_provider(where, node):
+                provider, call = client_provider(where, node), node
+                break
+    if provider is None:
+        return None
+    call = client_call(where, call)
+    return Fact(value=provider, status="observed", cite=[cite(where.path, call)]), (where, call)
+
+
+def resolve_function(node: ast.expr, mod: Module, modules: dict[str, Module]
+                     ) -> tuple[Module, ast.FunctionDef | ast.AsyncFunctionDef] | None:
+    """The function of this repo that a call names, here or in an imported module."""
+    name = dotted(node)
+    if name is None:
+        return None
+    head, _, last = name.rpartition(".")
+    if not head or head in ("self", "cls"):
+        if last in mod.functions:
+            return mod, mod.functions[last]
+        head, _, last = mod.imports.get(last, ("", 0))[0].rpartition(".")
+        other = modules.get(head)
+    else:
+        other = modules.get(mod.imports.get(head, ("", 0))[0])
+    if other is not None and last in other.functions:
+        return other, other.functions[last]
+    return None
 
 
 def imported_client(root: str, mod: Module, modules: dict[str, Module]

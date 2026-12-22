@@ -107,10 +107,10 @@ def _next(best: dict | None, models: list[dict], n_tests: int) -> list[dict]:
                           "run the same tests.", "action": "models"}]
         return steps + ([more] if n_tests < SMALL else [])
     if best["verdict"] == "replace":
-        first = {"title": f"Switch this call to {best['name']}",
+        first = {"title": f"Try this call on {best['name']}",
                  "text": "Change the settings below. Nothing else in your code moves."}
     else:
-        first = {"title": f"Switch part of this call to {best['name']}",
+        first = {"title": f"Try part of this call on {best['name']}",
                  "text": f"It matched {cur['name']} on {_join(best['movable'])} requests. Your "
                          "app needs a way to tell those apart and send only them."}
     steps = [first | {"action": "copy"}]
@@ -189,11 +189,12 @@ def _headline(best: dict | None, models: list[dict]) -> tuple[str, str]:
     cur = next(m for m in models if m["current"])
     save = f", for {best['saving']:.0%} less" if best.get("saving") else ""
     if best["verdict"] == "replace":
-        return (f"{best['name']} can do this job.",
+        found = "problems found" if best["passed"] == best["total"] else "new mistakes"
+        return (f"{best['name']}: no {found} in {_n(best['total'], 'test')}.",
                 f"{best['passed']} of {best['total']} tests right, against {cur['passed']} "
                 f"for {cur['name']}{save}.")
     if best["verdict"] == "partial":
-        return (f"{best['name']} can do part of this job.",
+        return (f"{best['name']} kept up on part of this job.",
                 f"It matches {cur['name']} on {_join(best['movable'])}{save}. "
                 f"Keep {cur['name']} for the rest.")
     first = best["reasons"][0].lower() if best.get("reasons") else "fell short"

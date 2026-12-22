@@ -25,6 +25,7 @@ from observatory.catalog.sync import catalog_client, load_snapshot, sync, write_
 from observatory.contracts import load_project
 from observatory.discovery import discover
 from observatory.discovery.harness import build
+from observatory.discovery.scan import generic_wrapper
 from observatory.discovery.scan import scan as raw_scan
 from observatory.plan import build_plan
 from observatory.runner.run import new_run_id, run_plan
@@ -73,18 +74,30 @@ def open_source(source: str) -> Path:
 
 # 2. scan --------------------------------------------------------------------------------------
 
-def _harnesses(root: Path) -> dict[tuple[str, int], dict]:
-    """The harness of every call, keyed by where the call is: entries can share a name."""
+def _where(w) -> tuple:
+    """What tells two calls apart: entries can share a name, and callers can share a wrapper."""
+    return (w.path, w.line, w.entry, w.call.path, w.call.line, tuple(w.call.prompt.cite))
+
+
+def _harnesses(root: Path) -> dict[tuple, dict]:
+    """What surrounds every call: its harness, where the app asks for it, and its tools."""
     s = raw_scan(root)
     out = {}
     for e in s.entries:
-        out[(e.workload.call.path, e.workload.call.line)] = build(s, e).model_dump(by_alias=True)
+        w, site = e.workload, None
+        if len(e.chain) > 1 and generic_wrapper(e.found, e.found.func):
+            site = (e.chain[0][0].path, e.chain[1][2].lineno)  # the prompt is there
+        out[_where(w)] = {"harness": build(s, e).model_dump(by_alias=True),
+                          "site": site or (w.call.path, w.call.line),
+                          "tools": any(kw.arg in ("tools", "functions")
+                                       for kw in e.found.call.keywords)}
     if s.ts is not None:
         from observatory.discovery import harness_ts
         for e in s.ts.entries:
             w = e.workload
-            out[(w.call.path, w.call.line)] = harness_ts.build(
-                str(s.root), s.ts, e).model_dump(by_alias=True)
+            out[_where(w)] = {"harness": harness_ts.build(
+                str(s.root), s.ts, e).model_dump(by_alias=True),
+                "site": (w.call.path, w.call.line), "tools": False}
     return out
 
 
@@ -120,16 +133,33 @@ def _agent_loop(root: Path, w) -> str | None:
     return "it passes tools to the model, so the answer may be a tool call"
 
 
+TOOLS_LATER = ("it gives the model tools, and tool calls cannot be graded yet, so a right answer "
+               "would be marked wrong")
+
+
+def _call(root: Path, call_id: str) -> dict:
+    """One scanned call that tests can be written for, or a plain refusal."""
+    scanned = {c["id"]: c for c in scan(root)["calls"]}
+    if call_id not in scanned:
+        raise WorkspaceError(f"no call with id {call_id}")
+    if scanned[call_id]["unsupported"]:
+        raise WorkspaceError(f"{call_id} is not supported yet: {scanned[call_id]['unsupported']}")
+    return scanned[call_id]
+
+
 def scan(root: Path) -> dict:
     """Every model call the code shows, with its harness. Reads source only; runs nothing."""
     inv = discover(root)
-    harness = _harnesses(root)
+    around = _harnesses(root)
     calls = []
     for cid, w in zip(_call_ids(inv.workloads), inv.workloads, strict=True):
-        calls.append({"id": cid, "workload": w.model_dump(),
-                      "harness": harness.get((w.call.path, w.call.line)),
-                      "agent": _agent_loop(root, w),
-                      "snippet": _snippet(root, w.call.path, w.call.line)})
+        near = around.get(_where(w)) or {"harness": None, "tools": False,
+                                         "site": (w.call.path, w.call.line)}
+        agent = _agent_loop(root, w)
+        tools = bool(agent) or near["tools"]
+        calls.append({"id": cid, "workload": w.model_dump(), "harness": near["harness"],
+                      "agent": agent, "unsupported": TOOLS_LATER if tools else None,
+                      "snippet": _snippet(root, *near["site"])})
     return {"root": str(root), "files_read": len(inv.files_read), "calls": calls,
             "other_calls": [c.model_dump() for c in inv.other_calls],
             "possible": [p.model_dump() for p in inv.possible], "notes": inv.notes,
@@ -230,10 +260,7 @@ def draft_preview(root: Path, call_id: str, drafter: str = DRAFTER) -> dict:
 def draft_request(root: Path, call_id: str, count: int = DRAFT_COUNT,
                   avoid: list[str] | None = None, drafter: str = DRAFTER) -> dict:
     """The drafting request for `count` tests, steering clear of tests that already exist."""
-    scanned = {c["id"]: c for c in scan(root)["calls"]}
-    if call_id not in scanned:
-        raise WorkspaceError(f"no call with id {call_id}")
-    c = scanned[call_id]
+    c = _call(root, call_id)
     files = sorted({c["workload"]["path"], c["workload"]["call"]["path"]})
     code = "\n\n".join(f"# file: {f}\n{(root / f).read_text(errors='replace')[:20000]}"
                        for f in files)
@@ -262,10 +289,7 @@ def _key() -> str:
 def draft_tests(root: Path, call_id: str, count: int = DRAFT_COUNT,
                 avoid: list[str] | None = None, drafter: str = DRAFTER) -> dict:
     if demo.on():
-        calls = {c["id"]: c for c in scan(root)["calls"]}
-        if call_id not in calls:
-            raise WorkspaceError(f"no call with id {call_id}")
-        return demo.draft(calls[call_id], count, avoid or [])
+        return demo.draft(_call(root, call_id), count, avoid or [])
     preview = draft_request(root, call_id, count, avoid, drafter)
     r = httpx.post(f"{OPENROUTER_BASE}/chat/completions", timeout=180,
                    headers={"authorization": f"Bearer {_key()}"},
