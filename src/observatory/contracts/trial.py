@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from .deployment import Deployment
+
 
 class Trial(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -55,6 +57,9 @@ class Run(BaseModel):
     workload_id: str
     split: Literal["dev", "holdout", "all"]
     deployment_ids: list[str]
+    # the models as they were tested, so later project edits cannot change what a run says;
+    # empty on runs saved before this was kept
+    deployments: list[Deployment] = []
     case_ids: list[str]
     skipped_unconfirmed: int = 0
     created_at: str

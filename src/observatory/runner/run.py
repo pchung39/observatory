@@ -282,11 +282,13 @@ def run_plan(project: Project, plan: Plan, *, run_id: str | None = None,
                         + "\n  ".join(problems))
     if not (project.root / "plans" / f"{plan.id}.yaml").exists():
         write_plan(project, plan)
+    planned = {d.id for d in plan.deployments}
     all_in_split = [c for c in project.cases[plan.workload].cases
                     if plan.split == "all" or c.split == plan.split]
     run = Run(
         id=run_id or new_run_id(), workload_id=plan.workload, split=plan.split,
         deployment_ids=[d.id for d in plan.deployments], case_ids=list(plan.case_ids),
+        deployments=[d for d in project.deployments if d.id in planned],
         skipped_unconfirmed=sum(not c.confirmed for c in all_in_split),
         created_at=datetime.now(UTC).isoformat(timespec="seconds"),
         observatory_version=__version__, plan_id=plan.id, repeats=plan.repeats,

@@ -76,7 +76,7 @@ def assess(project: Project, run_id: str) -> dict:
             m |= {"verdict": "unclear"}
     best = None if health else _best(candidates)
     headline, subline = _headline(best, models)
-    deps = {d.id: d for d in project.deployments}
+    deps = {d.id: d for d in rep.project.deployments}
     switch = None
     if best is not None and best["verdict"] != "not_yet":
         d = deps[best["id"]]

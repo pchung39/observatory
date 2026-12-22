@@ -574,14 +574,16 @@ def run_status(root: Path, run_id: str) -> dict:
     finally:
         store.close()
     p = load_project(obs_dir(root))
-    names = {d.id: d.display_name for d in p.deployments}
     last: dict[tuple[str, str], Any] = {}
     for t in trials:  # retries: the latest attempt for each model and test stands
         if t.status != "sent":
             last.pop((t.deployment_id, t.case_id), None)
             last[(t.deployment_id, t.case_id)] = t
     done = list(last.values())
-    graded = _graded(p, run_id) if done else {}
+    graded: dict[str, dict[str, str]] = {}
+    if done:
+        p, graded = _graded(p, run_id)
+    names = {d.id: d.display_name for d in p.deployments}
     cells: dict[str, dict[str, str]] = {}
     stats: dict[str, dict] = {}
     for t in done:
@@ -607,9 +609,11 @@ def run_status(root: Path, run_id: str) -> dict:
             "done": state["done"], "error": state["error"]}
 
 
-def _graded(p: Any, run_id: str) -> dict[str, dict[str, str]]:
-    """Grade what has arrived so far, with the same fixed rules as the final assessment."""
-    from observatory.report.terminal import _load
+def _graded(p: Any, run_id: str) -> tuple[Any, dict[str, dict[str, str]]]:
+    """Grade what has arrived so far, with the same fixed rules as the final assessment. Also
+    returns the project as this run saw it."""
+    from observatory.report.terminal import load_view
     from observatory.web.assess import grade_grid
-    return {d: {c: v["kind"] for c, v in row.items()}
-            for d, row in grade_grid(_load(p, run_id)).items()}
+    view = load_view(p, run_id)
+    return view.project, {d: {c: v["kind"] for c, v in row.items()}
+                          for d, row in grade_grid(view).items()}

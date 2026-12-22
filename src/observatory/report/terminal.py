@@ -9,9 +9,10 @@ from collections import Counter
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
-from observatory.contracts import Case, FieldEquals, Project, Run, Trial
+from observatory.contracts import Case, Deployment, FieldEquals, Project, Run, Trial
 from observatory.decisions.paired import Paired, compare
 from observatory.grading import Grade, grade
+from observatory.plan import PlanError, load_plan, settings_hash
 from observatory.runner.run import latest_attempts
 from observatory.runner.store import Store
 
@@ -108,6 +109,36 @@ def _case_result(pairs: list[tuple[Trial, Grade]]) -> CaseResult:
     return CaseResult(g, t, passes, len(graded), len(pairs))
 
 
+def as_run(project: Project, run: Run) -> Project:
+    """The project with the models this run tested, not the ones it lists today."""
+    tested = list(run.deployments) or _from_plan(project, run)
+    if not any(d.role == "incumbent" for d in tested):
+        tested.insert(0, project.incumbent)
+    return replace(project, deployments=tested)
+
+
+def _from_plan(project: Project, run: Run) -> list[Deployment]:
+    """Models for a run saved before runs kept them. Its plan has each one's id and model, and a
+    fingerprint that says whether today's entry is still the same one."""
+    today = {d.id: d for d in project.deployments}
+    try:
+        planned = {p.id: p for p in
+                   load_plan(project.root / "plans" / f"{run.plan_id}.yaml").deployments}
+    except PlanError:
+        planned = {}
+    out = []
+    for i in run.deployment_ids:
+        d, p = today.get(i), planned.get(i)
+        if d is not None and (p is None or settings_hash(d) == p.settings_hash
+                              or d.model == p.model):
+            out.append(d)
+        elif p is not None:  # the rest of its settings are lost: leave them empty
+            out.append(Deployment.model_construct(
+                id=i, provider=p.provider, model=p.model,
+                role="incumbent" if i == project.incumbent.id else "candidate"))
+    return out
+
+
 def _load(project: Project, run_id: str) -> RunView:
     store = Store(project.root / "runs" / "observatory.db")
     try:
@@ -115,6 +146,7 @@ def _load(project: Project, run_id: str) -> RunView:
         trials = store.trials(run_id)
     finally:
         store.close()
+    project = as_run(project, run)
     cases = {c.id: c for c in project.cases[run.workload_id].cases}
     parsing = project.workload(run.workload_id).parsing
     by_dep: dict[str, list[Trial]] = {d: [] for d in run.deployment_ids}
@@ -350,6 +382,7 @@ def _next_steps(view: RunView, row: ScreenRow, dep: str) -> list[tuple[str, str]
 
 def build(project: Project, run_id: str) -> Report:
     view = _load(project, run_id)
+    project = view.project
     store = Store(project.root / "runs" / "observatory.db")
     try:
         run = store.get_run(run_id)
