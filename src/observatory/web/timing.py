@@ -112,3 +112,24 @@ def cost_per_right(trials: list[Trial], passed: int) -> float | None:
     if not passed or not costs or any(c is None for c in costs):
         return None
     return sum(c for c in costs if c is not None) / passed
+
+
+def why_faster(best: dict, current: dict) -> str | None:
+    """One sentence on the speed difference, naming a cause only when one part explains most of
+    it. None when there is no real difference or nothing to split."""
+    a, b = best["time"], current["time"]
+    if a is None or b is None:
+        return None
+    diff = best["median_ms"] - current["median_ms"]
+    if abs(diff) < max(100, 0.05 * current["median_ms"]):
+        return None
+    line = (f"{best['name']} answers {abs(diff) / 1000:.1f} s "
+            f"{'sooner' if diff < 0 else 'later'} than {current['name']}")
+    if a["hidden"] or b["hidden"]:  # waiting and thinking cannot be compared one by one
+        return line + "."
+    parts = {k: a[f"{k}_ms"] - b[f"{k}_ms"] for k in ("waiting", "thinking", "writing")}
+    main = max(parts, key=lambda k: parts[k] / diff)
+    others = max(v / diff for k, v in parts.items() if k != main)
+    if parts[main] / diff <= 0.5 or others > 0.5:
+        return line + "."
+    return line + f", mostly from {'less' if diff < 0 else 'more'} {main}."

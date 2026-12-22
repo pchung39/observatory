@@ -148,3 +148,16 @@ def test_demo_answers_fit_a_call_that_starts_the_answer_itself(
         time.sleep(0.02)
     a = assess(load_project(ws.obs_dir(repo)), rid)
     assert next(m for m in a["models"] if m["current"])["passed"] > 5
+
+
+def test_the_demo_shows_models_that_think_and_one_told_not_to(repo: Path, offline: None) -> None:
+    call = ws.scan(repo)["calls"][0]["id"]
+    ws.save_tests(repo, call, ws.draft_tests(repo, call), ws.frontier_models()[0], 1000)
+    ws.use_models(repo, [p["deployment"] for p in ws.candidates(repo, call)["picks"]])
+    rid = ws.start_run(repo, call, 5)
+    while not ws.run_status(repo, rid)["done"]:
+        time.sleep(0.02)
+    models = {m["id"]: m for m in assess(load_project(ws.obs_dir(repo)), rid)["models"]}
+    assert [m["thinking"] for m in models.values()] == ["on", "off", "on", None]
+    assert models["current"]["time"]["thinking_ms"] > 0
+    assert models["deepseek-v4-1-flash"]["time"]["thinking_ms"] == 0

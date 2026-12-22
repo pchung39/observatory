@@ -102,3 +102,41 @@ def test_the_assessment_reads_what_was_really_sent(tmp_path: Path) -> None:
     t = trial(raw_request_path="a.json")
     assert sent_request(tmp_path, [t]) == {"reasoning": {"effort": "none"}}
     assert sent_request(tmp_path, [trial(raw_request_path="gone.json"), trial()]) is None
+
+
+def test_every_model_in_an_assessment_explains_its_time_and_cost(tmp_path: Path) -> None:
+    import shutil
+
+    from observatory.contracts import load_project
+    from observatory.runner.run import run_workload
+    from observatory.web.assess import assess
+    example = Path(__file__).parents[1] / "examples" / "support-logs"
+    shutil.copytree(example, tmp_path / "app", ignore=shutil.ignore_patterns("runs"))
+    p = load_project(tmp_path / "app" / ".observatory")
+    a = assess(p, run_workload(p, "deployment-lookup"))
+    for m in a["models"]:
+        t = m["time"]
+        assert t["waiting_ms"] + t["thinking_ms"] + t["writing_ms"] == pytest.approx(
+            m["median_ms"])
+        assert m["thinking"] is None  # nothing asked, nothing reported
+        assert m["cost_per_right"] >= m["cost_per_call"]
+        assert "writing_speed" in m
+
+
+def _model(name: str, w: float, t: float | None, a: float, hidden: bool = False) -> dict:
+    return {"name": name, "median_ms": w + (t or 0) + a,
+            "time": {"waiting_ms": w, "thinking_ms": t, "writing_ms": a, "hidden": hidden}}
+
+
+@pytest.mark.parametrize(("best", "expected"), [
+    (_model("Open", 700, 0, 1700),
+     "Open answers 1.6 s sooner than Yours, mostly from less thinking."),
+    (_model("Open", 4800, 1800, 1400),
+     "Open answers 4.0 s later than Yours, mostly from more waiting."),
+    (_model("Open", 400, 1200, 1000), "Open answers 1.4 s sooner than Yours."),  # no main cause
+    (_model("Open", 800, 1800, 1450), None),  # about the same
+    (_model("Open", 700, None, 1300, True), "Open answers 2.0 s sooner than Yours."),
+    ({"name": "Open", "median_ms": 5, "time": None}, None)])
+def test_the_main_reason_for_a_speed_difference(best: dict, expected: str | None) -> None:
+    from observatory.web.timing import why_faster
+    assert why_faster(best, _model("Yours", 800, 1800, 1400)) == expected

@@ -189,7 +189,8 @@ def candidates(obs: Path, workload_id: str) -> dict:
                "script": f"offline/{did}.yaml",
                # what a real pick would carry, so the switch settings read true; never called
                "base_url": "https://openrouter.ai/api/v1", "api_key_env": "OPENROUTER_API_KEY",
-               "params": {"provider": {"order": [host.lower()], "allow_fallbacks": False}},
+               "params": {"provider": {"order": [host.lower()], "allow_fallbacks": False}}
+               | ({"reasoning": {"effort": "none"}} if role == "strongest" else {}),
                "price": {"input_per_mtok": i, "output_per_mtok": o, "source": "demo",
                          "as_of": date.today().isoformat()}}
         picks.append({"role": role, "model": model, "name": name, "host": host,
@@ -227,6 +228,7 @@ MIX = {"current": (0.86, 0.09, 0.0, 0.05, 0.0), "strongest": (0.78, 0.12, 0.04, 
        "best_value": (0.62, 0.2, 0.08, 0.1, 0.0), "cheapest": (0.42, 0.33, 0.1, 0.07, 0.08)}
 SPEED_MS = {"current": (2200, 5200), "strongest": (1200, 3200), "best_value": (900, 2600),
             "cheapest": (400, 1400)}
+THINKS = {"current", "best_value"}  # the strongest pick is told not to; the cheapest cannot
 
 
 def write_scripts(obs: Path, workload_id: str | None = None) -> None:
@@ -262,6 +264,10 @@ def _answer(d: Deployment, role: str, case: Any, as_json: bool) -> dict:
            "output_tokens": 80 + int(400 * _h("o", d.id, case.id)),
            "first_byte_ms": round(ms * 0.15), "first_content_ms": round(ms * 0.3),
            "total_ms": round(ms)}
+    if role in THINKS:
+        thought = 150 + int(500 * _h("r", d.id, case.id))
+        out |= {"reasoning_tokens": thought, "output_tokens": out["output_tokens"] + thought,
+                "first_reasoning_ms": round(ms * 0.2), "first_content_ms": round(ms * 0.65)}
     if roll < right:
         text = f'{{"{field}": "{ref}"}}' if as_json else f"The request is about {ref}."
     elif roll < right + wrong:
@@ -269,9 +275,11 @@ def _answer(d: Deployment, role: str, case: Any, as_json: bool) -> dict:
     elif roll < right + wrong + fmt:
         text = f"The answer is {ref}." if as_json else f"It might be {ref}-OLD."
     elif roll < right + wrong + fmt + cut:
-        return out | {"text": '{"' if as_json else "Let me work through this step by step. First",
-                      "finish_reason": "length", "output_tokens": 4096,
-                      "total_ms": round(ms * 2.5)}
+        cut_off = {"finish_reason": "length", "output_tokens": 4096, "total_ms": round(ms * 2.5)}
+        if role in THINKS:  # it spent the whole limit thinking
+            return out | cut_off | {"text": "", "reasoning_tokens": 4096}
+        return out | cut_off | {
+            "text": '{"' if as_json else "Let me work through this step by step. First"}
     else:
         return {"error": "server_error", "total_ms": round(ms)}
     return out | {"text": text, "finish_reason": "stop"}

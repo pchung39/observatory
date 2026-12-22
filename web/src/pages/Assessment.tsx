@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, q, type Assessment as A, type Cell, type ModelResult, secs, type Step, times, usd } from "../api";
+import { api, q, type Assessment as A, type Cell, type ModelResult, secs, type Step, times, type TimeSplit, usd } from "../api";
 import Method from "../Method";
 import { Bar, Icon, Logo, Mark, OUTCOME, Spinner } from "../ui";
 
@@ -60,6 +60,8 @@ export default function Assessment({ root, runId, onGo }: { root: string; runId:
           <div className="sec-h"><h2>Side by side</h2><p>Every model took the same tests. Red marks where it falls behind yours.</p></div>
           <Compare a={a} cur={cur} critCount={critCount} />
         </section>
+
+        <Timing models={a.models} note={a.speed_note} />
 
         <EveryTest a={a} open={open} setOpen={setOpen} filter={filter} setFilter={setFilter} />
 
@@ -131,24 +133,80 @@ function Swap({ a, best, cur, jump }: { a: A; best: ModelResult; cur: ModelResul
   const critBroken = broken.filter((id) => crit.has(id)).length;
   const monthly = best.monthly_cost != null && cur.monthly_cost != null;
   const cost = (m: ModelResult) => (monthly ? m.monthly_cost : m.cost_per_call);
+  const money = (m: ModelResult) => usd(cost(m), !monthly ? 4 : (cost(m) ?? 0) >= 1000 ? 0 : 2);
   const cheaper = times(cost(best), cost(cur), "cheaper", "the cost"), faster = times(best.median_ms, cur.median_ms, "faster", "the wait");
   const q = best.passed - cur.passed;
-  const rows = [
+  const rows: { k: string; sub: string; was: string; now: string; d: { text: string; tone: string } | null; bars?: boolean }[] = [
     { k: "Tests right", sub: `of ${best.total}`, was: `${cur.passed}`, now: `${best.passed}`, d: { text: q === 0 ? "same" : `${Math.abs(q)} ${q > 0 ? "more" : "fewer"}`, tone: q > 0 ? "good" : q < 0 ? "bad" : "same" } },
-    { k: monthly ? "Cost a month" : "Cost a call", sub: monthly && a.calls_per_month ? `${a.calls_per_month.toLocaleString()} calls` : "", was: usd(cost(cur), monthly ? 2 : 4), now: usd(cost(best), monthly ? 2 : 4), d: cheaper },
-    { k: "Answer time", sub: "median", was: secs(cur.median_ms), now: secs(best.median_ms), d: faster },
+    { k: monthly ? "Cost a month" : "Cost a call", sub: monthly && a.calls_per_month ? `${a.calls_per_month.toLocaleString()} calls` : "", was: money(cur), now: money(best), d: cheaper },
+    { k: "Answer time", sub: "median", was: secs(cur.median_ms), now: secs(best.median_ms), d: faster, bars: true },
   ];
+  const slowest = Math.max(cur.median_ms ?? 0, best.median_ms ?? 0);
   return (
     <table className="swap">
       <thead><tr><td>If every call moved</td><th scope="col"><span><Logo name={cur.name} size={20} />{cur.name}</span></th><th scope="col" className="to"><span><Logo name={best.name} size={20} />{best.name}</span></th></tr></thead>
       <tbody>
         {rows.map((x) => (
-          <tr key={x.k}><th scope="row">{x.k}{x.sub && <small>{x.sub}</small>}</th><td>{x.was}</td><td className="to"><b>{x.now}</b>{x.d && <small className={x.d.tone}>{x.d.text}</small>}</td></tr>
+          <tr key={x.k}><th scope="row">{x.k}{x.sub && <small>{x.sub}</small>}</th><td>{x.was}{x.bars && <TimeBar m={cur} max={slowest} />}</td><td className="to"><b>{x.now}</b>{x.d && <small className={x.d.tone}>{x.d.text}</small>}{x.bars && <TimeBar m={best} max={slowest} />}</td></tr>
         ))}
         <tr><th scope="row">New mistakes<small>right today, wrong after</small></th><td>–</td>
           <td className="to"><b>{broken.length}</b>{broken.length > 0 ? <button onClick={() => jump(broken[0])}>{critBroken ? `${critBroken} critical` : broken.length === 1 ? "See it" : "See them"}<Icon name="arrow" size={13} /></button> : <small className="good">nothing breaks</small>}</td></tr>
       </tbody>
     </table>
+  );
+}
+
+/** The parts of one answer, in the order they happen. A hidden thought is part of the wait. */
+const phases = (t: TimeSplit) => ([
+  ["wait", t.hidden ? "waiting and thinking" : "waiting", t.waiting_ms], ["think", "thinking", t.thinking_ms], ["write", "writing", t.writing_ms],
+] as [string, string, number | null][]).filter((p): p is [string, string, number] => (p[2] ?? 0) > 0);
+const inWords = (t: TimeSplit) => phases(t).map(([, k, ms]) => `${secs(ms)} ${k}`).join(", ");
+
+function TimeBar({ m, max }: { m: ModelResult; max: number }) {
+  if (!m.median_ms || !m.time) return null;
+  return (
+    <span className="tbar" role="img" aria-label={inWords(m.time)} title={inWords(m.time)} style={{ width: `calc(var(--span, 100%) * ${m.median_ms / max})` }}>
+      {phases(m.time).map(([c, , ms]) => <i key={c} className={c} style={{ flexGrow: ms }} />)}
+    </span>
+  );
+}
+
+/** Every model's typical answer on one time scale, like a request in the browser's network tab. */
+function Timing({ models, note }: { models: ModelResult[]; note?: string | null }) {
+  if (!models.some((m) => m.time)) return null;
+  const max = Math.max(...models.map((m) => m.median_ms ?? 0));
+  const speed = models.some((m) => m.writing_speed != null);
+  const thought = models.some((m) => (m.time?.thinking_ms ?? 0) > 0);
+  const hidden = models.some((m) => m.time?.hidden);
+  return (
+    <section className="panel tm">
+      <div className="ph">
+        <div><h2>Where the time goes</h2><p className="small muted">{note ?? "A typical answer from each model, on the same time scale."}</p></div>
+        <div className="tm-key"><span><i className="wait" />Waiting</span>{thought && <span><i className="think" />Thinking</span>}<span><i className="write" />Writing</span></div>
+      </div>
+      <div className="tm-scroll">
+        <table>
+          <thead><tr><th scope="col">Model</th><th scope="col">A typical answer</th><th scope="col">First word</th>{speed && <th scope="col">Writing speed</th>}<th scope="col">Cost of 1,000 right</th></tr></thead>
+          <tbody>
+            {models.map((m) => (
+              <tr key={m.id}>
+                <th scope="row"><span className="tm-name"><Logo name={m.name} size={28} /><span><b>{m.name}</b><small>{m.current ? `Yours${m.thinking ? `, thinking ${m.thinking}` : ""}` : m.thinking ? `Thinking ${m.thinking}` : "Open model"}</small></span></span></th>
+                <td className="tm-bar">
+                  {m.time && m.median_ms ? (
+                    <><span className="tm-track"><TimeBar m={m} max={max} /><b>{secs(m.median_ms)}</b></span>
+                      <small>{phases(m.time).map(([c, k, ms]) => <span key={c}>{secs(ms)} {k}</span>)}</small></>
+                  ) : <small>{m.median_ms ? `${secs(m.median_ms)}. It thinks inside its answer, so the time can't be split.` : "No finished answers."}</small>}
+                </td>
+                <td data-k="First word">{m.time && m.median_ms ? secs(m.median_ms - m.time.writing_ms) : "—"}</td>
+                {speed && <td data-k="Writing speed">{m.writing_speed != null ? <>{Math.round(m.writing_speed)} <small>tokens/s</small></> : "—"}</td>}
+                <td data-k="Cost of 1,000 right">{usd(m.cost_per_right == null ? null : m.cost_per_right * 1000)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="tm-note small muted">Waiting is the network, the host's queue and reading your prompt. They can't be told apart from here.{hidden && " Where thinking is joined to waiting, the host didn't show when it began."} The cost of right answers includes what the wrong ones cost.</p>
+    </section>
   );
 }
 
@@ -174,7 +232,7 @@ function Compare({ a, cur, critCount }: { a: A; cur: ModelResult; critCount: num
         return (
           <article key={m.id} className={`card ${m.current ? "now" : ""} ${m.id === a.best && m.verdict !== "not_yet" ? "best" : ""}`}>
             <header><Logo name={m.name} size={36} /><span className={`cd-status ${status[1]}`}>{status[0]}</span></header>
-            <h3>{m.name}</h3>
+            <h3>{m.name}{m.thinking && <small>Thinking {m.thinking}</small>}</h3>
             <p className="cd-score"><b>{m.passed}</b><span>/{m.total}</span><em>{m.current ? "tests right" : diff === 0 ? "same as yours" : `${Math.abs(diff)} ${diff > 0 ? "more" : "fewer"} than yours`}</em></p>
             <ul className="cd-metrics">
               {metrics.map((x) => (

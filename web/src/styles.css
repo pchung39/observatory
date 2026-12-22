@@ -562,6 +562,52 @@ button.et-row:hover { background: var(--wash); }
 @media (max-width: 1100px) { .v-main { grid-template-columns: 1fr; gap: 36px; padding: 28px 22px; } }
 @media (max-width: 620px) { .swap thead th span { font-size: 13px; gap: 6px; } .swap tbody td { font-size: 18px; padding-right: 10px; } .swap .to b { display: block; } .swap tbody th { font-size: 13.5px; padding-right: 10px; } .btn.on-night { margin-top: 6px; } }
 
+/* --- assessment: where the time goes ------------------------------------------------------ */
+/* One hue getting stronger as the answer gets closer. Waiting is hatched: nothing to see yet. */
+:root { --t-wait: #c9ceda; --t-think: #7d94fa; --t-write: #2448f0; --t-gap: rgba(255, 255, 255, .55); }
+.night { --t-wait: #4a5474; --t-think: #6f88ff; --t-write: #dfe5ff; --t-gap: rgba(11, 16, 32, .5); }
+.tbar { display: flex; gap: 2px; height: 14px; min-width: 6px; }
+.tbar i { flex: 0 1 0; min-width: 2px; }
+.tbar i:last-child { border-radius: 0 4px 4px 0; }
+.wait { background: repeating-linear-gradient(-45deg, var(--t-wait) 0 3px, var(--t-gap) 3px 5px), var(--t-wait); }
+.think { background: var(--t-think); } .write { background: var(--t-write); }
+.swap .tbar { --span: 112px; height: 5px; margin-top: 7px; }
+.swap .tbar i:last-child { border-radius: 0 2px 2px 0; }
+.tm .ph { align-items: flex-start; }
+.tm .ph p { margin-top: 2px; font-size: 14px; }
+.tm-key { display: flex; flex-wrap: wrap; gap: 6px 18px; padding-top: 4px; font-size: 13px; color: var(--ink-2); }
+.tm-key span { display: inline-flex; align-items: center; gap: 7px; }
+.tm-key i { width: 14px; height: 10px; border-radius: 2px; }
+.tm-scroll { overflow-x: auto; }
+.tm table { width: 100%; min-width: 820px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.tm th, .tm td { padding: 18px 20px 18px 0; text-align: right; vertical-align: middle; white-space: nowrap; }
+.tm th:first-child { padding-left: 20px; width: 236px; }
+.tm th:first-child, .tm th:nth-child(2), .tm .tm-bar { text-align: left; }
+.tm thead th { padding-top: 10px; padding-bottom: 10px; font-size: 13px; font-weight: 400; color: var(--muted); border-bottom: 1px solid var(--line-2); }
+.tm tbody tr + tr { border-top: 1px solid var(--line-2); }
+.tm tbody td { font-family: var(--display); font-size: 18px; font-weight: 600; letter-spacing: -0.015em; }
+.tm small { font: 400 13px var(--sans); letter-spacing: 0; color: var(--muted); }
+.tm-name { display: flex; align-items: center; gap: 12px; }
+.tm-name > span:last-child { display: flex; flex-direction: column; white-space: normal; }
+.tm-name b { font-size: 14.5px; font-weight: 600; line-height: 1.35; }
+.tm-track { display: flex; align-items: center; gap: 10px; padding-right: 56px; }
+.tm-track .tbar { flex: 0 0 auto; }
+.tm-track b { margin-right: -56px; }
+.tm-bar small { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 5px; }
+.tm-note { padding: 14px 20px 18px; border-top: 1px solid var(--line-2); }
+@media (max-width: 720px) {
+  .swap .tbar { --span: 76px; }
+  .tm table { display: block; min-width: 0; }
+  .tm thead { display: none; }
+  .tm tbody { display: block; }
+  .tm tbody tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 12px; padding: 18px 20px; }
+  .tm tbody th, .tm tbody td { padding: 0; width: auto; text-align: left; white-space: normal; }
+  .tm tbody th:first-child { grid-column: 1 / -1; padding: 0; width: auto; }
+  .tm tbody .tm-bar { grid-column: 1 / -1; }
+  .tm tbody td[data-k]::before { content: attr(data-k); display: block; font: 400 13px var(--sans); letter-spacing: 0; color: var(--muted); }
+}
+.card h3 small { display: block; margin-top: 1px; font: 400 13.5px var(--sans); letter-spacing: 0; color: var(--muted); }
+
 /* --- provider marks ---------------------------------------------------------------------- */
 .pmark { display: inline-grid; place-items: center; flex: none; color: #fff; font-style: normal; font-weight: 700;
   font-family: var(--display); letter-spacing: -0.02em; line-height: 1; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .06); }

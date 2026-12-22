@@ -11,6 +11,14 @@ import statistics
 
 from observatory.contracts import Project, RequestTemplate
 from observatory.report.terminal import RunView, _fail_line, build, cell_kind
+from observatory.web.timing import (
+    cost_per_right,
+    sent_request,
+    split_time,
+    thinking,
+    why_faster,
+    writing_speed,
+)
 
 SMALL = 30  # fewer tests than this: say plainly that it spots problems but cannot rule them out
 
@@ -48,13 +56,18 @@ def assess(project: Project, run_id: str) -> dict:
         cells = grid[d]
         times = [c["ms"] for c in cells.values() if c.get("ms") is not None]
         cost = row.cost_per_case
+        trials = view.trials[d]
+        median = statistics.median(times) if times else None
         entry = {"id": d, "name": rep.names[d], "current": d == inc,
                  "passed": row.passed, "total": row.cases, "errors": row.errors,
                  "cutoff": sum(c["kind"] == "cutoff" for c in cells.values()),
                  "cap": w.request.max_tokens,
                  "cost_per_call": cost, "monthly_cost": cost * per_day * 30
                  if cost is not None and per_day else None,
-                 "median_ms": statistics.median(times) if times else None}
+                 "median_ms": median, "time": split_time(trials, median),
+                 "thinking": thinking(sent_request(project.root, trials), trials),
+                 "writing_speed": writing_speed(trials),
+                 "cost_per_right": cost_per_right(trials, row.passed)}
         if d != inc and inc in grid:
             pair = rep.pairs.get(d)
             broken = [c.id for c in cases if grid[inc][c.id]["kind"] == "pass"
@@ -91,6 +104,8 @@ def assess(project: Project, run_id: str) -> dict:
             "headline": headline, "subline": subline, "offline": rep.offline,
             "health": health, "fidelity": _fidelity(w.request), "switch": switch,
             "next": _next(best, models, len(cases)),
+            "speed_note": why_faster(best, next(m for m in models if m["current"]))
+            if best is not None else None,
             "calls_per_month": per_day * 30 if per_day else None,
             "raw": str(project.root / "runs" / run_id / "raw")}
 
