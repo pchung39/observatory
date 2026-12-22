@@ -1,59 +1,169 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+  <img src="docs/assets/logo-light.svg" alt="" width="96">
+</picture>
+
 # Observatory
 
-Can an open-weight model do your frontier model's job? Observatory is a local app that finds out,
-one AI call at a time.
+**Can an open-weight model do your frontier model's job?**<br>
+Observatory finds the AI calls in your code, tests open models on them, and shows you the evidence.
 
-1. **Project**: point it at a folder or a GitHub URL. It reads the code without running it, finds
-   every AI call and shows the harness around each one (prompt, model, parsing, retries, fallbacks)
-   with file:line citations.
-2. **Tests**: a frontier model drafts 12–20 tests for one call. You see exactly what is sent first,
-   then edit and approve the tests.
-3. **Models**: three open-weight picks from OpenRouter's live list: strongest, best value and cheapest.
-4. **Run**: shows the cost first, then runs every test on every model. Each raw request and response
-   is saved under `.observatory/runs/<run_id>/raw/`.
-5. **Assessment**: a plain verdict (match or not ready), your model beside each open
-   one on tests, cost and speed, and every answer to compare. Answers are graded by fixed rules,
-   never by a model.
+[![ci](https://github.com/pchung39/observatory/actions/workflows/ci.yml/badge.svg)](https://github.com/pchung39/observatory/actions/workflows/ci.yml)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-2448f0)
 
-## Run it
+[Quick start](#quick-start) · [How it works](#how-it-works) · [What counts as a match](#what-counts-as-a-match) · [Your data](#your-data) · [Contributing](#contributing)
+
+</div>
+
+![The assessment page: an open model that matched the current one, beside two that are not ready](docs/assets/assessment.jpg)
+
+<p align="center"><sub>Demo mode. The answers, prices and speeds in this picture are made up.</sub></p>
+
+## Why
+
+Open-weight models can cost far less than the model you use today. Public benchmarks won't tell you
+whether one can do *your* job, with your prompt, your output format and your length limit.
+
+Observatory answers that for one AI call at a time:
+
+- **Your real call.** It copies the prompt, settings and limits from your code, and reads the answer
+  the way your app does.
+- **Your tests.** An AI model drafts them. You edit and approve them before anything runs.
+- **Fixed rules.** A program grades every answer. No model judges another.
+- **Nothing hidden.** Failed calls are kept and shown, and every raw request and response is saved.
+
+## Quick start
+
+You need [uv](https://docs.astral.sh/uv/) and [Node.js](https://nodejs.org) 20.19 or newer.
 
 ```sh
-export OPENROUTER_API_KEY=...        # used for drafting tests and running models
+git clone https://github.com/pchung39/observatory.git
+cd observatory
 uv sync
-(cd web && npm install && npm run build)
-uv run observatory                   # opens http://127.0.0.1:8765
+(cd web && npm ci && npm run build)
 ```
 
-For frontend development, run `npm run dev` in `web/`. It proxies `/api` to the server.
-
-### Demo mode
+**Try the demo first.** It needs no keys and costs nothing:
 
 ```sh
 OBSERVATORY_DEMO=1 uv run observatory
 ```
 
-Try every page for free: no keys, no network, no waiting. Reading your project stays real;
-drafting, the model lists and the answers are made up, and a run takes about 15 seconds.
-Grading still uses the real rules. Files go to `<project>/.observatory-demo/`, apart from
-real tests and runs.
+Your browser opens at `http://127.0.0.1:8765`. Point it at one of your own projects, or at
+`examples/receipts` in this repo. Reading the code and grading are real; the tests, model lists and
+answers are made up.
 
-## Code
+**Then run it for real.** It uses [OpenRouter](https://openrouter.ai) to draft tests and to reach the
+open models:
 
-- `src/observatory/discovery`: deterministic detection of AI calls and their harness (Python AST, tree-sitter for TS/JS)
-- `src/observatory/selection`, `catalog`: model catalog and picks
-- `src/observatory/runner`, `grading`, `cost.py`: run, time, save, grade
-- `src/observatory/web`: the FastAPI app (`workspace.py` for the steps, `assess.py` for the verdict)
-- `web/`: the React frontend
+```sh
+export OPENROUTER_API_KEY=...
+uv run observatory
+```
 
-Tests: `uv run pytest -q` · Lint: `uv run ruff check .`
+You see the estimated cost before each run starts.
 
-## What a test sends
+## How it works
 
-Observatory copies the call from your code: the prompt (including prompt files in the project),
-temperature, length limit and answer format. It also reads the answer the way your app does, for
-example removing a Markdown code fence if your app does. Anything it cannot copy is named on the
-Tests page and in the assessment.
+| Step | What happens |
+| --- | --- |
+| **1. Project** | Choose a folder or a GitHub URL. Observatory reads the code without running it and lists every AI call it finds, with the file and line. |
+| **2. Tests** | An AI model drafts 10 tests for the call you pick. You check exactly what will be sent first, then edit and approve the tests. |
+| **3. Models** | It suggests three open models: the strongest, the best value and the cheapest. You can swap in others. |
+| **4. Run** | Every model takes the same tests, including the one you use now. |
+| **5. Assessment** | Each open model is a match or not ready, with its cost, its speed and every answer to compare. |
 
-Not supported yet: calls that give the model tools, embeddings, and plain HTTP calls in Python.
-They are listed, but no tests are drafted for them. Prompts in TypeScript and JavaScript are
-reconstructed by the drafting model, and marked as such.
+## What counts as a match
+
+An open model is a **match** when all three are true:
+
+1. It gets at least as many tests right as your current model.
+2. It misses no test you marked as critical.
+3. It answers every call.
+
+Anything else is **not ready**. A match can still get something wrong that your model gets right.
+Those are listed as new mistakes, so you can read them before you switch.
+
+If your current model fails most of the tests, there is no verdict: the tests need fixing first.
+
+> [!NOTE]
+> Ten tests can show a problem, but they can't rule one out. Add the cases you most fear getting
+> wrong, and start with a small share of real traffic.
+
+## What it can read
+
+| | Finds the calls | Copies the prompt and settings |
+| --- | :---: | :---: |
+| **Python** | Yes | Yes |
+| **TypeScript and JavaScript** | Yes | Not yet: the drafting model reconstructs the prompt, and the app says so |
+
+It recognises the OpenAI, Anthropic, Google Gemini, Mistral, Cohere, Groq, Together and Ollama
+libraries, plus LiteLLM in Python and the Vercel AI SDK in TypeScript.
+
+**Listed but not testable yet:** calls that give the model tools, embeddings, and plain HTTP calls in
+Python. If part of a request can't be copied, the app tells you which part.
+
+## Your data
+
+Observatory runs on your computer, but testing models means sending them text:
+
+- **Drafting tests** sends the code around the chosen call to OpenRouter. You see the exact text
+  before it goes.
+- **Running tests** sends your prompt and the test inputs to each model's host.
+- **API keys** are read from your shell. The app shows which ones are set, never their values.
+- **Results** are saved in your project under `.observatory/`. Raw requests and responses are in
+  `.observatory/runs/<run_id>/raw/`, so add `.observatory/runs/` to your `.gitignore`.
+
+## Settings
+
+| Variable | What it does |
+| --- | --- |
+| `OPENROUTER_API_KEY` | Drafts tests and runs models |
+| `OBSERVATORY_DEMO=1` | Demo mode. Files go to `.observatory-demo/`, apart from real results |
+| `OBSERVATORY_PORT` | Uses a port other than `8765` |
+| `OBSERVATORY_NO_BROWSER=1` | Doesn't open the browser at the start |
+
+<details>
+<summary><b>Calling a lab directly instead of through OpenRouter</b></summary>
+
+<br>
+
+Set the lab's key, then choose the direct route in the app.
+
+| Lab | Variable |
+| --- | --- |
+| Alibaba Cloud (Qwen) | `DASHSCOPE_API_KEY` |
+| Anthropic | `ANTHROPIC_API_KEY` |
+| Cohere | `COHERE_API_KEY` |
+| DeepSeek | `DEEPSEEK_API_KEY` |
+| Google | `GEMINI_API_KEY` |
+| Mistral | `MISTRAL_API_KEY` |
+| Moonshot AI | `MOONSHOT_API_KEY` |
+| OpenAI | `OPENAI_API_KEY` |
+| xAI | `XAI_API_KEY` |
+| Z.ai | `ZAI_API_KEY` |
+
+</details>
+
+## Contributing
+
+Issues and pull requests are welcome. Please write a failing test before the change, and keep each
+pull request to one thing.
+
+```sh
+uv run pytest -q          # tests: no network, no keys
+uv run ruff check .       # lint
+cd web && npm run dev     # frontend with live reload; run `uv run observatory` beside it
+```
+
+| Folder | What's inside |
+| --- | --- |
+| `src/observatory/discovery` | Finds AI calls and copies their requests, without running your code |
+| `src/observatory/catalog`, `selection` | The model list, and how the three suggestions are picked |
+| `src/observatory/runner` | Sends the calls, times them and saves everything |
+| `src/observatory/grading` | The fixed checks |
+| `src/observatory/web` | The local server, the five steps and the verdict |
+| `web` | The React frontend |
+| `examples` | Two small apps to try it on |
