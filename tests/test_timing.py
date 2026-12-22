@@ -61,3 +61,10 @@ def test_requires_sent_event() -> None:
 def test_stamp_before_sent_rejected() -> None:
     with pytest.raises(ValueError, match="before sent"):
         from_events([ev("sent", 10), ev("first_byte", 5)])
+
+
+def test_thinking_starts_at_its_own_stamp_and_is_none_when_there_was_none() -> None:
+    t = from_events([ev("sent", 0), ev("first_reasoning", 30), ev("first_content", 90),
+                     ev("done", 100)])
+    assert t.first_reasoning_ms == 30
+    assert from_events([ev("sent", 0), ev("done", 9)]).first_reasoning_ms is None

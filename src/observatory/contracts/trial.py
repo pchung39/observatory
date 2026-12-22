@@ -29,6 +29,7 @@ class Trial(BaseModel):
     input_hash: str | None = None  # sha256 of the rendered request
     # client timings, from time.perf_counter_ns(); missing stays None, never 0
     first_byte_ms: float | None = None
+    first_reasoning_ms: float | None = None  # when thinking text started, if the host shows it
     first_content_ms: float | None = None
     total_ms: float | None = None
     # server-reported values stay separate from client timings

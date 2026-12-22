@@ -103,7 +103,7 @@ class AnthropicCompatAdapter:
         usage: dict[str, Any] = {}
         stop_reason: str | None = None
         served_model: str | None = None
-        got_content = False
+        got_content = got_reasoning = False
 
         for line in resp.iter_lines():
             self._raw_chunks.append(line + "\n")
@@ -137,7 +137,11 @@ class AnthropicCompatAdapter:
                         yield Event("first_content", now())
                     text.append(piece)
                 elif dt == "thinking_delta":
-                    reasoning.append(d.get("thinking") or "")
+                    piece = d.get("thinking") or ""  # often empty: many models hide it
+                    if piece and not got_reasoning:
+                        got_reasoning = True
+                        yield Event("first_reasoning", now())
+                    reasoning.append(piece)
                 elif dt == "input_json_delta":
                     blocks.setdefault(ev.get("index", 0), {"type": "tool_use", "id": None,
                                                            "name": None, "arguments": ""})
@@ -176,5 +180,7 @@ def _normalize_usage(u: dict[str, Any]) -> dict[str, Any]:
     """
     prompt = sum(int(u.get(k) or 0) for k in
                  ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+    thought = (u.get("output_tokens_details") or {}).get("thinking_tokens")
     return {"input_tokens": prompt, "output_tokens": int(u.get("output_tokens") or 0),
+            "reasoning_tokens": int(thought) if isinstance(thought, int | float) else None,
             "raw": dict(u)}

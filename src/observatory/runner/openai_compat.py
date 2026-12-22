@@ -83,7 +83,7 @@ class OpenAICompatAdapter:
         tool_calls: dict[int, dict[str, Any]] = {}
         finish_reason: str | None = None
         served: dict[str, str | None] = {"served_model": None, "served_provider": None}
-        got_content = False
+        got_content = got_reasoning = False
 
         for line in resp.iter_lines():
             self._raw_chunks.append(line + "\n")
@@ -114,13 +114,16 @@ class OpenAICompatAdapter:
 
             for choice in chunk.get("choices") or []:
                 d = choice.get("delta") or {}
+                r = _thinking_text(d)
+                if r and not got_reasoning:
+                    got_reasoning = True
+                    yield Event("first_reasoning", now())
                 piece = d.get("content") or ""
                 calls = d.get("tool_calls") or []
                 if (piece or calls) and not got_content:
                     got_content = True
                     yield Event("first_content", now())
                 text.append(piece)
-                r = d.get("reasoning") or d.get("reasoning_content") or ""
                 reasoning.append(r)
                 for c in calls:
                     slot = tool_calls.setdefault(c.get("index", 0),
@@ -133,6 +136,17 @@ class OpenAICompatAdapter:
                     finish_reason = choice["finish_reason"]
 
         yield Event("error", now(), {"message": "stream ended without [DONE]"})
+
+
+def _thinking_text(delta: dict[str, Any]) -> str:
+    """The thinking text in one chunk, wherever the host puts it. Encrypted thinking has none."""
+    plain = delta.get("reasoning") or delta.get("reasoning_content")
+    if isinstance(plain, str) and plain:
+        return plain
+    details = delta.get("reasoning_details")
+    return "".join(str(x.get("text") or x.get("summary") or "")
+                   for x in (details if isinstance(details, list) else [])
+                   if isinstance(x, dict) and x.get("type") != "reasoning.encrypted")
 
 
 def _normalize_usage(u: dict[str, Any]) -> dict[str, Any]:

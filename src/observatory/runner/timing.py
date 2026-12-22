@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from .events import Event
 
 _NS_PER_MS = 1_000_000
-_CLIENT_KINDS = ("first_byte", "first_content", "done")
+_CLIENT_KINDS = ("first_byte", "first_reasoning", "first_content", "done")
 
 
 def _ms(start: int | None, end: int | None) -> float | None:
@@ -30,11 +30,17 @@ class ClientTimings:
     first_byte_ns: int | None
     first_content_ns: int | None
     done_ns: int | None
+    first_reasoning_ns: int | None = None
 
     @property
     def first_byte_ms(self) -> float | None:
         """Network + queueing until the server starts answering."""
         return _ms(self.sent_ns, self.first_byte_ns)
+
+    @property
+    def first_reasoning_ms(self) -> float | None:
+        """Time until thinking text starts. None when there was none, or the host hid it."""
+        return _ms(self.sent_ns, self.first_reasoning_ns)
 
     @property
     def first_content_ms(self) -> float | None:
@@ -72,4 +78,5 @@ def from_events(events: Iterable[Event]) -> ClientTimings:
         first_byte_ns=stamps.get("first_byte"),
         first_content_ns=stamps.get("first_content"),
         done_ns=stamps.get("done"),
+        first_reasoning_ns=stamps.get("first_reasoning"),
     )

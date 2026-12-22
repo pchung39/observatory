@@ -49,6 +49,25 @@ def test_timings_follow_the_script() -> None:
     assert (t.first_byte_ms, t.first_content_ms, t.total_ms) == (40, 120, 300)
 
 
+def _play(**response: object) -> list:
+    script = {"version": 1, "responses": {"c": response}}
+    return list(OfflineProvider(OfflineScript.model_validate(script)).stream(request("c")))
+
+
+def test_a_script_can_think_before_it_answers() -> None:
+    events = _play(text="yes", first_reasoning_ms=80, first_content_ms=200, output_tokens=50,
+                   reasoning_tokens=40)
+    assert kinds(events) == ["sent", "first_byte", "first_reasoning", "first_content", "usage",
+                             "done"]
+    assert from_events(events).first_reasoning_ms == 80
+    assert events[-2].data["reasoning_tokens"] == 40
+
+
+def test_an_empty_scripted_answer_never_starts() -> None:
+    events = _play(text="", first_reasoning_ms=80, finish_reason="length")
+    assert "first_content" not in kinds(events)
+
+
 def test_timeout_is_an_error_event_with_no_content() -> None:
     events = list(provider().stream(request("slow-case")))
     assert kinds(events) == ["sent", "error"]

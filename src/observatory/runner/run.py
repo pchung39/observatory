@@ -80,6 +80,7 @@ def _trial_from_events(base: dict, events: list[Event], d: Deployment) -> Trial:
         served_model=end.data.get("served_model"),
         served_provider=end.data.get("served_provider"),
         first_byte_ms=t.first_byte_ms,
+        first_reasoning_ms=t.first_reasoning_ms,
         first_content_ms=t.first_content_ms,
         total_ms=t.total_ms,
         server_timing=server,
@@ -94,7 +95,8 @@ def _charge(trial: Trial, events: list[Event], reserved: float) -> float:
     """What the ledger counts for a finished call. Never less than could have been billed."""
     if trial.cost_usd is not None:
         return trial.cost_usd
-    if trial.status == "error" and not any(e.kind == "first_content" for e in events):
+    if trial.status == "error" and not any(
+            e.kind in ("first_reasoning", "first_content") for e in events):
         return 0.0  # refused, rate-limited or failed before any output
     return reserved  # output was produced but usage is unknown: assume the worst
 

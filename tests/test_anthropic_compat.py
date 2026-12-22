@@ -60,11 +60,14 @@ def kinds(events: list[Event]) -> list[str]:
 
 def test_happy_path_with_thinking_first() -> None:
     body = sse(start(), block(0, "thinking", thinking=""),
-               delta(0, "thinking_delta", thinking="hm"), stop(0),
+               delta(0, "thinking_delta", thinking=""),
+               delta(0, "thinking_delta", thinking="h"),
+               delta(0, "thinking_delta", thinking="m"), stop(0),
                block(1, "text", text=""), delta(1, "text_delta", text="Hel"),
                delta(1, "text_delta", text="lo"), stop(1), message_delta(), END)
     events = list(adapter(ok(body)).stream(REQ))
-    assert kinds(events) == ["sent", "first_byte", "first_content", "usage", "done"]
+    assert kinds(events) == ["sent", "first_byte", "first_reasoning", "first_content", "usage",
+                             "done"]
     done = events[-1].data
     assert done["text"] == "Hello"
     assert done["reasoning"] == "hm"
@@ -179,3 +182,19 @@ def test_missing_key_fails_loudly(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("NO_SUCH_KEY", raising=False)
     with pytest.raises(MissingKey, match="NO_SUCH_KEY"):
         AnthropicCompatAdapter(base_url="http://x", api_key_env="NO_SUCH_KEY")
+
+
+def test_thinking_whose_text_is_hidden_is_still_counted() -> None:
+    body = sse(start(), block(0, "thinking", thinking=""), delta(0, "thinking_delta", thinking=""),
+               stop(0), block(1, "text", text=""), delta(1, "text_delta", text="Hi"), stop(1),
+               message_delta(output_tokens_details={"thinking_tokens": 163}), END)
+    events = list(adapter(ok(body)).stream(REQ))
+    assert "first_reasoning" not in kinds(events)
+    assert next(e for e in events if e.kind == "usage").data["reasoning_tokens"] == 163
+
+
+def test_thinking_tokens_are_unknown_when_not_reported() -> None:
+    body = sse(start(), block(0, "text", text=""), delta(0, "text_delta", text="Hi"), stop(0),
+               message_delta(), END)
+    events = list(adapter(ok(body)).stream(REQ))
+    assert next(e for e in events if e.kind == "usage").data["reasoning_tokens"] is None

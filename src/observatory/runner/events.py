@@ -10,6 +10,7 @@ from typing import Any, Literal, Protocol
 EventKind = Literal[
     "sent",  # request bytes handed to the network
     "first_byte",  # first response bytes arrived (status line / headers)
+    "first_reasoning",  # first non-empty thinking text, when the host shows it
     "first_content",  # first non-empty content or tool-call delta
     "tool_call",  # a complete tool call
     "usage",  # token counts reported by the server
