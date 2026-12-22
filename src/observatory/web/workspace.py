@@ -585,8 +585,7 @@ def run_status(root: Path, run_id: str) -> dict:
     cells: dict[str, dict[str, str]] = {}
     stats: dict[str, dict] = {}
     for t in done:
-        kind = graded.get(t.deployment_id, {}).get(t.case_id) or (
-            "error" if t.status == "error" else "wrong")
+        kind = graded[t.deployment_id][t.case_id]
         cells.setdefault(t.deployment_id, {})[t.case_id] = kind
         s = stats.setdefault(t.deployment_id, {"answered": 0, "passed": 0, "errors": 0,
                                                "cutoff": 0, "cost": 0.0, "times": []})
@@ -610,9 +609,7 @@ def run_status(root: Path, run_id: str) -> dict:
 
 def _graded(p: Any, run_id: str) -> dict[str, dict[str, str]]:
     """Grade what has arrived so far, with the same fixed rules as the final assessment."""
-    from observatory.web.assess import assess
-    try:
-        grid = assess(p, run_id)["grid"]
-    except Exception:  # noqa: BLE001 - a partial run may not grade yet; show ok/error instead
-        return {}
-    return {d: {c: v["kind"] for c, v in row.items()} for d, row in grid.items()}
+    from observatory.report.terminal import _load
+    from observatory.web.assess import grade_grid
+    return {d: {c: v["kind"] for c, v in row.items()}
+            for d, row in grade_grid(_load(p, run_id)).items()}

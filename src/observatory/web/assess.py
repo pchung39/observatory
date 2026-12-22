@@ -10,18 +10,14 @@ Fixed rules over graded results, never a model's opinion:
 import statistics
 
 from observatory.contracts import Project, RequestTemplate
-from observatory.report.terminal import _fail_line, build, cell_kind
+from observatory.report.terminal import RunView, _fail_line, build, cell_kind
 
 SMALL = 30  # fewer tests than this: say plainly that it spots problems but cannot rule them out
 
 
-def assess(project: Project, run_id: str) -> dict:
-    rep = build(project, run_id)
-    view, inc = rep.view, rep.incumbent
-    w = project.workload(view.workload_id)
-    per_day = w.traffic.calls_per_day if w.traffic else None
-    cases = [view.cases[c] for c in view.run_case_ids]
-
+def grade_grid(view: RunView) -> dict[str, dict[str, dict]]:
+    """What became of every test on every model. Needs no comparison between models, so it also
+    works while a run is still going; an answer that is not in yet is "missing"."""
     def cell(dep: str, cid: str) -> dict:
         r = view.results.get(dep, {}).get(cid)
         if r is None:
@@ -36,7 +32,16 @@ def assess(project: Project, run_id: str) -> dict:
                 "detail": "passed" if kind == "pass" else detail or _fail_line(view.cases[cid], r),
                 "ms": r.trial.total_ms, "cost": r.trial.cost_usd}
 
-    grid = {d: {c.id: cell(d, c.id) for c in cases} for d in view.trials}
+    return {d: {c: cell(d, c) for c in view.run_case_ids} for d in view.trials}
+
+
+def assess(project: Project, run_id: str) -> dict:
+    rep = build(project, run_id)
+    view, inc = rep.view, rep.incumbent
+    w = project.workload(view.workload_id)
+    per_day = w.traffic.calls_per_day if w.traffic else None
+    cases = [view.cases[c] for c in view.run_case_ids]
+    grid = grade_grid(view)
     models = []
     for d in view.trials:
         row = rep.rows[d]

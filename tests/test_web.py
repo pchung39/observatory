@@ -1,6 +1,7 @@
 """The local app's backend, on the offline example: scan, save tests, run, assess."""
 
 import shutil
+import sqlite3
 import time
 from pathlib import Path
 
@@ -155,6 +156,23 @@ def test_a_current_model_failing_its_own_tests_is_flagged(repo: Path) -> None:
 def test_runs_from_the_app_leave_room_for_models_that_think_first(repo: Path) -> None:
     plan = ws.estimate(repo, "deployment-lookup", None)["plan"]
     assert plan["max_output_tokens"] == ws.OUTPUT_CAP >= 4096
+
+
+def test_answers_are_graded_before_every_model_has_started(repo: Path) -> None:
+    rid = _run(repo)
+    full = ws.run_status(repo, rid)["cells"]
+    db = sqlite3.connect(repo / ".observatory" / "runs" / "observatory.db")
+    for unstarted in ("cand-b", "cand-a"):  # as the page sees it midway through a run
+        db.execute("DELETE FROM trial WHERE run_id = ? AND deployment_id = ?", (rid, unstarted))
+        db.commit()
+        partial = ws.run_status(repo, rid)["cells"]
+        assert partial and partial == {d: full[d] for d in partial}
+        assert unstarted not in partial
+    first = next(iter(full["incumbent"]))
+    db.execute("DELETE FROM trial WHERE run_id = ? AND case_id != ?", (rid, first))
+    db.commit()
+    db.close()
+    assert ws.run_status(repo, rid)["cells"] == {"incumbent": {first: full["incumbent"][first]}}
 
 
 def test_run_status_grades_answers_as_they_arrive(repo: Path) -> None:
