@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { api, q, type Assessment as A, type Cell, type ModelResult, secs, type Step, times, type TimeSplit, usd } from "../api";
+import { Fragment, type ReactNode, useEffect, useState } from "react";
+import { api, q, type Assessment as A, type Cell, type ModelResult, secs, times, type TimeSplit, usd } from "../api";
 import Method from "../Method";
 import { Bar, Icon, Logo, Mark, OUTCOME, Spinner, Tile } from "../ui";
 
@@ -15,7 +15,7 @@ export default function Assessment({ root, runId, onGo }: { root: string; runId:
   const [a, setA] = useState<A | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [method, setMethod] = useState(false);
-  const [open, setOpen] = useState(0);
+  const [open, setOpen] = useState(-1); // none chosen yet: the first in the list
   const [filter, setFilter] = useState<Filter>("all");
 
   useEffect(() => {
@@ -50,7 +50,7 @@ export default function Assessment({ root, runId, onGo }: { root: string; runId:
             <div className="v-say">
               <h1>{a.headline}</h1>
               <p className="lede">{a.subline}</p>
-              {a.next.length > 0 && <button className="btn on-night" onClick={() => document.getElementById("next")?.scrollIntoView({ behavior: "smooth" })}>{best?.verdict === "replace" ? "How to switch" : "What to do next"}<Icon name="arrow" size={14} /></button>}
+              <button className="btn on-night" onClick={() => document.getElementById("next")?.scrollIntoView({ behavior: "smooth" })}>{a.switch ? "Try this call" : "What to do next"}<Icon name="arrow" size={14} /></button>
             </div>
             {best && <Swap a={a} best={best} cur={cur} jump={jump} />}
           </div>
@@ -65,65 +65,57 @@ export default function Assessment({ root, runId, onGo }: { root: string; runId:
 
         <EveryTest a={a} open={open} setOpen={setOpen} filter={filter} setFilter={setFilter} />
 
-        <NextSteps a={a} onGo={onGo} onRead={() => jump(best?.broken?.[0] ?? a.tests.find((t) => a.grid[cur.id]?.[t.id]?.kind !== "pass")?.id ?? a.tests[0].id)} />
+        <Next a={a} onGo={onGo} jump={jump} />
       </div>
     </>
   );
 }
 
-/** The verdict turned into actions: the settings to switch, then how to make the evidence firmer. */
-function NextSteps({ a, onGo, onRead }: { a: A; onGo: (step: number) => void; onRead: () => void }) {
-  if (!a.next.length) return null;
-  const s = a.switch;
+/** The one next step. For a match it is the call itself, ready to paste. */
+function Next({ a, onGo, jump }: { a: A; onGo: (step: number) => void; jump: Jump }) {
+  const step = a.next, s = a.switch;
   const cur = a.models.find((m) => m.current)!;
+  const best = a.models.find((m) => m.id === a.best);
+  if (step.action !== "copy" || !s) {
+    const failed = best?.broken?.[0] ?? a.tests.find((t) => a.grid[cur.id]?.[t.id]?.kind !== "pass")?.id ?? a.tests[0].id;
+    const [label, go] = step.action === "models" ? ["Pick open models", () => onGo(2)] as const : ["Open the first one", () => jump(failed)] as const;
+    return (
+      <section className="panel nx" id="next">
+        <div className="nx-say"><h2>{step.title}</h2><p>{step.text}</p><button className="btn" onClick={go}>{label}<Icon name="arrow" size={14} /></button></div>
+      </section>
+    );
+  }
+  const via = s.base_url?.includes("openrouter") ? "OpenRouter" : s.host;
+  const facts: [string, ReactNode][] = [
+    ...(s.where.length ? [["Replaces", s.where.map((w) => <code key={w}>{w}</code>)] as [string, ReactNode]] : []),
+    ...(via ? [["Runs on", s.host && s.host !== via ? `${s.host}, through ${via}` : via] as [string, ReactNode]] : []),
+    ...(s.key_env ? [["Needs", <><code>{s.key_env}</code> and the <code>openai</code> library</>] as [string, ReactNode]] : []),
+    ...(step.read.length ? [["Read first", <span className="nx-read">{step.read.map((id) => <button key={id} onClick={() => jump(id)}>{id}<Icon name="arrow" size={12} /></button>)}
+      <small>{step.read.length === 1 ? "The one test" : "The tests"} {cur.name} got right and {s.name} didn't.</small></span>] as [string, ReactNode]] : []),
+  ];
   return (
-    <section className="panel nx" id="next">
-      <div className="ph"><h2>What to do next</h2></div>
-      <ol className="nx-list">
-        {a.next.map((step) => (
-          <li key={step.title}><div className="nx-say"><b>{step.title}</b><p>{step.text}</p></div>
-            {step.action === "copy" && s ? <Handoff s={s} from={cur.name} /> : <NextAction step={step} onGo={onGo} onRead={onRead} />}</li>
-        ))}
-      </ol>
+    <section className={`panel nx ${s.code ? "with-code" : ""}`} id="next">
+      <div className="nx-say">
+        <h2>{step.title}</h2><p>{step.text}</p>
+        <dl>{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+      </div>
+      {s.code && (
+        <figure className="nx-code">
+          <figcaption><span>{s.language === "typescript" ? "TypeScript" : "Python"}, with the settings the tests used</span><Copy text={s.code} /></figcaption>
+          <pre tabIndex={0}><code>{paint(s.code)}</code></pre>
+        </figure>
+      )}
     </section>
   );
 }
 
-function NextAction({ step, onGo, onRead }: { step: Step; onGo: (step: number) => void; onRead: () => void }) {
-  const go = step.action === "tests" ? () => onGo(1) : step.action === "models" ? () => onGo(2)
-    : step.action === "grid" ? onRead : null;
-  if (!go) return null;
-  const [icon, label] = step.action === "tests" ? ["plus", "Go to your tests"] : step.action === "models" ? ["search", "Pick other models"] : ["eye", "Open it"];
-  return <button className="btn ghost" onClick={go}><Icon name={icon} size={14} />{label}<Icon name="arrow" size={14} /></button>;
-}
+/** Just enough colour to read code by: text in quotes, and comments. */
+const paint = (code: string) => code.split(/("(?:[^"\\]|\\.)*"|(?:#|\/\/).*)/).map((x, i) => i % 2 === 0 ? x : <span key={i} className={x[0] === '"' ? "str" : "note"}>{x}</span>);
 
-function Copy({ text, label = "Copy", dark }: { text: string; label?: string; dark?: boolean }) {
+function Copy({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   const copy = () => navigator.clipboard?.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1400); });
-  return <button className={`hx-copy ${dark ? "dark" : ""}`} onClick={copy} aria-label={`${label}: ${text.slice(0, 40)}`}><Icon name={done ? "check" : "copy"} size={13} />{done ? "Copied" : label}</button>;
-}
-
-/** From your model to the open one: what changes, where, and the exact values to paste. */
-function Handoff({ s, from }: { s: NonNullable<A["switch"]>; from: string }) {
-  const via = s.base_url?.includes("openrouter") ? "OpenRouter" : s.host ?? "its host";
-  const key = s.key_env ? "$" + s.key_env : "";
-  const extra = Object.keys(s.params).length ? JSON.stringify(s.params) : "";
-  const rows = ([["base_url", s.base_url ?? ""], ["model", s.model], ["api_key", key], ["extra_body", extra]] as const).filter(([, v]) => v);
-  const all = rows.map(([k, v]) => `${k}: ${v}`).join(String.fromCharCode(10));
-  return (
-    <div className="hx">
-      <p className="hx-swap"><Logo name={from} size={22} /><span>{from}</span><Icon name="arrow" size={16} /><Logo name={s.name} size={22} /><b>{s.name}</b>
-        <span className="muted">through {via}{s.host && via !== s.host ? `, hosted by ${s.host}` : ""}</span></p>
-      {s.where.length > 0 && <p className="hx-fact"><span className="muted">Change the call in</span>{s.where.map((w) => <code key={w}>{w}</code>)}</p>}
-      <div className="hx-code">
-        <div className="hx-code-head"><span>New settings</span><Copy text={all} label="Copy all" dark /></div>
-        {rows.map(([k, v]) => (
-          <div key={k} className="hx-line"><span className="hx-key">{k}</span><code className="hx-val">{v}</code><Copy text={v} dark /></div>
-        ))}
-      </div>
-      <p className="small muted">Your prompt, and the code that reads the answer, stay the same.{extra && " extra_body keeps the same host the test used, so price and speed match what you saw."}</p>
-    </div>
-  );
+  return <button className="nx-copy" onClick={copy}><Icon name={done ? "check" : "copy"} size={13} />{done ? "Copied" : "Copy code"}</button>;
 }
 
 /** The swap as a spec sheet: today's model beside the open one, a line for each thing that changes. */
@@ -254,10 +246,30 @@ function Compare({ a, cur, critCount }: { a: A; cur: ModelResult; critCount: num
 /** The first thing the test sends, on one line. */
 const excerpt = (input: Record<string, string>) => (Object.values(input).find((v) => v?.trim()) ?? "").replace(/\s+/g, " ").trim().slice(0, 140) || "Empty input";
 
+/** The four kinds of test, in the order they are read. Other tags follow, as their own groups. */
+const KINDS: Record<string, [string, string]> = {
+  "common-path": ["Common path", "What your app sees most days"], "edge-case": ["Edge cases", "Unusual, but valid"],
+  ambiguous: ["Ambiguous", "Unclear, or could mean two things"], adversarial: ["Adversarial", "Made to trick the model"],
+};
+type Listed = { t: A["tests"][number]; i: number };
+
+/** Tests sorted into groups by tag. A tag only one test has says nothing about a group, so those go last, together. */
+function grouped(tests: A["tests"]): { name: string; about: string; tests: Listed[] }[] {
+  const shared = (g: string) => tests.filter((t) => t.tags.includes(g)).length > 1;
+  const kindOf = (t: Listed["t"]) => t.tags.find((g) => g in KINDS) ?? t.tags.find(shared) ?? "";
+  const found = [...new Set(tests.map(kindOf))].filter((g) => g && !(g in KINDS));
+  return [...Object.keys(KINDS), ...found, ""].map((g) => {
+    const name = g.replace(/[-_]+/g, " ");
+    const [label, about] = KINDS[g] ?? [name ? name[0].toUpperCase() + name.slice(1) : "Other", ""];
+    return { name: label, about, tests: tests.map((t, i) => ({ t, i })).filter((x) => kindOf(x.t) === g) };
+  }).filter((g) => g.tests.length > 0);
+}
+
 /** The tests on the left with a mark for each model, and the chosen one in full on the right. */
 function EveryTest({ a, open, setOpen, filter, setFilter }: { a: A; open: number; setOpen: (i: number) => void; filter: Filter; setFilter: (f: Filter) => void }) {
   const kind = (m: ModelResult, id: string) => a.grid[m.id]?.[id]?.kind ?? "missing";
-  const all = a.tests.map((t, i) => ({ t, i }));
+  const groups = grouped(a.tests);
+  const all = groups.flatMap((g) => g.tests);
   const views = {
     all, critical: all.filter(({ t }) => t.critical),
     differ: all.filter(({ t }) => new Set(a.models.map((m) => kind(m, t.id) === "pass")).size > 1),
@@ -266,6 +278,8 @@ function EveryTest({ a, open, setOpen, filter, setFilter }: { a: A; open: number
   const at = Math.max(0, list.findIndex((x) => x.i === open));
   const cur = list[at];
   const used = Object.keys(OUTCOME).filter((k) => a.models.some((m) => a.tests.some((t) => kind(m, t.id) === k)));
+  const right = (m: ModelResult, tests: Listed[]) => tests.filter(({ t }) => kind(m, t.id) === "pass").length;
+  const crit = filter === "critical" ? [] : list.filter(({ t }) => t.critical);
   const cols = { gridTemplateColumns: `minmax(0, 1fr) repeat(${a.models.length}, 44px)` };
   return (
     <section className="panel" id="every-test">
@@ -280,17 +294,34 @@ function EveryTest({ a, open, setOpen, filter, setFilter }: { a: A; open: number
       </div>
       <div className="et">
         <div className="et-list">
-          <div className="et-row et-head" style={cols}><span>Right, out of {list.length}</span>{a.models.map((m) => {
-            const right = list.filter(({ t }) => kind(m, t.id) === "pass").length;
-            return <span key={m.id} title={`${m.name}: ${right} of ${list.length} right`}><Logo name={m.name} size={24} /><b>{right}</b></span>;
-          })}</div>
-          {list.map(({ t, i }) => (
-            <button key={t.id} className={`et-row ${cur?.i === i ? "on" : ""}`} style={cols} aria-pressed={cur?.i === i} onClick={() => setOpen(i)}
-              aria-label={`${t.id}${t.critical ? ", critical" : ""}. ${a.models.map((m) => `${m.name}: ${OUTCOME[kind(m, t.id)]}`).join(", ")}`}>
-              <span className="et-name"><span><b>{t.id}</b>{t.critical && <em>Critical</em>}</span><small>{excerpt(t.input)}</small></span>
-              {a.models.map((m) => <span key={m.id} title={`${m.name}: ${OUTCOME[kind(m, t.id)]}`}><Tile kind={kind(m, t.id)} /></span>)}
-            </button>
-          ))}
+          <div className="et-row et-head" style={cols}>
+            <span><span>Right, out of {list.length}</span>{crit.length > 0 && <small>Critical, out of {crit.length}</small>}</span>
+            {a.models.map((m) => (
+              <span key={m.id} title={`${m.name}: ${right(m, list)} of ${list.length} right`}><Logo name={m.name} size={24} /><b>{right(m, list)}</b>
+                {crit.length > 0 && <small className={right(m, crit) < crit.length ? "no" : ""}>{right(m, crit)}</small>}</span>
+            ))}
+          </div>
+          {groups.map((g) => {
+            const shown = g.tests.filter((x) => list.some((y) => y.i === x.i));
+            if (!shown.length) return null;
+            return (
+              <Fragment key={g.name}>
+                {groups.length > 1 && (
+                  <div className="et-row et-group" style={cols}>
+                    <span><b>{g.name}</b>{g.about && <small>{g.about}</small>}</span>
+                    {a.models.map((m) => <span key={m.id} className={right(m, shown) < shown.length ? "" : "full"} title={`${m.name}: ${right(m, shown)} of ${shown.length} right`}>{right(m, shown)}/{shown.length}</span>)}
+                  </div>
+                )}
+                {shown.map(({ t, i }) => (
+                  <button key={t.id} className={`et-row ${cur?.i === i ? "on" : ""}`} style={cols} aria-pressed={cur?.i === i} onClick={() => setOpen(i)}
+                    aria-label={`${t.id}${t.critical ? ", critical" : ""}. ${a.models.map((m) => `${m.name}: ${OUTCOME[kind(m, t.id)]}`).join(", ")}`}>
+                    <span className="et-name"><span><b>{t.id}</b>{t.critical && <em>Critical</em>}</span><small>{excerpt(t.input)}</small></span>
+                    {a.models.map((m) => <span key={m.id} title={`${m.name}: ${OUTCOME[kind(m, t.id)]}`}><Tile kind={kind(m, t.id)} /></span>)}
+                  </button>
+                ))}
+              </Fragment>
+            );
+          })}
         </div>
         {cur && <TestDetail a={a} index={cur.i} pos={`${at + 1} of ${list.length}`} onPrev={at > 0 ? () => setOpen(list[at - 1].i) : undefined}
           onNext={at < list.length - 1 ? () => setOpen(list[at + 1].i) : undefined} />}

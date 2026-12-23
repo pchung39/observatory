@@ -11,6 +11,7 @@ import statistics
 
 from observatory.contracts import Project, RequestTemplate
 from observatory.report.terminal import RunView, _fail_line, build, cell_kind
+from observatory.web.snippet import call_code, language_of
 from observatory.web.timing import (
     cost_per_right,
     sent_request,
@@ -93,9 +94,18 @@ def assess(project: Project, run_id: str) -> dict:
     switch = None
     if best is not None and best["verdict"] != "not_yet":
         d = deps[best["id"]]
+        language = language_of(w.sources)
         switch = {"name": best["name"], "model": d.model, "host": d.host,
-                  "base_url": d.base_url, "key_env": d.api_key_env, "params": d.params,
-                  "where": w.sources}
+                  "base_url": d.base_url, "key_env": d.api_key_env, "where": w.sources,
+                  "language": language, "code": None}
+        if d.base_url:
+            r = w.request
+            body = sent_request(project.root, view.trials[d.id]) or {
+                **r.settings, **({"max_tokens": r.max_tokens} if r.max_tokens else {}), **d.params}
+            switch["code"] = call_code(
+                language, body | {"model": d.model}, base_url=d.base_url, key_env=d.api_key_env,
+                roles=[*(["system"] if r.system else []), "user",
+                       *(["assistant"] if r.prefill else [])])
     return {"run_id": run_id, "workload": view.workload_id, "description": w.description,
             "tests": [{"id": c.id, "tags": c.tags, "critical": c.critical, "input": c.input,
                        "expect": [e.model_dump(mode="json") for e in c.expect]}
@@ -110,39 +120,28 @@ def assess(project: Project, run_id: str) -> dict:
             "raw": str(project.root / "runs" / run_id / "raw")}
 
 
-def _next(best: dict | None, models: list[dict], n_tests: int) -> list[dict]:
-    """What to do with the verdict, most useful first. Each step names one action the app offers:
-    copy (the settings to switch), tests, models or rerun."""
+def _next(best: dict | None, models: list[dict], n_tests: int) -> dict:
+    """The one most useful thing to do with the verdict. `action` is what the app offers for it:
+    copy (the call to paste), grid (open a test) or models."""
     cur = next(m for m in models if m["current"])
-    more = {"title": "Add more tests",
-            "text": f"{n_tests} tests can show a problem but cannot rule one out. Add the cases "
-                    "you most fear getting wrong, then run again.", "action": "tests"}
     if best is None:
-        return [{"title": "Check the expected answers",
-                 "text": f"Read what {cur['name']} answered on the tests it failed. If its answer "
-                         "is fine, the test is wrong.", "action": "grid"},
-                {"title": "Fix the tests and run again",
-                 "text": "Correct the wrong answers, or remove tests that ask for something your "
-                         "app doesn't.", "action": "tests"}]
+        if len(models) == 1:
+            return {"title": "Pick open models to compare", "read": [], "action": "models",
+                    "text": f"Only {cur['name']} ran. Add one or more open models and run the "
+                            "same tests."}
+        return {"title": "Check the expected answers", "read": [], "action": "grid",
+                "text": f"Read what {cur['name']} answered on the tests it failed. If its answer "
+                        "is fine, the test is wrong: fix it and run again."}
     if best["verdict"] == "not_yet":
-        steps = [{"title": "Read the failed tests",
-                  "text": "If the expected answer is wrong, fix it and run again. If the "
-                          "model is wrong, that is your answer for now.", "action": "grid"},
-                 {"title": "Try other open models",
-                  "text": "New open models arrive every few weeks. Pick different ones and "
-                          "run the same tests.", "action": "models"}]
-        return steps + ([more] if n_tests < SMALL else [])
-    steps = []
-    if best["verdict"] == "close":
-        n = len(best["broken"])
-        steps.append({"title": f"Read the new mistake{'' if n == 1 else 's'}",
-                      "text": f"{cur['name']} got {'this test' if n == 1 else 'these tests'} right "
-                              f"and {best['name']} did not. If you can't live with that, keep "
-                              f"{cur['name']}.", "action": "grid"})
-    steps.append({"title": f"Try this call on {best['name']}",
-                  "text": "Change the settings below and send it a few percent of real requests "
-                          "first. Nothing else in your code changes.", "action": "copy"})
-    return steps + ([more] if n_tests < SMALL else [])
+        return {"title": "Read the failed tests", "read": [], "action": "grid",
+                "text": "If an expected answer is wrong, fix it and run again. If "
+                        f"{best['name']} is wrong, stay on {cur['name']} for now and try "
+                        "other open models."}
+    doubt = (f"{_n(n_tests, 'test')} can show a problem, but can't rule one out."
+             if n_tests < SMALL else "Move the rest once its answers hold up.")
+    return {"title": f"Try this call on {best['name']}", "read": best["broken"], "action": "copy",
+            "text": f"Send it a few percent of your real requests and keep {cur['name']} on the "
+                    f"rest. {doubt}"}
 
 
 def _n(n: int, word: str) -> str:

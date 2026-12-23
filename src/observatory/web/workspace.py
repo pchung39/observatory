@@ -213,12 +213,15 @@ You get the code around the call and what static analysis found. Return JSON onl
   "json_output": true or false,
   "critical": ["mistakes that must never happen, as short snake_case names"],
   "cases": [
-    {"id": "short-kebab-id", "tags": ["situation"], "why": "what this tests and why it matters",
+    {"id": "short-kebab-id", "tags": ["edge-case"], "why": "what this tests and why it matters",
      "input": {"placeholder": "value"},
      "expect": {"field.path": "expected value"} for JSON answers, or {"contains": "text"},
      "critical": false}
   ]
 }
+Give each case one tag, its kind: "common-path" (what the app sees most days), "edge-case" \
+(unusual but valid), "ambiguous" (can be read two ways, or something is missing) or \
+"adversarial" (tempts or tricks the model into a wrong answer).
 Write exactly the number of cases asked for: the common path, edge cases, inputs that tempt a
 plausible wrong answer, missing or ambiguous information, and the mistakes in "critical".
 Expected answers must follow from the input alone. Prefer realistic inputs. A "contains" check

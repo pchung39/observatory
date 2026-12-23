@@ -95,8 +95,6 @@ def test_assessment_names_a_verdict_per_model_and_keeps_failures(repo: Path) -> 
             assert "parts" not in m and "movable" not in m
     kinds = {c["kind"] for row in a["grid"].values() for c in row.values()}
     assert "error" in kinds  # failed calls are shown, not dropped
-    more = next(s for s in a["next"] if s["title"] == "Add more tests")
-    assert "cannot rule one out" in more["text"]  # nine tests: said once, where you can act
     assert "caveat" not in a
     assert (repo / ".observatory" / "runs" / rid / "raw").is_dir()
 
@@ -278,15 +276,17 @@ def test_the_assessment_says_how_to_switch_to_the_best_model(repo: Path) -> None
     best = next(d for d in p.deployments if d.id == a["best"])
     s = a["switch"]
     assert s["model"] == best.model and s["key_env"] == best.api_key_env
-    assert s["base_url"] == best.base_url and s["params"] == best.params
-    assert a["next"] and all(step["title"] and step["action"] for step in a["next"])
+    assert s["base_url"] == best.base_url
+    # no address to call offline, so there is no code to paste
+    assert (s["code"] is None) == (best.base_url is None)
+    assert a["next"]["action"] == "copy" and best.display_name in a["next"]["title"]
 
 
 def test_a_model_that_is_not_ready_comes_with_no_switch_settings(repo: Path) -> None:
     a = assess(load_project(repo / ".observatory"), _run(repo))
     assert all(m["verdict"] == "not_yet" for m in a["models"] if not m["current"])
     assert a["switch"] is None and a["headline"].startswith("Keep ")
-    assert all(step["action"] != "copy" for step in a["next"])
+    assert a["next"]["action"] != "copy"
 
 
 def test_the_assessment_says_how_many_calls_the_monthly_cost_is_for(repo: Path) -> None:
