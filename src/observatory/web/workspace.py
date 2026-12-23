@@ -490,7 +490,7 @@ RULE_LABELS = {
     "region": "not in your region", "precision": "too heavily compressed",
     "structured_outputs": "cannot guarantee JSON", "tools": "cannot use tools",
     "context": "too small for your inputs", "max_output": "answers too short",
-    "reasoning": "lacks the reasoning this job needs", "price": "no published price",
+    "reasoning": "cannot turn its thinking off", "price": "no published price",
     "price_ceiling": "over your price limit", "cost_vs_current": "not cheaper than now",
 }
 

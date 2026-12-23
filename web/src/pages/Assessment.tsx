@@ -38,7 +38,7 @@ export default function Assessment({ root, runId, onGo }: { root: string; runId:
       <Bar crumb={<><span>Assessment</span><Icon name="chev" size={12} /><b>{a.workload}</b><span className="faint">· {a.tests.length} tests{a.offline && " · made-up answers"}</span></>}>
         <button className="btn ghost" onClick={() => setMethod(true)}><Icon name="info" size={14} />How grading works</button>
       </Bar>
-      <Method open={method} onClose={() => setMethod(false)} start="grading" />
+      <Method open={method} onClose={() => setMethod(false)} start="grades" />
       <div className="content">
         {a.fidelity && (
           <div className="callout warn"><Icon name="info" size={18} />
