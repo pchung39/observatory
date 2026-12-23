@@ -87,6 +87,12 @@ An open model is a **match** when all three are true:
 Anything else is **not ready**. A match can still get something wrong that your model gets right.
 Those are listed as new mistakes, so you can read them before you switch.
 
+The assessment also shows where each model's time goes: **waiting**, **thinking** and **writing**, on
+one scale. So you can see whether a model is slow because it thinks first or because it writes
+slowly. Waiting covers the network, the host's queue and reading your prompt, which can't be told
+apart from outside. If a host hides when thinking starts, waiting and thinking are shown as one part.
+A host that sends its whole answer at once also looks like waiting.
+
 If your current model fails most of the tests, there is no verdict: the tests need fixing first.
 
 > [!NOTE]

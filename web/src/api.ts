@@ -62,18 +62,21 @@ export type RunStatus = { run_id: string; planned: number | null; finished: numb
 export type Keys = Record<string, boolean>;
 
 export type Cell = { kind: string; answer: string | null; detail: string; ms?: number | null; cost?: number | null };
+/** thinking_ms is null when the host reported thinking but did not show when it started. */
+export type TimeSplit = { waiting_ms: number; thinking_ms: number | null; writing_ms: number; hidden: boolean };
 export type ModelResult = {
   id: string; name: string; current: boolean; passed: number; total: number; errors: number; cutoff: number;
   cost_per_call: number | null; monthly_cost: number | null; median_ms: number | null;
   broken?: string[]; fixed?: string[]; critical?: string[]; saving?: number | null;
   verdict?: "replace" | "close" | "not_yet" | "unclear"; why?: string; reasons?: string[]; cap?: number | null;
+  time?: TimeSplit | null; thinking?: "on" | "off" | null; writing_speed?: number | null; cost_per_right?: number | null;
 };
 export type Lab = { id: string; name: string; base_url: string; key_env: string };
-export type Step = { title: string; text: string; action: "copy" | "tests" | "models" | "grid" };
+export type Step = { title: string; text: string; read: string[]; action: "copy" | "models" | "grid" };
 export type Assessment = {
   run_id: string; workload: string; description: string; best: string | null; headline: string; subline: string; calls_per_month?: number | null;
-  offline: boolean; raw: string; health: string | null; fidelity: string | null; next: Step[];
-  switch: { name: string; model: string; host: string | null; base_url: string | null; key_env: string | null; params: Record<string, unknown>; where: string[] } | null;
+  offline: boolean; raw: string; health: string | null; fidelity: string | null; next: Step; speed_note?: string | null;
+  switch: { name: string; model: string; host: string | null; base_url: string | null; key_env: string | null; where: string[]; language: "python" | "typescript"; code: string | null } | null;
   models: ModelResult[]; grid: Record<string, Record<string, Cell>>;
   tests: { id: string; tags: string[]; critical: boolean; input: Record<string, string>; expect: Record<string, unknown>[] }[];
 };

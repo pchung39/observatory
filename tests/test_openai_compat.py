@@ -78,6 +78,27 @@ def test_reasoning_is_not_first_content() -> None:
     assert events[-1].data["text"] == "Answer"
 
 
+@pytest.mark.parametrize("thought", [
+    {"reasoning": "hmm"}, {"reasoning_content": "hmm"},
+    {"reasoning_details": [{"type": "reasoning.text", "text": "hmm"}]},
+    {"reasoning_details": [{"type": "reasoning.summary", "summary": "hmm"}]}])
+def test_the_first_thinking_text_is_stamped_once(thought: dict) -> None:
+    body = sse(delta(reasoning=""), delta(**thought), delta(**thought), delta(content="A"),
+               finish(), "[DONE]")
+    events = list(adapter(lambda r: httpx.Response(200, content=body)).stream(REQ))
+    assert kinds(events) == ["sent", "first_byte", "first_reasoning", "first_content", "done"]
+
+
+@pytest.mark.parametrize("empty", [
+    {"reasoning": ""}, {"reasoning_content": None}, {"reasoning_details": None},
+    {"reasoning_details": [{"type": "reasoning.text", "text": ""}]},
+    {"reasoning_details": [{"type": "reasoning.encrypted", "data": "x", "text": "x"}]}])
+def test_empty_or_encrypted_thinking_is_not_stamped(empty: dict) -> None:
+    body = sse(delta(**empty), delta(content="A"), finish(), "[DONE]")
+    events = list(adapter(lambda r: httpx.Response(200, content=body)).stream(REQ))
+    assert "first_reasoning" not in kinds(events)
+
+
 def test_tool_call_deltas_are_assembled() -> None:
     tc1 = {"index": 0, "id": "call_1", "type": "function",
            "function": {"name": "get_weather", "arguments": '{"ci'}}

@@ -209,9 +209,8 @@ def test_each_verdict_follows_one_fixed_rule() -> None:
 
 def test_a_close_model_sends_you_to_its_new_mistakes_first() -> None:
     models = [_scored("Yours", 9, current=True), _scored("Open", 9, verdict="close", broken=["a"])]
-    steps = assess_mod._next(models[1], models, 10)
-    assert [s["action"] for s in steps] == ["grid", "copy", "tests"]
-    assert steps[0]["title"] == "Read the new mistake"
+    step = assess_mod._next(models[1], models, 10)
+    assert step["action"] == "copy" and step["read"] == ["a"]
 
 
 # --- the request is the app's own ---------------------------------------------------------------
@@ -429,5 +428,5 @@ def test_no_verdict_when_your_own_model_fails_most_tests() -> None:
     models = [_scored("Yours", 2, current=True), _scored("Open", 2, verdict="replace")]
     head, sub = assess_mod._headline(None, models)
     assert head == "No verdict yet." and "2 of 10" in sub
-    steps = assess_mod._next(None, models, 10)
-    assert steps[0]["action"] == "grid" and all("Try" not in s["title"] for s in steps)
+    step = assess_mod._next(None, models, 10)
+    assert step["action"] == "grid" and "Try" not in step["title"]

@@ -108,6 +108,23 @@ def test_a_cut_off_stream_is_charged_its_full_reservation(project) -> None:
     assert all(t.status == "error" and t.charged_usd == t.reserved_usd > 0 for t in ts)
 
 
+class CutOffThinking(CutOff):
+    def stream(self, request: ChatRequest) -> Iterator[Event]:
+        yield Event("sent", 0)
+        yield Event("first_byte", 1)
+        yield Event("first_reasoning", 2)
+        yield Event("error", 3, {"message": "connection reset mid-stream"})
+
+
+def test_a_stream_cut_off_while_thinking_may_have_been_billed(project) -> None:
+    plan = build_plan(project, "deployment-lookup", deployment_ids=["paid"], budget_usd=10.0,
+                      max_output_tokens=64)
+    run_id = run_plan(project, plan, run_id="r", provider_factory=lambda d, r: CutOffThinking(),
+                      sleep=NO_WAIT)
+    _, ts = trials(project, run_id)
+    assert all(t.status == "error" and t.charged_usd == t.reserved_usd > 0 for t in ts)
+
+
 def test_a_refused_connection_costs_nothing(project) -> None:
     plan = build_plan(project, "deployment-lookup", deployment_ids=["paid"], budget_usd=10.0,
                       max_output_tokens=64)

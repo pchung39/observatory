@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from .deployment import Deployment
+
 
 class Trial(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -27,6 +29,7 @@ class Trial(BaseModel):
     input_hash: str | None = None  # sha256 of the rendered request
     # client timings, from time.perf_counter_ns(); missing stays None, never 0
     first_byte_ms: float | None = None
+    first_reasoning_ms: float | None = None  # when thinking text started, if the host shows it
     first_content_ms: float | None = None
     total_ms: float | None = None
     # server-reported values stay separate from client timings
@@ -55,6 +58,9 @@ class Run(BaseModel):
     workload_id: str
     split: Literal["dev", "holdout", "all"]
     deployment_ids: list[str]
+    # the models as they were tested, so later project edits cannot change what a run says;
+    # empty on runs saved before this was kept
+    deployments: list[Deployment] = []
     case_ids: list[str]
     skipped_unconfirmed: int = 0
     created_at: str

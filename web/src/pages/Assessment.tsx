@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
-import { api, q, type Assessment as A, type Cell, type ModelResult, secs, type Step, times, usd } from "../api";
+import { Fragment, type ReactNode, useEffect, useState } from "react";
+import { api, q, type Assessment as A, type Cell, type ModelResult, secs, times, type TimeSplit, usd } from "../api";
 import Method from "../Method";
-import { Bar, Icon, Logo, Mark, OUTCOME, Spinner } from "../ui";
+import { Bar, Icon, Logo, Mark, OUTCOME, Spinner, Tile } from "../ui";
 
 const VERDICT = { replace: ["Match", "accent"], close: ["Match", "accent"], not_yet: ["Not ready", "bad"], unclear: ["No verdict", "none"] } as const;
 const RANK = { replace: 0, close: 1, not_yet: 2, unclear: 2 } as const;
@@ -15,7 +15,7 @@ export default function Assessment({ root, runId, onGo }: { root: string; runId:
   const [a, setA] = useState<A | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [method, setMethod] = useState(false);
-  const [open, setOpen] = useState(0);
+  const [open, setOpen] = useState(-1); // none chosen yet: the first in the list
   const [filter, setFilter] = useState<Filter>("all");
 
   useEffect(() => {
@@ -38,7 +38,7 @@ export default function Assessment({ root, runId, onGo }: { root: string; runId:
       <Bar crumb={<><span>Assessment</span><Icon name="chev" size={12} /><b>{a.workload}</b><span className="faint">· {a.tests.length} tests{a.offline && " · made-up answers"}</span></>}>
         <button className="btn ghost" onClick={() => setMethod(true)}><Icon name="info" size={14} />How grading works</button>
       </Bar>
-      <Method open={method} onClose={() => setMethod(false)} start="grading" />
+      <Method open={method} onClose={() => setMethod(false)} start="grades" />
       <div className="content">
         {a.fidelity && (
           <div className="callout warn"><Icon name="info" size={18} />
@@ -50,7 +50,7 @@ export default function Assessment({ root, runId, onGo }: { root: string; runId:
             <div className="v-say">
               <h1>{a.headline}</h1>
               <p className="lede">{a.subline}</p>
-              {a.next.length > 0 && <button className="btn on-night" onClick={() => document.getElementById("next")?.scrollIntoView({ behavior: "smooth" })}>{best?.verdict === "replace" ? "How to switch" : "What to do next"}<Icon name="arrow" size={14} /></button>}
+              <button className="btn on-night" onClick={() => document.getElementById("next")?.scrollIntoView({ behavior: "smooth" })}>{a.switch ? "Try this call" : "What to do next"}<Icon name="arrow" size={14} /></button>
             </div>
             {best && <Swap a={a} best={best} cur={cur} jump={jump} />}
           </div>
@@ -61,67 +61,61 @@ export default function Assessment({ root, runId, onGo }: { root: string; runId:
           <Compare a={a} cur={cur} critCount={critCount} />
         </section>
 
+        <Timing models={a.models} note={a.speed_note} />
+
         <EveryTest a={a} open={open} setOpen={setOpen} filter={filter} setFilter={setFilter} />
 
-        <NextSteps a={a} onGo={onGo} onRead={() => jump(best?.broken?.[0] ?? a.tests.find((t) => a.grid[cur.id]?.[t.id]?.kind !== "pass")?.id ?? a.tests[0].id)} />
+        <Next a={a} onGo={onGo} jump={jump} />
       </div>
     </>
   );
 }
 
-/** The verdict turned into actions: the settings to switch, then how to make the evidence firmer. */
-function NextSteps({ a, onGo, onRead }: { a: A; onGo: (step: number) => void; onRead: () => void }) {
-  if (!a.next.length) return null;
-  const s = a.switch;
+/** The one next step. For a match it is the call itself, ready to paste. */
+function Next({ a, onGo, jump }: { a: A; onGo: (step: number) => void; jump: Jump }) {
+  const step = a.next, s = a.switch;
   const cur = a.models.find((m) => m.current)!;
+  const best = a.models.find((m) => m.id === a.best);
+  if (step.action !== "copy" || !s) {
+    const failed = best?.broken?.[0] ?? a.tests.find((t) => a.grid[cur.id]?.[t.id]?.kind !== "pass")?.id ?? a.tests[0].id;
+    const [label, go] = step.action === "models" ? ["Pick open models", () => onGo(2)] as const : ["Open the first one", () => jump(failed)] as const;
+    return (
+      <section className="panel nx" id="next">
+        <div className="nx-say"><h2>{step.title}</h2><p>{step.text}</p><button className="btn" onClick={go}>{label}<Icon name="arrow" size={14} /></button></div>
+      </section>
+    );
+  }
+  const via = s.base_url?.includes("openrouter") ? "OpenRouter" : s.host;
+  const facts: [string, ReactNode][] = [
+    ...(s.where.length ? [["Replaces", s.where.map((w) => <code key={w}>{w}</code>)] as [string, ReactNode]] : []),
+    ...(via ? [["Runs on", s.host && s.host !== via ? `${s.host}, through ${via}` : via] as [string, ReactNode]] : []),
+    ...(s.key_env ? [["Needs", <><code>{s.key_env}</code> and the <code>openai</code> library</>] as [string, ReactNode]] : []),
+    ...(step.read.length ? [["Read first", <span className="nx-read">{step.read.map((id) => <button key={id} onClick={() => jump(id)}>{id}<Icon name="arrow" size={12} /></button>)}
+      <small>{step.read.length === 1 ? "The one test" : "The tests"} {cur.name} got right and {s.name} didn't.</small></span>] as [string, ReactNode]] : []),
+  ];
   return (
-    <section className="panel nx" id="next">
-      <div className="ph"><h2>What to do next</h2></div>
-      <ol className="nx-list">
-        {a.next.map((step) => (
-          <li key={step.title}><div className="nx-say"><b>{step.title}</b><p>{step.text}</p></div>
-            {step.action === "copy" && s ? <Handoff s={s} from={cur.name} /> : <NextAction step={step} onGo={onGo} onRead={onRead} />}</li>
-        ))}
-      </ol>
+    <section className={`panel nx ${s.code ? "with-code" : ""}`} id="next">
+      <div className="nx-say">
+        <h2>{step.title}</h2><p>{step.text}</p>
+        <dl>{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+      </div>
+      {s.code && (
+        <figure className="nx-code">
+          <figcaption><span>{s.language === "typescript" ? "TypeScript" : "Python"}, with the settings the tests used</span><Copy text={s.code} /></figcaption>
+          <pre tabIndex={0}><code>{paint(s.code)}</code></pre>
+        </figure>
+      )}
     </section>
   );
 }
 
-function NextAction({ step, onGo, onRead }: { step: Step; onGo: (step: number) => void; onRead: () => void }) {
-  const go = step.action === "tests" ? () => onGo(1) : step.action === "models" ? () => onGo(2)
-    : step.action === "grid" ? onRead : null;
-  if (!go) return null;
-  const [icon, label] = step.action === "tests" ? ["plus", "Go to your tests"] : step.action === "models" ? ["search", "Pick other models"] : ["eye", "Open it"];
-  return <button className="btn ghost" onClick={go}><Icon name={icon} size={14} />{label}<Icon name="arrow" size={14} /></button>;
-}
+/** Just enough colour to read code by: text in quotes, and comments. */
+const paint = (code: string) => code.split(/("(?:[^"\\]|\\.)*"|(?:#|\/\/).*)/).map((x, i) => i % 2 === 0 ? x : <span key={i} className={x[0] === '"' ? "str" : "note"}>{x}</span>);
 
-function Copy({ text, label = "Copy", dark }: { text: string; label?: string; dark?: boolean }) {
+function Copy({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   const copy = () => navigator.clipboard?.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1400); });
-  return <button className={`hx-copy ${dark ? "dark" : ""}`} onClick={copy} aria-label={`${label}: ${text.slice(0, 40)}`}><Icon name={done ? "check" : "copy"} size={13} />{done ? "Copied" : label}</button>;
-}
-
-/** From your model to the open one: what changes, where, and the exact values to paste. */
-function Handoff({ s, from }: { s: NonNullable<A["switch"]>; from: string }) {
-  const via = s.base_url?.includes("openrouter") ? "OpenRouter" : s.host ?? "its host";
-  const key = s.key_env ? "$" + s.key_env : "";
-  const extra = Object.keys(s.params).length ? JSON.stringify(s.params) : "";
-  const rows = ([["base_url", s.base_url ?? ""], ["model", s.model], ["api_key", key], ["extra_body", extra]] as const).filter(([, v]) => v);
-  const all = rows.map(([k, v]) => `${k}: ${v}`).join(String.fromCharCode(10));
-  return (
-    <div className="hx">
-      <p className="hx-swap"><Logo name={from} size={22} /><span>{from}</span><Icon name="arrow" size={16} /><Logo name={s.name} size={22} /><b>{s.name}</b>
-        <span className="muted">through {via}{s.host && via !== s.host ? `, hosted by ${s.host}` : ""}</span></p>
-      {s.where.length > 0 && <p className="hx-fact"><span className="muted">Change the call in</span>{s.where.map((w) => <code key={w}>{w}</code>)}</p>}
-      <div className="hx-code">
-        <div className="hx-code-head"><span>New settings</span><Copy text={all} label="Copy all" dark /></div>
-        {rows.map(([k, v]) => (
-          <div key={k} className="hx-line"><span className="hx-key">{k}</span><code className="hx-val">{v}</code><Copy text={v} dark /></div>
-        ))}
-      </div>
-      <p className="small muted">Your prompt, and the code that reads the answer, stay the same.{extra && " extra_body keeps the same host the test used, so price and speed match what you saw."}</p>
-    </div>
-  );
+  return <button className="nx-copy" onClick={copy}><Icon name={done ? "check" : "copy"} size={13} />{done ? "Copied" : "Copy code"}</button>;
 }
 
 /** The swap as a spec sheet: today's model beside the open one, a line for each thing that changes. */
@@ -131,24 +125,80 @@ function Swap({ a, best, cur, jump }: { a: A; best: ModelResult; cur: ModelResul
   const critBroken = broken.filter((id) => crit.has(id)).length;
   const monthly = best.monthly_cost != null && cur.monthly_cost != null;
   const cost = (m: ModelResult) => (monthly ? m.monthly_cost : m.cost_per_call);
+  const money = (m: ModelResult) => usd(cost(m), !monthly ? 4 : (cost(m) ?? 0) >= 1000 ? 0 : 2);
   const cheaper = times(cost(best), cost(cur), "cheaper", "the cost"), faster = times(best.median_ms, cur.median_ms, "faster", "the wait");
   const q = best.passed - cur.passed;
-  const rows = [
+  const rows: { k: string; sub: string; was: string; now: string; d: { text: string; tone: string } | null; bars?: boolean }[] = [
     { k: "Tests right", sub: `of ${best.total}`, was: `${cur.passed}`, now: `${best.passed}`, d: { text: q === 0 ? "same" : `${Math.abs(q)} ${q > 0 ? "more" : "fewer"}`, tone: q > 0 ? "good" : q < 0 ? "bad" : "same" } },
-    { k: monthly ? "Cost a month" : "Cost a call", sub: monthly && a.calls_per_month ? `${a.calls_per_month.toLocaleString()} calls` : "", was: usd(cost(cur), monthly ? 2 : 4), now: usd(cost(best), monthly ? 2 : 4), d: cheaper },
-    { k: "Answer time", sub: "median", was: secs(cur.median_ms), now: secs(best.median_ms), d: faster },
+    { k: monthly ? "Cost a month" : "Cost a call", sub: monthly && a.calls_per_month ? `${a.calls_per_month.toLocaleString()} calls` : "", was: money(cur), now: money(best), d: cheaper },
+    { k: "Answer time", sub: "median", was: secs(cur.median_ms), now: secs(best.median_ms), d: faster, bars: true },
   ];
+  const slowest = Math.max(cur.median_ms ?? 0, best.median_ms ?? 0);
   return (
     <table className="swap">
       <thead><tr><td>If every call moved</td><th scope="col"><span><Logo name={cur.name} size={20} />{cur.name}</span></th><th scope="col" className="to"><span><Logo name={best.name} size={20} />{best.name}</span></th></tr></thead>
       <tbody>
         {rows.map((x) => (
-          <tr key={x.k}><th scope="row">{x.k}{x.sub && <small>{x.sub}</small>}</th><td>{x.was}</td><td className="to"><b>{x.now}</b>{x.d && <small className={x.d.tone}>{x.d.text}</small>}</td></tr>
+          <tr key={x.k}><th scope="row">{x.k}{x.sub && <small>{x.sub}</small>}</th><td>{x.was}{x.bars && <TimeBar m={cur} max={slowest} />}</td><td className="to"><b>{x.now}</b>{x.d && <small className={x.d.tone}>{x.d.text}</small>}{x.bars && <TimeBar m={best} max={slowest} />}</td></tr>
         ))}
         <tr><th scope="row">New mistakes<small>right today, wrong after</small></th><td>–</td>
           <td className="to"><b>{broken.length}</b>{broken.length > 0 ? <button onClick={() => jump(broken[0])}>{critBroken ? `${critBroken} critical` : broken.length === 1 ? "See it" : "See them"}<Icon name="arrow" size={13} /></button> : <small className="good">nothing breaks</small>}</td></tr>
       </tbody>
     </table>
+  );
+}
+
+/** The parts of one answer, in the order they happen. A hidden thought is part of the wait. */
+const phases = (t: TimeSplit) => ([
+  ["wait", t.hidden ? "waiting and thinking" : "waiting", t.waiting_ms], ["think", "thinking", t.thinking_ms], ["write", "writing", t.writing_ms],
+] as [string, string, number | null][]).filter((p): p is [string, string, number] => (p[2] ?? 0) > 0);
+const inWords = (t: TimeSplit) => phases(t).map(([, k, ms]) => `${secs(ms)} ${k}`).join(", ");
+
+function TimeBar({ m, max }: { m: ModelResult; max: number }) {
+  if (!m.median_ms || !m.time) return null;
+  return (
+    <span className="tbar" role="img" aria-label={inWords(m.time)} title={inWords(m.time)} style={{ width: `calc(var(--span, 100%) * ${m.median_ms / max})` }}>
+      {phases(m.time).map(([c, , ms]) => <i key={c} className={c} style={{ flexGrow: ms }} />)}
+    </span>
+  );
+}
+
+/** Every model's typical answer on one time scale, like a request in the browser's network tab. */
+function Timing({ models, note }: { models: ModelResult[]; note?: string | null }) {
+  if (!models.some((m) => m.time)) return null;
+  const max = Math.max(...models.map((m) => m.median_ms ?? 0));
+  const speed = models.some((m) => m.writing_speed != null);
+  const thought = models.some((m) => (m.time?.thinking_ms ?? 0) > 0);
+  const hidden = models.some((m) => m.time?.hidden);
+  return (
+    <section className="panel tm">
+      <div className="ph">
+        <div><h2>Where the time goes</h2><p className="small muted">{note ?? "A typical answer from each model, on the same time scale."}</p></div>
+        <div className="tm-key"><span><i className="wait" />Waiting</span>{thought && <span><i className="think" />Thinking</span>}<span><i className="write" />Writing</span></div>
+      </div>
+      <div className="tm-scroll">
+        <table>
+          <thead><tr><th scope="col">Model</th><th scope="col">A typical answer</th><th scope="col">First word</th>{speed && <th scope="col">Writing speed</th>}<th scope="col">Cost of 1,000 right</th></tr></thead>
+          <tbody>
+            {models.map((m) => (
+              <tr key={m.id}>
+                <th scope="row"><span className="tm-name"><Logo name={m.name} size={28} /><span><b>{m.name}</b><small>{m.current ? `Yours${m.thinking ? `, thinking ${m.thinking}` : ""}` : m.thinking ? `Thinking ${m.thinking}` : "Open model"}</small></span></span></th>
+                <td className="tm-bar">
+                  {m.time && m.median_ms ? (
+                    <><span className="tm-track"><TimeBar m={m} max={max} /><b>{secs(m.median_ms)}</b></span>
+                      <small>{phases(m.time).map(([c, k, ms]) => <span key={c}>{secs(ms)} {k}</span>)}</small></>
+                  ) : <small>{m.median_ms ? `${secs(m.median_ms)}. It thinks inside its answer, so the time can't be split.` : "No finished answers."}</small>}
+                </td>
+                <td data-k="First word">{m.time && m.median_ms ? secs(m.median_ms - m.time.writing_ms) : "—"}</td>
+                {speed && <td data-k="Writing speed">{m.writing_speed != null ? <>{Math.round(m.writing_speed)} <small>tokens/s</small></> : "—"}</td>}
+                <td data-k="Cost of 1,000 right">{usd(m.cost_per_right == null ? null : m.cost_per_right * 1000)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="tm-note small muted">Waiting is the network, the host's queue and reading your prompt. They can't be told apart from here.{hidden && " Where thinking is joined to waiting, the host didn't show when it began."} The cost of right answers includes what the wrong ones cost.</p>
+    </section>
   );
 }
 
@@ -174,7 +224,7 @@ function Compare({ a, cur, critCount }: { a: A; cur: ModelResult; critCount: num
         return (
           <article key={m.id} className={`card ${m.current ? "now" : ""} ${m.id === a.best && m.verdict !== "not_yet" ? "best" : ""}`}>
             <header><Logo name={m.name} size={36} /><span className={`cd-status ${status[1]}`}>{status[0]}</span></header>
-            <h3>{m.name}</h3>
+            <h3>{m.name}{m.thinking && <small>Thinking {m.thinking}</small>}</h3>
             <p className="cd-score"><b>{m.passed}</b><span>/{m.total}</span><em>{m.current ? "tests right" : diff === 0 ? "same as yours" : `${Math.abs(diff)} ${diff > 0 ? "more" : "fewer"} than yours`}</em></p>
             <ul className="cd-metrics">
               {metrics.map((x) => (
@@ -193,10 +243,33 @@ function Compare({ a, cur, critCount }: { a: A; cur: ModelResult; critCount: num
   );
 }
 
+/** The first thing the test sends, on one line. */
+const excerpt = (input: Record<string, string>) => (Object.values(input).find((v) => v?.trim()) ?? "").replace(/\s+/g, " ").trim().slice(0, 140) || "Empty input";
+
+/** The four kinds of test, in the order they are read. Other tags follow, as their own groups. */
+const KINDS: Record<string, [string, string]> = {
+  "common-path": ["Common path", "What your app sees most days"], "edge-case": ["Edge cases", "Unusual, but valid"],
+  ambiguous: ["Ambiguous", "Unclear, or could mean two things"], adversarial: ["Adversarial", "Made to trick the model"],
+};
+type Listed = { t: A["tests"][number]; i: number };
+
+/** Tests sorted into groups by tag. A tag only one test has says nothing about a group, so those go last, together. */
+function grouped(tests: A["tests"]): { name: string; about: string; tests: Listed[] }[] {
+  const shared = (g: string) => tests.filter((t) => t.tags.includes(g)).length > 1;
+  const kindOf = (t: Listed["t"]) => t.tags.find((g) => g in KINDS) ?? t.tags.find(shared) ?? "";
+  const found = [...new Set(tests.map(kindOf))].filter((g) => g && !(g in KINDS));
+  return [...Object.keys(KINDS), ...found, ""].map((g) => {
+    const name = g.replace(/[-_]+/g, " ");
+    const [label, about] = KINDS[g] ?? [name ? name[0].toUpperCase() + name.slice(1) : "Other", ""];
+    return { name: label, about, tests: tests.map((t, i) => ({ t, i })).filter((x) => kindOf(x.t) === g) };
+  }).filter((g) => g.tests.length > 0);
+}
+
 /** The tests on the left with a mark for each model, and the chosen one in full on the right. */
 function EveryTest({ a, open, setOpen, filter, setFilter }: { a: A; open: number; setOpen: (i: number) => void; filter: Filter; setFilter: (f: Filter) => void }) {
   const kind = (m: ModelResult, id: string) => a.grid[m.id]?.[id]?.kind ?? "missing";
-  const all = a.tests.map((t, i) => ({ t, i }));
+  const groups = grouped(a.tests);
+  const all = groups.flatMap((g) => g.tests);
   const views = {
     all, critical: all.filter(({ t }) => t.critical),
     differ: all.filter(({ t }) => new Set(a.models.map((m) => kind(m, t.id) === "pass")).size > 1),
@@ -205,11 +278,13 @@ function EveryTest({ a, open, setOpen, filter, setFilter }: { a: A; open: number
   const at = Math.max(0, list.findIndex((x) => x.i === open));
   const cur = list[at];
   const used = Object.keys(OUTCOME).filter((k) => a.models.some((m) => a.tests.some((t) => kind(m, t.id) === k)));
-  const cols = { gridTemplateColumns: `minmax(0, 1fr) repeat(${a.models.length}, 30px)` };
+  const right = (m: ModelResult, tests: Listed[]) => tests.filter(({ t }) => kind(m, t.id) === "pass").length;
+  const crit = filter === "critical" ? [] : list.filter(({ t }) => t.critical);
+  const cols = { gridTemplateColumns: `minmax(0, 1fr) repeat(${a.models.length}, 44px)` };
   return (
     <section className="panel" id="every-test">
       <div className="ph">
-        <h2>Every test</h2>
+        <h2>Test breakdown</h2>
         <div className="mk-key">{used.map((k) => <span key={k}><Mark kind={k} size={16} />{OUTCOME[k]}</span>)}</div>
       </div>
       <div className="filters" role="group" aria-label="Filter tests">
@@ -219,14 +294,34 @@ function EveryTest({ a, open, setOpen, filter, setFilter }: { a: A; open: number
       </div>
       <div className="et">
         <div className="et-list">
-          <div className="et-row et-head" style={cols}><span>Test</span>{a.models.map((m) => <span key={m.id} title={m.name}><Logo name={m.name} size={20} /></span>)}</div>
-          {list.map(({ t, i }) => (
-            <button key={t.id} className={`et-row ${cur?.i === i ? "on" : ""}`} style={cols} aria-pressed={cur?.i === i} onClick={() => setOpen(i)}
-              aria-label={`${t.id}${t.critical ? ", critical" : ""}. ${a.models.map((m) => `${m.name}: ${OUTCOME[kind(m, t.id)]}`).join(", ")}`}>
-              <span className="et-name"><span>{t.id}</span>{t.critical && <span className="cdot" title="Critical test" />}</span>
-              {a.models.map((m) => <span key={m.id} title={`${m.name}: ${OUTCOME[kind(m, t.id)]}`}><Mark kind={kind(m, t.id)} /></span>)}
-            </button>
-          ))}
+          <div className="et-row et-head" style={cols}>
+            <span><span>Right, out of {list.length}</span>{crit.length > 0 && <small>Critical, out of {crit.length}</small>}</span>
+            {a.models.map((m) => (
+              <span key={m.id} title={`${m.name}: ${right(m, list)} of ${list.length} right`}><Logo name={m.name} size={24} /><b>{right(m, list)}</b>
+                {crit.length > 0 && <small className={right(m, crit) < crit.length ? "no" : ""}>{right(m, crit)}</small>}</span>
+            ))}
+          </div>
+          {groups.map((g) => {
+            const shown = g.tests.filter((x) => list.some((y) => y.i === x.i));
+            if (!shown.length) return null;
+            return (
+              <Fragment key={g.name}>
+                {groups.length > 1 && (
+                  <div className="et-row et-group" style={cols}>
+                    <span><b>{g.name}</b>{g.about && <small>{g.about}</small>}</span>
+                    {a.models.map((m) => <span key={m.id} className={right(m, shown) < shown.length ? "" : "full"} title={`${m.name}: ${right(m, shown)} of ${shown.length} right`}>{right(m, shown)}/{shown.length}</span>)}
+                  </div>
+                )}
+                {shown.map(({ t, i }) => (
+                  <button key={t.id} className={`et-row ${cur?.i === i ? "on" : ""}`} style={cols} aria-pressed={cur?.i === i} onClick={() => setOpen(i)}
+                    aria-label={`${t.id}${t.critical ? ", critical" : ""}. ${a.models.map((m) => `${m.name}: ${OUTCOME[kind(m, t.id)]}`).join(", ")}`}>
+                    <span className="et-name"><span><b>{t.id}</b>{t.critical && <em>Critical</em>}</span><small>{excerpt(t.input)}</small></span>
+                    {a.models.map((m) => <span key={m.id} title={`${m.name}: ${OUTCOME[kind(m, t.id)]}`}><Tile kind={kind(m, t.id)} /></span>)}
+                  </button>
+                ))}
+              </Fragment>
+            );
+          })}
         </div>
         {cur && <TestDetail a={a} index={cur.i} pos={`${at + 1} of ${list.length}`} onPrev={at > 0 ? () => setOpen(list[at - 1].i) : undefined}
           onNext={at < list.length - 1 ? () => setOpen(list[at + 1].i) : undefined} />}

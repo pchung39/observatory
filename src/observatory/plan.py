@@ -33,7 +33,7 @@ def _hash(model: BaseModel) -> str:
     return hashlib.sha256(model.model_dump_json().encode()).hexdigest()
 
 
-def _settings_hash(d: Deployment) -> str:
+def settings_hash(d: Deployment) -> str:
     """Everything that can change a result. The display name cannot, so it is left out."""
     return hashlib.sha256(d.model_dump_json(exclude={"name"}).encode()).hexdigest()
 
@@ -137,7 +137,7 @@ def build_plan(project: Project, workload_id: str, *, split: Split = "dev",
         planned.append(PlanDeployment(
             id=d.id, provider=d.provider, model=d.model, destination=_destination(d),
             requests=len(cases) * repeats, typical_usd=typical, ceiling_usd=ceiling,
-            settings_hash=_settings_hash(d)))
+            settings_hash=settings_hash(d)))
 
     warnings = []
     seen = sorted({c.group for c in cases if c.split == "holdout"})
@@ -191,7 +191,7 @@ def verify_plan(project: Project, plan: Plan) -> list[str]:
         d = deployments.get(pd.id)
         if d is None:
             problems.append(f"deployment {pd.id} no longer exists")
-        elif _settings_hash(d) != pd.settings_hash:
+        elif settings_hash(d) != pd.settings_hash:
             problems.append(f"deployment {pd.id} changed since the plan")
     case_file = project.cases.get(plan.workload)
     cases = {c.id: c for c in case_file.cases} if case_file else {}

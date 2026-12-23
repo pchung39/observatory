@@ -213,12 +213,15 @@ You get the code around the call and what static analysis found. Return JSON onl
   "json_output": true or false,
   "critical": ["mistakes that must never happen, as short snake_case names"],
   "cases": [
-    {"id": "short-kebab-id", "tags": ["situation"], "why": "what this tests and why it matters",
+    {"id": "short-kebab-id", "tags": ["edge-case"], "why": "what this tests and why it matters",
      "input": {"placeholder": "value"},
      "expect": {"field.path": "expected value"} for JSON answers, or {"contains": "text"},
      "critical": false}
   ]
 }
+Give each case one tag, its kind: "common-path" (what the app sees most days), "edge-case" \
+(unusual but valid), "ambiguous" (can be read two ways, or something is missing) or \
+"adversarial" (tempts or tricks the model into a wrong answer).
 Write exactly the number of cases asked for: the common path, edge cases, inputs that tempt a
 plausible wrong answer, missing or ambiguous information, and the mistakes in "critical".
 Expected answers must follow from the input alone. Prefer realistic inputs. A "contains" check
@@ -487,7 +490,7 @@ RULE_LABELS = {
     "region": "not in your region", "precision": "too heavily compressed",
     "structured_outputs": "cannot guarantee JSON", "tools": "cannot use tools",
     "context": "too small for your inputs", "max_output": "answers too short",
-    "reasoning": "lacks the reasoning this job needs", "price": "no published price",
+    "reasoning": "cannot turn its thinking off", "price": "no published price",
     "price_ceiling": "over your price limit", "cost_vs_current": "not cheaper than now",
 }
 
@@ -574,14 +577,16 @@ def run_status(root: Path, run_id: str) -> dict:
     finally:
         store.close()
     p = load_project(obs_dir(root))
-    names = {d.id: d.display_name for d in p.deployments}
     last: dict[tuple[str, str], Any] = {}
     for t in trials:  # retries: the latest attempt for each model and test stands
         if t.status != "sent":
             last.pop((t.deployment_id, t.case_id), None)
             last[(t.deployment_id, t.case_id)] = t
     done = list(last.values())
-    graded = _graded(p, run_id) if done else {}
+    graded: dict[str, dict[str, str]] = {}
+    if done:
+        p, graded = _graded(p, run_id)
+    names = {d.id: d.display_name for d in p.deployments}
     cells: dict[str, dict[str, str]] = {}
     stats: dict[str, dict] = {}
     for t in done:
@@ -607,9 +612,11 @@ def run_status(root: Path, run_id: str) -> dict:
             "done": state["done"], "error": state["error"]}
 
 
-def _graded(p: Any, run_id: str) -> dict[str, dict[str, str]]:
-    """Grade what has arrived so far, with the same fixed rules as the final assessment."""
-    from observatory.report.terminal import _load
+def _graded(p: Any, run_id: str) -> tuple[Any, dict[str, dict[str, str]]]:
+    """Grade what has arrived so far, with the same fixed rules as the final assessment. Also
+    returns the project as this run saw it."""
+    from observatory.report.terminal import load_view
     from observatory.web.assess import grade_grid
-    return {d: {c: v["kind"] for c, v in row.items()}
-            for d, row in grade_grid(_load(p, run_id)).items()}
+    view = load_view(p, run_id)
+    return view.project, {d: {c: v["kind"] for c, v in row.items()}
+                          for d, row in grade_grid(view).items()}
