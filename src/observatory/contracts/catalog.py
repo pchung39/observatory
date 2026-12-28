@@ -92,6 +92,7 @@ class Endpoint(Strict):
     structured_outputs: bool = False
     response_format: bool = False
     tools: bool = False
+    one_call: bool | None = None  # can be told to make one tool call at a time; None: not known
     status_ok: bool | None = None
     uptime_1d: float | None = None  # percent
     latency_ms: float | None = None

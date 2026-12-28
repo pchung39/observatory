@@ -225,6 +225,9 @@ def candidates(obs: Path, workload_id: str) -> dict:
                 "out": [
                     {"rule": "context", "label": "too small for your inputs", "count": 7,
                      "examples": ["Gemma 3 4B", "Llama 3.2 3B", "Phi-4 mini"]},
+                    {"rule": "tools", "label": "cannot use tools"} | {
+                     "count": 5, "examples": ["DeepSeek R1 Distill", "OLMo 3", "Yi 2"]}
+                    if w.request.tools else
                     {"rule": "structured_outputs", "label": "cannot guarantee JSON",
                      "count": 5, "examples": ["DeepSeek R1 Distill", "OLMo 3", "Yi 2"]},
                     {"rule": "cost_vs_current", "label": "not cheaper than now",

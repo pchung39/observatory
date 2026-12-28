@@ -315,10 +315,10 @@ function unfinished(c: DraftCase, tools?: Tool[] | null): string | null {
 }
 
 function answerLine(c: DraftCase): string {
-  if (c.calls?.must?.name) return callText(c.calls.must.name, c.calls.must.arguments);
+  if (c.calls?.must?.name) return callText(c.calls.must.name, c.calls.must.arguments) + (c.calls.never.length ? `, not ${c.calls.never.join(" or ")}` : "");
   if (c.calls?.never.length) return `doesn't call ${c.calls.never.join(" or ")}`;
   if (c.calls?.none && !Object.keys(c.expect).length) return "answers without a tool";
-  if ("contains" in c.expect) return `contains “${String(c.expect.contains ?? "")}”`;
+  if ("contains" in c.expect) return `${c.calls?.none ? "no tool, " : ""}contains “${String(c.expect.contains ?? "")}”`;
   const e = Object.entries(c.expect);
   return e.length ? e.map(([k, v]) => `${k} = ${typeof v === "string" ? v : JSON.stringify(v)}`).join(", ") : "no right answer yet";
 }

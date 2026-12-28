@@ -57,6 +57,7 @@ class Profile:
     critical_errors: list[str]
     findings: list[Finding] = field(default_factory=list)
     input_tokens_mean: int = 0  # estimated
+    needs_one_call: bool = False  # the app allows only one tool call at a time
     output_tokens_typical: int = 0  # measured from the current model's answers, when known
 
     def call_cost(self, input_per_mtok: float, output_per_mtok: float) -> float:
@@ -166,7 +167,9 @@ def profile(project: Project, workload_id: str, output_cap: int | None = None) -
             isinstance(x, JsonSchemaCheck) or x.type == "json_object"
             for c in cases for x in c.expect),
         needs_schema=any(isinstance(x, JsonSchemaCheck) for c in cases for x in c.expect),
-        needs_tools=w.required.tools, min_context=w.required.min_context,
+        needs_tools=w.required.tools,
+        needs_one_call=w.request.settings.get("parallel_tool_calls") is False,
+        min_context=w.required.min_context,
         calls_per_day=w.traffic.calls_per_day if w.traffic else None,
         incumbent_id=inc.id, incumbent_model=inc.model,
         incumbent_cost_per_call=cost, incumbent_cost_source=source,

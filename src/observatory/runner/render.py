@@ -43,6 +43,10 @@ def case_hash(workload: Workload, case: Case, repo: Path) -> str:
     return _sha256(messages_for(workload, case, repo))
 
 
+# What every API does anyway. Sending these would only lose hosts that don't list the setting.
+TOOL_DEFAULTS = {"tool_choice": "auto", "parallel_tool_calls": True}
+
+
 def render(workload: Workload, case: Case, deployment: Deployment, repo: Path,
            max_tokens: int = 512, *, inputs: dict[str, str] | None = None,
            params: dict | None = None, intervention: str = "none") -> tuple[ChatRequest, str]:
@@ -52,6 +56,9 @@ def render(workload: Workload, case: Case, deployment: Deployment, repo: Path,
     change in the metadata, which is never sent."""
     messages = messages_for(workload, case, repo, inputs)
     settings = dict(workload.request.settings)  # the app's; a deployment's own params win
+    for name, default in TOOL_DEFAULTS.items():
+        if name in settings and settings[name] == default:
+            del settings[name]
     if deployment.provider == "anthropic":
         settings.pop("response_format", None)  # an OpenAI-style setting that API refuses
     request = ChatRequest(model=deployment.model, messages=messages, max_tokens=max_tokens,

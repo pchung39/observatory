@@ -494,3 +494,42 @@ def test_the_call_to_paste_uses_the_apps_own_tools() -> None:
     assert "tools=tools,  # yours, in OpenAI's format" in code and "issue_refund" not in code
     assert "message.tool_calls" in code
     compile(code, "call", "exec")
+
+
+# --- settings many hosts do not list ------------------------------------------------------------
+
+def _rendered(settings: dict) -> dict:
+    from observatory.contracts import Deployment, RequestTemplate, Workload
+    from observatory.runner.render import render
+    w = Workload(id="w", description="d", task_type="agentic",
+                 request=RequestTemplate(user="{ticket}", tools=TOOLS, settings=settings))
+    d = Deployment(id="d", role="candidate", model="m", base_url="https://x.test",
+                   provider="openai_compat")
+    return render(w, _case(), d, Path("."))[0].extra
+
+
+def test_a_setting_that_only_repeats_the_default_is_not_sent() -> None:
+    """Hosts that don't list a setting are skipped, and most don't list parallel_tool_calls."""
+    assert _rendered({"tool_choice": "auto", "parallel_tool_calls": True}) == {}
+    kept = {"tool_choice": "required", "parallel_tool_calls": False, "temperature": 0}
+    assert _rendered(kept) == kept
+
+
+def test_one_call_at_a_time_needs_a_host_that_can_be_told_so() -> None:
+    from dataclasses import replace
+
+    from test_eligibility import NOW, PROFILE, catalog
+
+    from observatory.catalog.merge import load_licenses, resolve
+    from observatory.contracts import Constraints
+    from observatory.selection.eligibility import eligible
+    cat = catalog()
+    prof = replace(PROFILE, needs_tools=True, needs_one_call=True)
+
+    def rules(listed: bool) -> set[str]:
+        ends = [e.model_copy(update={"tools": True, "one_call": listed}) for e in cat.endpoints]
+        res = eligible(resolve(cat.model_copy(update={"endpoints": ends}), []), prof,
+                       Constraints(exclude_providers=["Shady"]), load_licenses(), now=NOW)
+        return {x.rule for x in res.excluded if x.model_id == "ok/model"}
+
+    assert rules(True) == set() and rules(False) == {"tools"}

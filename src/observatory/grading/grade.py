@@ -199,8 +199,8 @@ def _run_check(check: Check, text: str, answer: Any, trial: Trial) -> tuple[Stat
                 return "fail", "ran out of room before finishing its answer"
             if not made:
                 return "pass", ""
-            return "fail", f"called {_names(made)}, " + (
-                "which it must not" if check.name else "instead of answering")
+            return "fail", f"called {_names(made)}" + (
+                ", which it must not" if check.name else " instead of answering")
     raise TypeError(f"unhandled check {check!r}")
 
 
