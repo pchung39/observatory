@@ -2,9 +2,11 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_serializer
 
+from .case import Case
 from .deployment import Deployment
+from .workload import Workload
 
 
 class ToolCall(BaseModel):
@@ -72,6 +74,11 @@ class Run(BaseModel):
     # empty on runs saved before this was kept
     deployments: list[Deployment] = []
     case_ids: list[str]
+    # the tests and the request as they were sent and graded, for the same reason; None and empty
+    # on runs saved before these were kept
+    workload: Workload | None = None
+    cases: list[Case] = []
+    case_hashes: dict[str, str] = {}  # what each test sent, including the text of its files
     skipped_unconfirmed: int = 0
     created_at: str
     observatory_version: str
@@ -81,3 +88,8 @@ class Run(BaseModel):
     repeats: int = 1
     max_output_tokens: int = 512
     budget_usd: float | None = None
+
+    @field_serializer("cases")
+    def _as_written(self, cases: list[Case]) -> list[dict]:
+        """By the names the cases file uses, or a kept JSON schema check could not be read back."""
+        return [c.model_dump(mode="json", by_alias=True) for c in cases]
