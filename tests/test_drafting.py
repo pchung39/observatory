@@ -101,3 +101,73 @@ def test_an_unfinished_test_is_kept_for_the_user_to_fix(
     assert [c["id"] for c in got["cases"]] == ["one", "one-2", "test-3"]
     assert got["cases"][2] | {"input": None} == {
         "id": "test-3", "tags": [], "why": "", "critical": False, "expect": {}, "input": None}
+
+
+# --- starting blank -------------------------------------------------------------------------------
+
+CURRENT = {"model": "org/frontier", "name": "Frontier", "input_per_mtok": 3.0,
+           "output_per_mtok": 15.0}
+
+
+@pytest.fixture
+def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*a: object, **k: object) -> None:
+        raise AssertionError("a blank start sent something")
+
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    for name in ("get", "post"):
+        monkeypatch.setattr(ws.httpx, name, refuse)
+
+
+def test_a_blank_start_has_the_apps_prompt_and_one_empty_test(repo: Path, no_network: None,
+                                                              ) -> None:
+    (repo / "app" / "sort.py").write_text(
+        "from openai import OpenAI\nclient = OpenAI()\n\n\ndef sort(ticket):\n"
+        "    return client.chat.completions.create(model='gpt-5', messages=[\n"
+        "        {'role': 'system', 'content': 'Sort it.'},\n"
+        "        {'role': 'user', 'content': f'Ticket: {ticket}'}])\n")
+    d = ws.blank_tests(repo, "sort")
+    assert d["request"]["copied"] is True
+    assert (d["system"], d["user"], d["inputs"]) == ("Sort it.", "Ticket: {ticket}", ["ticket"])
+    assert d["cases"] == [{"id": "test-1", "tags": [], "why": "", "critical": False,
+                           "input": {"ticket": ""}, "expect": {}}]
+
+
+def test_a_blank_start_never_invents_a_prompt_it_could_not_read(repo: Path,
+                                                               no_network: None) -> None:
+    d = ws.blank_tests(repo, "lookup")  # its prompt file's path is only known when it runs
+    assert d["request"]["copied"] is False and d["json_output"] is True
+    assert (d["system"], d["user"], d["inputs"]) == ("", "", [])
+
+
+def test_a_blank_start_over_the_api(repo: Path, no_network: None) -> None:
+    from fastapi.testclient import TestClient
+
+    from observatory.web.server import app
+    r = TestClient(app).post("/api/tests/blank", json={"path": str(repo), "call": "lookup"})
+    assert r.status_code == 200 and len(r.json()["cases"]) == 1
+
+
+@pytest.mark.parametrize(("change", "says"), [
+    ({"input": {"question": "  "}}, "one has no input"),
+    ({"expect": {}}, "one has no right answer"),
+    ({"expect": {"contains": " "}}, "one has no right answer"),
+    ({"expect": {"": "dep-1"}}, "one has no right answer"),
+])
+def test_an_unfinished_test_cannot_be_approved(repo: Path, change: dict, says: str) -> None:
+    with pytest.raises(ws.WorkspaceError, match=says):
+        ws.save_tests(repo, "lookup", DRAFT | {"cases": [CASE | change]}, CURRENT, 10)
+    assert not (repo / ".observatory").exists()  # refused before anything is written
+
+
+def test_a_prompt_must_be_filled_in_before_approving(repo: Path) -> None:
+    with pytest.raises(ws.WorkspaceError, match="message"):
+        ws.save_tests(repo, "lookup", DRAFT | {"user": " "}, CURRENT, 10)
+
+
+def test_tests_you_wrote_are_saved_as_yours(repo: Path) -> None:
+    from observatory.contracts import load_project
+    for origin, saved in (("own", "written"), (None, "generated")):
+        ws.save_tests(repo, "lookup", DRAFT | {"origin": origin, "summary": ""}, CURRENT, 10)
+        case = load_project(repo / ".observatory").cases["lookup"].cases[0]
+        assert case.confirmed and case.origin == saved

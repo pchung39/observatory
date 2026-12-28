@@ -85,6 +85,11 @@ def tests_draft(body: More) -> dict:
                   body.avoid)
 
 
+@app.post("/api/tests/blank")
+def tests_blank(body: Entry) -> dict:
+    return _guard(ws.blank_tests, _root(body.path), body.call)
+
+
 @app.get("/api/mode")
 def mode() -> dict[str, bool]:
     return {"demo": demo.on()}

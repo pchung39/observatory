@@ -67,7 +67,7 @@ class Case(Strict):
     id: str
     group: str  # related cases share a group; a group never spans dev and holdout
     split: Literal["dev", "holdout"]
-    origin: Literal["fixture", "production", "generated"]
+    origin: Literal["fixture", "production", "generated", "written"]
     critical: bool = False
     tags: list[str] = Field(default_factory=list)
     control: str | None = None  # the case this one changes, for minimal pairs

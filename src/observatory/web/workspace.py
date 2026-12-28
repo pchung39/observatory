@@ -2,8 +2,8 @@
 
 1. open: a local folder, or a GitHub URL cloned to ~/.observatory/repos
 2. scan: deterministic discovery of model calls and the harness around each one
-3. tests: drafted by a model through OpenRouter (after the user approves what is sent), then
-   edited and approved by the user, saved under <project>/.observatory/
+3. tests: drafted by a model through OpenRouter (after the user approves what is sent) or
+   started blank, then edited and approved by the user, saved under <project>/.observatory/
 4. models: three open-weight picks from the live catalog, plus the current model
 5. run and assess: every approved test on every model, graded by fixed rules
 """
@@ -369,6 +369,15 @@ def _read_draft(r: httpx.Response) -> dict:
             "critical": []} | draft | {"cases": cases}
 
 
+def blank_tests(root: Path, call_id: str) -> dict:
+    """One empty test for the user to fill in, with the app's own prompt. Nothing is sent. A
+    prompt that could not be read stays empty: it is the user's to write, not ours to guess."""
+    empty = {"id": "test-1", "tags": [], "why": "", "critical": False, "input": {}, "expect": {}}
+    return _with_request({"summary": "", "system": "", "user": "", "inputs": [],
+                          "json_output": False, "critical": [], "origin": "own",
+                          "cases": [empty]}, _call(root, call_id))
+
+
 def _with_request(draft: dict, call: dict) -> dict:
     """The draft with the app's own prompt in place of whatever the drafter wrote. When the
     prompt could not be read, the drafter's version stays and is marked as reconstructed."""
@@ -395,14 +404,29 @@ def _checks(expect: dict, json_output: bool) -> list[dict]:
     return checks or [{"type": "json_object"}]
 
 
+def _unfinished(draft: dict) -> str | None:
+    """Why these tests cannot be approved yet, if they cannot."""
+    if not draft["user"].strip():
+        return "write the message your app sends first"
+    for c in draft["cases"]:
+        if c["input"] and not any(str(v).strip() for v in c["input"].values()):
+            return f"{c['id']} has no input"
+        named = c["expect"] and all(k.strip() for k in c["expect"])
+        if not named or not str(c["expect"].get("contains", "x")).strip():
+            return f"{c['id']} has no right answer"
+    return None
+
+
 def save_tests(root: Path, workload_id: str, draft: dict, current: dict,
                calls_per_day: int | None) -> dict:
     """Write the approved tests and the current model under .observatory/. The user approved
     each case in the app, so they are saved as confirmed."""
+    if problem := _unfinished(draft):
+        raise WorkspaceError(problem)
     obs = obs_dir(root)
     (obs / "cases").mkdir(parents=True, exist_ok=True)
     real = draft.get("request") or {}
-    workload = {"id": workload_id, "description": draft.get("summary", workload_id),
+    workload = {"id": workload_id, "description": draft.get("summary") or workload_id,
                 "task_type": "extraction", "sources": draft.get("sources", []),
                 "request": {"system": draft.get("system") or None, "user": draft["user"]}
                 | {k: real[k] for k in ("fill_system", "prefill", "settings", "max_tokens",
@@ -414,7 +438,8 @@ def save_tests(root: Path, workload_id: str, draft: dict, current: dict,
         workload["traffic"] = {"calls_per_day": calls_per_day}
     if workload["request"]["system"] is None:
         del workload["request"]["system"]
-    cases = [{"id": c["id"], "group": c["id"], "split": "dev", "origin": "generated",
+    cases = [{"id": c["id"], "group": c["id"], "split": "dev",
+              "origin": "written" if draft.get("origin") == "own" else "generated",
               "critical": bool(c.get("critical")), "tags": c.get("tags", []),
               "input": {k: str(v) for k, v in c["input"].items()},
               "expect": _checks(c["expect"], bool(draft.get("json_output"))),
