@@ -200,7 +200,8 @@ def project_state(root: Path) -> dict | None:
 
 # 3. tests -------------------------------------------------------------------------------------
 
-DRAFTER = "anthropic/claude-sonnet-4.5"
+DRAFTER = "mistralai/mistral-5-nano"
+DRAFT_LIMIT = 32_000  # it always thinks first, and thinking uses the same limit as the answer
 DRAFT_SYSTEM = """You design test cases for one AI call in a developer's app, to find out whether \
 a cheaper open-weight model can do the same job as the frontier model it uses now.
 
@@ -292,6 +293,11 @@ def draft_request(root: Path, call_id: str, count: int = DRAFT_COUNT,
             f"\n\nCode:\n{code}")
     return {"model": "made up locally (demo mode)" if demo.on() else drafter,
             "destination": "nowhere: demo mode" if demo.on() else "openrouter.ai", "files": files,
+            # The drafter reads the user's code, so only hosts that do not collect it may answer,
+            # and only ones that honour every setting here.
+            "settings": {"model": drafter, "max_tokens": DRAFT_LIMIT,
+                         "response_format": {"type": "json_object"},
+                         "provider": {"require_parameters": True, "data_collection": "deny"}},
             "characters": len(DRAFT_SYSTEM) + len(user),
             "messages": [{"role": "system", "content": DRAFT_SYSTEM},
                          {"role": "user", "content": user}]}
@@ -311,17 +317,56 @@ def draft_tests(root: Path, call_id: str, count: int = DRAFT_COUNT,
         call = _call(root, call_id)
         return _with_request(demo.draft(call, count, avoid or []), call)
     preview = draft_request(root, call_id, count, avoid, drafter)
-    r = httpx.post(f"{OPENROUTER_BASE}/chat/completions", timeout=180,
-                   headers={"authorization": f"Bearer {_key()}"},
-                   json={"model": drafter, "messages": preview["messages"],
-                         "response_format": {"type": "json_object"}, "max_tokens": 8000})
-    if r.status_code != 200:
-        raise WorkspaceError(f"drafting failed: HTTP {r.status_code} {r.text[:300]}")
-    text = r.json()["choices"][0]["message"]["content"]
+    try:
+        r = httpx.post(f"{OPENROUTER_BASE}/chat/completions", timeout=300,
+                       headers={"authorization": f"Bearer {_key()}"},
+                       json=preview["settings"] | {"messages": preview["messages"]})
+    except httpx.HTTPError as e:
+        raise WorkspaceError(f"the drafting model did not answer ({type(e).__name__}). "
+                             "Try again, or write your own tests.") from e
+    return _with_request(_read_draft(r), _call(root, call_id))
+
+
+def _read_draft(r: httpx.Response) -> dict:
+    """The draft in a reply, or a plain reason why there is none. A test missing something is
+    kept, so the user sees it and can finish it."""
+    try:
+        body = r.json()
+    except ValueError:
+        body = {}
+    choices = body.get("choices") or []
+    if r.status_code != 200 or not choices:  # OpenRouter also sends errors with a 200
+        why = (body.get("error") or {}).get("message") or r.text[:300]
+        raise WorkspaceError(f"drafting failed: HTTP {r.status_code} {why}")
+    if choices[0].get("finish_reason") == "length":
+        raise WorkspaceError(f"the drafting model ran out of room ({DRAFT_LIMIT:,} tokens) before "
+                             "it finished. Try again, or write your own tests.")
+    text = choices[0]["message"].get("content") or ""
+    if not text.strip():
+        raise WorkspaceError("the drafting model sent an empty answer. Try again.")
     match = re.search(r"\{.*\}", text, re.S)
-    if not match:
-        raise WorkspaceError("the drafter did not return JSON")
-    return _with_request(json.loads(match.group(0)), _call(root, call_id))
+    try:
+        draft = json.loads(match.group(0)) if match else None
+    except json.JSONDecodeError:
+        draft = None
+    if draft is None:
+        raise WorkspaceError("the draft was not valid JSON. Try again.")
+    given = draft.get("cases")
+    found = [c for c in given if isinstance(c, dict)] if isinstance(given, list) else []
+    if not found:
+        raise WorkspaceError("the draft had no tests in it. Try again.")
+    cases: list[dict] = []
+    for n, c in enumerate(found, 1):
+        base = cid = str(c.get("id") or f"test-{n}")
+        i = 2
+        while cid in {x["id"] for x in cases}:
+            cid, i = f"{base}-{i}", i + 1
+        cases.append({"id": cid, "tags": c.get("tags") or [], "why": c.get("why") or "",
+                      "critical": bool(c.get("critical")),
+                      "input": c["input"] if isinstance(c.get("input"), dict) else {},
+                      "expect": c["expect"] if isinstance(c.get("expect"), dict) else {}})
+    return {"summary": "", "system": "", "user": "", "inputs": [], "json_output": False,
+            "critical": []} | draft | {"cases": cases}
 
 
 def _with_request(draft: dict, call: dict) -> dict:
