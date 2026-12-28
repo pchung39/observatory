@@ -304,3 +304,22 @@ def test_the_page_is_never_shown_from_an_old_build() -> None:
     client = TestClient(app, base_url="http://127.0.0.1:8765")
     for path in ("/", "/any/page"):
         assert client.get(path).headers["cache-control"] == "no-cache"
+
+
+def test_suggestions_use_the_same_answer_limit_as_the_run(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = {}
+
+    class Stop(Exception):
+        pass
+
+    def profile(project: object, workload_id: str, output_cap: int) -> None:
+        asked["cap"] = output_cap
+        raise Stop
+
+    monkeypatch.setattr(ws, "load_snapshot", lambda path: object())
+    monkeypatch.setattr(ws, "selection_profile", profile)
+    with pytest.raises(Stop):
+        ws.candidates(repo, "deployment-lookup")
+    plan = ws.estimate(repo, "deployment-lookup", 1.0)["plan"]
+    assert asked["cap"] == plan["max_output_tokens"]

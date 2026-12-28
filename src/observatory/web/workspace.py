@@ -524,7 +524,7 @@ def candidates(root: Path, workload_id: str, refresh: bool = False) -> dict:
         cat, warnings = result.catalog, result.warnings
         write_snapshot(cat, snap)
     p = load_project(obs)
-    prof = selection_profile(p, workload_id)
+    prof = selection_profile(p, workload_id, _cap(p, workload_id))
     licenses = load_licenses()
     resolved = resolve(cat, load_patches(obs / "catalog"))
     elig = eligible(resolved, prof, p.workload(workload_id).constraints, licenses, now=now)
