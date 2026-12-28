@@ -323,3 +323,116 @@ def test_inputs_no_grader_could_check_are_refused_when_copied(schema: dict) -> N
     from observatory.contracts.tools import UnknownTool, shared_tool
     with pytest.raises(UnknownTool, match="ping"):
         shared_tool({"name": "ping", "input_schema": schema})
+
+
+@pytest.mark.parametrize("expect", [[NEVER], [NONE]])
+def test_saying_nothing_is_not_a_right_answer(expect: list[dict]) -> None:
+    g = _grade(expect, [], "")
+    assert g.outcome == "fail" and "no text and called no tool" in g.detail
+
+
+def test_a_reply_that_was_cut_off_never_counts_as_not_calling() -> None:
+    from observatory.contracts import Trial
+    from observatory.grading import grade
+    t = Trial(run_id="r", case_id="c", deployment_id="d", status="ok", output_text="Let me",
+              tool_calls=[], finish_reason="length")
+    assert grade(_case(NEVER), t, tools=TOOLS).outcome == "fail"
+
+
+# --- writing the tests --------------------------------------------------------------------------
+
+def test_only_calls_whose_tools_can_be_read_are_open_for_testing(repo: Path) -> None:
+    calls = {c["id"]: c for c in ws.scan(repo)["calls"]}
+    assert all(calls[n]["unsupported"] is None for n in ("research", "refund", "flat", "none"))
+    assert "web_search" in calls["hosted"]["unsupported"]
+    assert "make(t)" in calls["built"]["unsupported"] or "REGISTRY" in calls["built"]["unsupported"]
+    assert "one step" in calls["research"]["agent"]
+    with pytest.raises(ws.WorkspaceError, match="web_search"):
+        ws.draft_preview(repo, "hosted")
+
+
+def test_the_drafter_is_shown_the_tools_and_how_to_test_them(repo: Path) -> None:
+    system, user = (m["content"] for m in ws.draft_request(repo, "research")["messages"])
+    assert '"must"' in system and "first reply" in system
+    assert '"get_order"' in user.split("Static analysis")[0]
+    plain = ws.draft_request(repo, "none")["messages"][0]["content"]
+    assert plain == ws.DRAFT_SYSTEM and '"must"' not in plain
+
+
+def test_a_drafted_call_is_kept_in_one_shape(repo: Path) -> None:
+    body = {"cases": [
+        {"id": "a", "input": {}, "calls": {"must": {"name": "get_order"}}},
+        {"id": "b", "input": {}, "calls": {"never": ["issue_refund", 3], "none": 0}},
+        {"id": "c", "input": {}, "calls": "get_order"}]}
+    draft = ws._read_draft(httpx.Response(200, json={"choices": [
+        {"message": {"content": json.dumps(body)}, "finish_reason": "stop"}]}))
+    a, b, c = (x["calls"] for x in draft["cases"])
+    assert a == {"must": {"name": "get_order", "arguments": {}}, "never": [], "none": False}
+    assert b == {"must": None, "never": ["issue_refund"], "none": False}
+    assert c is None
+
+
+CURRENT = {"model": "anthropic/claude-sonnet-5", "name": "Claude Sonnet 5",
+           "input_per_mtok": 2, "output_per_mtok": 10}
+
+
+def _draft(repo: Path, calls: dict | None, expect: dict | None = None) -> dict:
+    d = ws.blank_tests(repo, "research")
+    d["cases"] = [{"id": "t", "tags": [], "critical": False, "calls": calls,
+                   "input": {"ticket": "Where is A-1002?"}, "expect": expect or {}}]
+    return d
+
+
+def _calls_for(**kw: object) -> dict:
+    return {"must": None, "never": [], "none": False} | kw
+
+
+@pytest.mark.parametrize(("calls", "expect", "checks"), [
+    (_calls_for(must={"name": "get_order", "arguments": {"order_id": "A-1002"}}), {},
+     [{"type": "tool_call", "name": "get_order", "arguments": {"order_id": "A-1002"}}]),
+    (_calls_for(never=["get_order"]), {}, [{"type": "no_tool_call", "name": "get_order"}]),
+    (_calls_for(none=True), {}, [{"type": "no_tool_call"}]),
+    (_calls_for(none=True), {"contains": "Which"},
+     [{"type": "no_tool_call"}, {"type": "contains", "value": "Which"}]),
+])
+def test_approved_calls_are_saved_as_checks(repo: Path, calls: dict, expect: dict,
+                                            checks: list) -> None:
+    from observatory.contracts import load_project
+    ws.save_tests(repo, "research", _draft(repo, calls, expect), CURRENT, None)
+    p = load_project(repo / ".observatory")
+    saved = [e.model_dump(exclude_none=True) for e in p.cases["research"].cases[0].expect]
+    assert saved == checks
+    w = p.workload("research")
+    assert w.request.tools == [GET] and w.required.tools and w.task_type == "agentic"
+    assert w.request.settings["tool_choice"] == "auto"
+
+
+@pytest.mark.parametrize(("calls", "why"), [
+    (_calls_for(), "t has no right answer"),
+    (_calls_for(must={"name": "cancel", "arguments": {}}), "cancel, which is not one of"),
+    (_calls_for(never=["cancel"]), "cancel, which is not one of"),
+    (_calls_for(must={"name": "get_order", "arguments": {"id": "A-1"}}), "get_order has no id"),
+    (_calls_for(must={"name": "get_order", "arguments": {"order_id": 5}}), "order_id"),
+    (_calls_for(must={"name": "get_order", "arguments": {}}, never=["get_order"]), "both"),
+])
+def test_a_call_no_model_could_get_right_is_not_saved(repo: Path, calls: dict, why: str) -> None:
+    with pytest.raises(ws.WorkspaceError, match=why):
+        ws.save_tests(repo, "research", _draft(repo, calls), CURRENT, None)
+    assert not (repo / ".observatory" / "workloads.yaml").exists()
+
+
+def test_every_test_of_a_call_with_tools_says_what_it_asks_of_them(repo: Path) -> None:
+    assert ws.blank_tests(repo, "research")["cases"][0]["calls"] == _calls_for()
+    call = ws._call(repo, "research")
+    drafted = {"cases": [{"id": "a", "input": {}, "expect": {"contains": "x"}}]}
+    assert ws._with_request(drafted, call)["cases"][0]["calls"] == _calls_for(none=True)
+
+
+def test_demo_drafts_can_be_approved(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from observatory.web import demo
+    monkeypatch.setattr(demo, "on", lambda: True)
+    monkeypatch.setattr(demo, "THINK_S", 0)
+    d = ws.draft_tests(repo, "research")
+    kinds = {k for c in d["cases"] for k in ("must", "never", "none") if c["calls"][k]}
+    assert kinds == {"must", "never", "none"}
+    ws.save_tests(repo, "research", d, CURRENT, None)

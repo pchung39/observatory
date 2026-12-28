@@ -24,17 +24,23 @@ export type Harness = {
   upstream: Fact; schema: Fact; null_handling: Fact; on_bad_output: Fact; fallback: Fact; retries: Fact;
   side_effects: Fact; unknowns: string[]; callers: { path: string; line: number; function: string | null; uses: Fact }[];
 };
+/** A tool the app gives the model, always in OpenAI's chat format. */
+export type Tool = { type: "function"; function: { name: string; description?: string; parameters?: { properties?: Record<string, ToolInput>; required?: string[] } } };
+export type ToolInput = { type?: string | string[]; description?: string; enum?: unknown[] };
+/** What a test asks of the model's tool calls: one it must make, ones it must not, or none at all. */
+export type ExpectedCalls = { must: { name: string; arguments: Record<string, unknown> } | null; never: string[]; none: boolean };
 export type AppRequest = {
+  tools?: Tool[] | null;
   copied: boolean; fill_system: boolean; prefill: string | null; settings: Record<string, unknown>; max_tokens: number | null;
   parsing: { code_fence: boolean; prepend: string }; files: string[]; not_copied: string[];
 };
-export type Call = { id: string; agent: string | null; unsupported: string | null; workload: Workload; harness: Harness | null; snippet: { path: string; start: number; focus: number; lines: string[] } };
+export type Call = { id: string; agent: string | null; unsupported: string | null; request: AppRequest; workload: Workload; harness: Harness | null; snippet: { path: string; start: number; focus: number; lines: string[] } };
 export type Scan = {
   root: string; files_read: number; calls: Call[]; other_calls: CallSite[]; possible: { path: string; line: number; why: string }[];
   notes: string[]; project: { workloads?: { id: string }[]; cases?: Record<string, unknown[]>; error?: string } | null;
 };
 
-export type DraftCase = { id: string; tags: string[]; why?: string; input: Record<string, string>; expect: Record<string, unknown>; critical: boolean };
+export type DraftCase = { id: string; tags: string[]; why?: string; input: Record<string, string>; expect: Record<string, unknown>; critical: boolean; calls?: ExpectedCalls | null };
 export type Draft = {
   summary: string; system: string; user: string; inputs: string[]; json_output: boolean; critical: string[]; cases: DraftCase[];
   request: AppRequest;
@@ -82,6 +88,10 @@ export type Assessment = {
   models: ModelResult[]; grid: Record<string, Record<string, Cell>>;
   tests: { id: string; tags: string[]; critical: boolean; input: Record<string, string>; expect: Record<string, unknown>[] }[];
 };
+
+/** A tool call the way it is written in code: get_order(order_id: "A-1002"). */
+export const callText = (name: string, args: unknown) =>
+  `${name}(${args && typeof args === "object" && !Array.isArray(args) ? Object.entries(args).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(", ") : args ? String(args) : ""})`;
 
 export const usd = (n: number | null | undefined, digits = 2) =>
   n == null ? "—" : n < 0.01 && n > 0 ? `$${n.toPrecision(2)}` : `$${n.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;

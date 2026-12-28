@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, type Call, type Draft, type DraftCase, type Frontier, type Keys, type Lab, type Preview } from "../api";
+import { api, callText, type Call, type Draft, type DraftCase, type ExpectedCalls, type Frontier, type Keys, type Lab, type Preview, type Tool, type ToolInput } from "../api";
 import ModelPicker from "../ModelPicker";
 import { Bar, Icon, Logo, Spinner } from "../ui";
 
@@ -97,7 +97,7 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
   // Every test sends the same inputs, so one named in the message after a test was written is filled in empty.
   const names = draft ? [...new Set([...draft.inputs, ...(draft.request.copied ? [] : placeholders(draft.user))])] : [];
   const ready = draft ? draft.cases.map((c) => ({ ...c, input: Object.fromEntries(names.map((n) => [n, c.input[n] ?? ""])) })) : [];
-  const undone = ready.map((c) => [c, unfinished(c)] as const).filter(([, why]) => why);
+  const undone = ready.map((c) => [c, unfinished(c, draft?.request.tools)] as const).filter(([, why]) => why);
   const noKey = !!keys && !keys.OPENROUTER_API_KEY;
   const blocked = !draft ? null : !current ? "Choose your current model first"
     : direct && !native ? "Enter the model name your app sends"
@@ -149,7 +149,7 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
                 <div className="ph"><div className="stack"><h2>What you fill in</h2><p>Add as many tests as you like. About 10 is a good start.</p></div></div>
                 <div className="pb"><dl className="dl">
                   <dt>Input</dt><dd>A real example of what your app sends</dd>
-                  <dt>Right answer</dt><dd>Text the answer must contain, or the JSON fields it must have</dd>
+                  <dt>Right answer</dt><dd>{call.request.tools ? "The tool it must call, one it must not, or an answer without a tool" : "Text the answer must contain, or the JSON fields it must have"}</dd>
                   <dt>Critical</dt><dd>Turn this on for mistakes you can't afford. One miss rules a model out.</dd>
                 </dl></div>
                 <div className="pf"><span className="small muted">Everything stays on this machine at this step.</span>
@@ -231,12 +231,18 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
 
 // --- the request every test sends: read from the app's code, or marked as a reconstruction ------
 
+const toolSetting = (k: string, v: unknown) => {
+  if (k === "parallel_tool_calls") return v ? "several tools at once" : "one tool at a time";
+  const name = (v as { function?: { name?: string } })?.function?.name;
+  return name ? `must call ${name}` : v === "required" ? "must call a tool" : v === "none" ? "may not call tools" : "may call tools";
+};
+
 function PromptCard({ draft, setDraft }: { draft: Draft; setDraft: (d: Draft) => void }) {
   const r = draft.request;
   const [open, setOpen] = useState(!r.copied);
   const literal = (t: string) => t.replace(/\{\{/g, "{").replace(/\}\}/g, "}");
   const fill = (t: string) => t.split(/(\{\{|\}\}|\{\w+\})/g).map((p, i) => /^\{\w+\}$/.test(p) ? <span key={i} className="ph-pill">{p.slice(1, -1)}</span> : literal(p));
-  const settings = [...Object.entries(r.settings).map(([k, v]) => k === "response_format" ? `answer format: ${(v as { type?: string }).type ?? "set"}` : `${k} ${v}`),
+  const settings = [...Object.entries(r.settings).map(([k, v]) => k === "response_format" ? `answer format: ${(v as { type?: string }).type ?? "set"}` : k === "tool_choice" || k === "parallel_tool_calls" ? toolSetting(k, v) : `${k} ${v}`),
     ...(r.max_tokens ? [`max ${r.max_tokens} tokens`] : [])];
   return (
     <section className="panel">
@@ -250,6 +256,8 @@ function PromptCard({ draft, setDraft }: { draft: Draft; setDraft: (d: Draft) =>
         {r.not_copied.length > 0 && <div className="callout warn"><Icon name="info" /><span><b>Not copied:</b> {r.not_copied.join("; ")}.</span></div>}
         <div className="row small" style={{ gap: 6 }}><span className="muted">Settings</span>
           {settings.length ? settings.map((s) => <span key={s} className="badge outline">{s}</span>) : <span className="muted">none found, so each model uses its defaults</span>}</div>
+        {!!r.tools?.length && <div className="row small" style={{ gap: 6 }}><span className="muted">Tools</span>{r.tools.map((t) => <span key={t.function.name} className="badge outline mono" title={t.function.description}>{t.function.name}</span>)}
+          <span className="muted">Observatory never runs them.</span></div>}
         {draft.json_output && (
           <label className="switch on-accent">
             <input type="checkbox" checked={r.parsing.code_fence} onChange={(e) => setDraft({ ...draft, request: { ...r, parsing: { ...r.parsing, code_fence: e.target.checked } } })} />
@@ -285,15 +293,31 @@ const CRITICAL = "\u0000critical";
 const placeholders = (t: string) => [...new Set([...t.replace(/\{\{|\}\}/g, "").matchAll(/\{(\w+)\}/g)].map((m) => m[1]))];
 
 /** What a test still needs before it can be approved, in the same words the server uses. */
-function unfinished(c: DraftCase): string | null {
+function unfinished(c: DraftCase, tools?: Tool[] | null): string | null {
   const given = Object.values(c.input);
   if (given.length && !given.some((v) => v.trim())) return "no input";
+  if (tools?.length && c.calls) {
+    const { must, never, none } = c.calls;
+    const named = [...(must?.name ? [must.name] : []), ...never];
+    if (named.some((n) => !tools.some((t) => t.function.name === n))) return "a tool your app doesn't have";
+    if (must?.name) {
+      const takes = inputsOf(tools, must.name);
+      const bad = Object.entries(must.arguments).find(([k, v]) => !(k in takes) || !fits(takes[k], v));
+      return !bad ? null : bad[0] in takes ? `a wrong value for ${bad[0]}` : `a value for ${bad[0]}, which ${must.name} doesn't take`;
+    }
+    if (never.length) return null;
+    if (!none) return "no right answer";
+    if (!Object.keys(c.expect).length) return null;
+  }
   const keys = Object.keys(c.expect);
   if (!keys.length || keys.some((k) => !k.trim()) || ("contains" in c.expect && !String(c.expect.contains ?? "").trim())) return "no right answer";
   return null;
 }
 
 function answerLine(c: DraftCase): string {
+  if (c.calls?.must?.name) return callText(c.calls.must.name, c.calls.must.arguments);
+  if (c.calls?.never.length) return `doesn't call ${c.calls.never.join(" or ")}`;
+  if (c.calls?.none && !Object.keys(c.expect).length) return "answers without a tool";
   if ("contains" in c.expect) return `contains “${String(c.expect.contains ?? "")}”`;
   const e = Object.entries(c.expect);
   return e.length ? e.map(([k, v]) => `${k} = ${typeof v === "string" ? v : JSON.stringify(v)}`).join(", ") : "no right answer yet";
@@ -324,7 +348,8 @@ function TestEditor({ draft, setDraft, onMore, drafting }: { draft: Draft; setDr
     let n = cases.length + 1;
     while (cases.some((x) => x.id === `test-${n}`)) n++;
     const c: DraftCase = { id: `test-${n}`, tags: filter && filter !== CRITICAL ? [filter] : [], why: "", critical: filter === CRITICAL,
-      input: Object.fromEntries(draft.inputs.map((k) => [k, ""])), expect: draft.json_output ? {} : { contains: "" } };
+      input: Object.fromEntries(draft.inputs.map((k) => [k, ""])), expect: draft.json_output || draft.request.tools ? {} : { contains: "" },
+      ...(draft.request.tools ? { calls: { must: null, never: [], none: false } } : {}) };
     setDraft({ ...draft, cases: [...cases, c] }); setSel(cases.length);
   };
   const step = (d: number) => { const n = visible[at + d]; if (n) setSel(n[1]); };
@@ -346,7 +371,7 @@ function TestEditor({ draft, setDraft, onMore, drafting }: { draft: Draft; setDr
       <div className="te">
         <div className="te-list" role="listbox" aria-label="Tests">
           {visible.map(([c, i], n) => {
-            const todo = unfinished(c), ok = !todo;
+            const todo = unfinished(c, draft.request.tools), ok = !todo;
             return (
               <button key={i} role="option" aria-selected={cur?.[1] === i} className={`trow ${cur?.[1] === i ? "on" : ""}`} onClick={() => setSel(i)}>
                 <span className="tn num">{String(n + 1).padStart(2, "0")}</span>
@@ -359,7 +384,7 @@ function TestEditor({ draft, setDraft, onMore, drafting }: { draft: Draft; setDr
           })}
           {visible.length === 0 && <p className="small muted" style={{ padding: 16 }}>No tests here.</p>}
         </div>
-        {cur ? <CaseEditor key={cur[1]} c={cur[0]} inputs={draft.inputs} pos={`${at + 1} of ${visible.length}`}
+        {cur ? <CaseEditor key={cur[1]} c={cur[0]} inputs={draft.inputs} tools={draft.request.tools} json={draft.json_output} pos={`${at + 1} of ${visible.length}`}
           onPrev={at > 0 ? () => step(-1) : undefined} onNext={at < visible.length - 1 ? () => step(1) : undefined}
           onChange={(c) => update(cur[1], c)} /> : <div className="te-edit muted">Add a test to start.</div>}
       </div>
@@ -367,8 +392,8 @@ function TestEditor({ draft, setDraft, onMore, drafting }: { draft: Draft; setDr
   );
 }
 
-function CaseEditor({ c, inputs, pos, onPrev, onNext, onChange }: {
-  c: DraftCase; inputs: string[]; pos: string; onPrev?: () => void; onNext?: () => void; onChange: (c: DraftCase | null) => void;
+function CaseEditor({ c, inputs, tools, json, pos, onPrev, onNext, onChange }: {
+  c: DraftCase; inputs: string[]; tools?: Tool[] | null; json: boolean; pos: string; onPrev?: () => void; onNext?: () => void; onChange: (c: DraftCase | null) => void;
 }) {
   const keys = inputs.length ? inputs : Object.keys(c.input);
   return (
@@ -405,7 +430,8 @@ function CaseEditor({ c, inputs, pos, onPrev, onNext, onChange }: {
 
       <div className="te-sec">
         <span className="te-h">Right answer</span>
-        <AnswerEditor expect={c.expect} onChange={(expect) => onChange({ ...c, expect })} />
+        {tools?.length ? <CallsEditor c={c} tools={tools} json={json} onChange={onChange} />
+          : <AnswerEditor expect={c.expect} onChange={(expect) => onChange({ ...c, expect })} />}
       </div>
 
       <div className="te-sec">
@@ -431,6 +457,79 @@ function TagInput({ tags, onChange }: { tags: string[]; onChange: (t: string[]) 
 
 const show = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
 const read = (s: string): unknown => { try { const x = JSON.parse(s); return typeof x === "string" ? s : x; } catch { return s; } };
+
+// --- the right answer for a call with tools: a tool it must call, ones it must not, or neither --
+
+const inputsOf = (tools: Tool[], name: string) => tools.find((t) => t.function.name === name)?.function.parameters?.properties ?? {};
+const kindOf = (x: ToolInput) => { const t = [x.type ?? "any"].flat().filter((k) => k !== "null"); return t.length === 1 ? t[0] : "any"; };
+/** Whether a value typed here is one the tool takes. The server checks it in full. */
+const fits = (x: ToolInput, v: unknown) => { const k = kindOf(x); return k === "number" ? typeof v === "number" : k === "integer" ? Number.isInteger(v) : k === "boolean" ? typeof v === "boolean" : true; };
+const NO_CALLS: ExpectedCalls = { must: null, never: [], none: false };
+
+function CallsEditor({ c, tools, json, onChange }: { c: DraftCase; tools: Tool[]; json: boolean; onChange: (c: DraftCase) => void }) {
+  const calls = c.calls ?? NO_CALLS;
+  const [mode, setMode] = useState<"must" | "never" | "none">(calls.none ? "none" : calls.never.length && !calls.must ? "never" : "must");
+  const set = (next: Partial<ExpectedCalls>, expect = c.expect) => onChange({ ...c, expect, calls: { ...calls, ...next } });
+  const pick = (m: typeof mode) => { if (m !== mode) { setMode(m); set({ must: null, never: m === "none" ? [] : calls.never, none: m === "none" }, {}); } };
+  const name = calls.must?.name ?? "", args = calls.must?.arguments ?? {}, takes = Object.entries(inputsOf(tools, name));
+  const others = tools.map((t) => t.function.name).filter((n) => mode === "never" || n !== name);
+  return (
+    <div className="stack" style={{ gap: 12 }}>
+      <div className="seg" role="group" aria-label="What the model should do">
+        {([["must", "Calls a tool"], ["never", "Must not call"], ["none", "Answers without a tool"]] as const).map(([m, label]) => <button key={m} aria-pressed={mode === m} onClick={() => pick(m)}>{label}</button>)}
+      </div>
+      {mode === "must" && (
+        <>
+          <select className="field mono" aria-label="Tool it must call" value={name} onChange={(e) => set({ must: { name: e.target.value, arguments: {} }, never: calls.never.filter((n) => n !== e.target.value) })}>
+            <option value="" disabled>Choose a tool</option>
+            {name && !tools.some((t) => t.function.name === name) && <option value={name}>{name} (not one of your tools)</option>}
+            {tools.map((t) => <option key={t.function.name} value={t.function.name}>{t.function.name}</option>)}
+          </select>
+          {takes.map(([k, x]) => (
+            <ArgField key={`${name}.${k}`} name={k} input={x} value={args[k]}
+              onChange={(v) => set({ must: { name, arguments: Object.fromEntries([...Object.entries(args).filter(([n]) => n !== k), ...(v === undefined ? [] : [[k, v]])]) } })} />
+          ))}
+          {Object.keys(args).filter((k) => !(k in inputsOf(tools, name))).map((k) => (
+            <span key={k} className="small muted row" style={{ gap: 6 }}><span className="mono">{k}</span> isn't something this tool takes.
+              <button className="btn quiet" onClick={() => set({ must: { name, arguments: Object.fromEntries(Object.entries(args).filter(([n]) => n !== k)) } })}>Remove</button></span>
+          ))}
+          {takes.length > 0 && <span className="small muted">Fill in only the values that must be exact. Leave free text, like a reason, empty.</span>}
+        </>
+      )}
+      {mode === "none" && (json ? <AnswerEditor expect={c.expect} onChange={(expect) => set({}, expect)} /> : (
+        <input className="field" aria-label="Text the answer must contain" value={String(c.expect.contains ?? "")} placeholder="Text the answer must contain (optional)"
+          onChange={(e) => set({}, e.target.value ? { contains: e.target.value } : {})} />
+      ))}
+      {mode !== "none" && others.length > 0 && (mode === "never" || name) && (
+        <div className="row tool-picks" role="group" aria-label="Tools it must not call">
+          <span className="small muted">{mode === "must" ? "And must not call" : "Any of these is a mistake"}</span>
+          {others.map((n) => <button key={n} className="mono" aria-pressed={calls.never.includes(n)} onClick={() => set({ never: calls.never.includes(n) ? calls.never.filter((x) => x !== n) : [...calls.never, n] })}>{calls.never.includes(n) && <Icon name="x" size={11} />}{n}</button>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One value the tool takes. Empty means any value is fine. */
+function ArgField({ name, input, value, onChange }: { name: string; input: ToolInput; value: unknown; onChange: (v: unknown) => void }) {
+  const kind = kindOf(input);
+  const [text, setText] = useState(value === undefined ? "" : show(value)); // what was typed, so "12." can become "12.5"
+  const options = input.enum ?? (kind === "boolean" ? [true, false] : null);
+  const type = (s: string) => {
+    setText(s);
+    const n = Number(s);
+    onChange(!s.trim() ? undefined : kind === "string" ? s : kind === "number" || kind === "integer" ? (Number.isFinite(n) ? n : s) : read(s));
+  };
+  return (
+    <label className="kv"><span className="mono" title={input.description}>{name}</span>
+      {options ? (
+        <select className="field mono" value={value === undefined ? "" : JSON.stringify(value)} onChange={(e) => onChange(e.target.value ? JSON.parse(e.target.value) : undefined)}>
+          <option value="">Any value</option>{options.map((o) => <option key={JSON.stringify(o)} value={JSON.stringify(o)}>{show(o)}</option>)}
+        </select>
+      ) : <input className="field mono" value={text} placeholder="Any value" inputMode={kind === "number" || kind === "integer" ? "decimal" : undefined} onChange={(e) => type(e.target.value)} />}
+    </label>
+  );
+}
 
 function AnswerEditor({ expect, onChange }: { expect: Record<string, unknown>; onChange: (e: Record<string, unknown>) => void }) {
   const mode = "contains" in expect ? "contains" : "fields";

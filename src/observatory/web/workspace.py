@@ -19,10 +19,12 @@ from typing import Any
 
 import httpx
 import yaml
+from jsonschema import Draft202012Validator
 
 from observatory.catalog.merge import load_licenses, load_patches, resolve, staleness
 from observatory.catalog.sync import catalog_client, load_snapshot, sync, write_snapshot
 from observatory.contracts import load_project
+from observatory.contracts.tools import tool_inputs
 from observatory.discovery import discover
 from observatory.discovery.harness import build
 from observatory.discovery.request import Request, read_request
@@ -106,8 +108,8 @@ def _harnesses(root: Path) -> dict[tuple, dict]:
 
 
 def _unread(what: str) -> dict:
-    return Request(copied=False, not_copied=[f"the prompt: Observatory cannot copy {what} yet"]
-                   ).model_dump()
+    return Request(copied=False, tools_unread=what, not_copied=[
+        f"the prompt: Observatory cannot copy {what} yet"]).model_dump()
 
 
 def _call_ids(workloads: list) -> list[str]:
@@ -142,8 +144,15 @@ def _agent_loop(root: Path, w) -> str | None:
     return "it passes tools to the model, so the answer may be a tool call"
 
 
-TOOLS_LATER = ("it gives the model tools, and tool calls cannot be graded yet, so a right answer "
-               "would be marked wrong")
+def _tools_blocked(path: str, request: dict) -> str | None:
+    """Why a call that gives the model tools cannot be tested, if it cannot. Without the same
+    tools, no other model could be compared fairly."""
+    if request.get("tools"):
+        return None
+    if not path.endswith(".py"):
+        return "it gives the model tools, and tools in TypeScript and JavaScript can't be read yet"
+    why = request.get("tools_unread")
+    return f"it gives the model tools that can't be read from the code: {why}" if why else None
 
 
 def _call(root: Path, call_id: str) -> dict:
@@ -167,8 +176,9 @@ def scan(root: Path) -> dict:
                                          "request": _unread("this prompt")}
         agent = _agent_loop(root, w)
         tools = bool(agent) or near["tools"]
+        blocked = _tools_blocked(w.call.path, near["request"]) if tools else None
         calls.append({"id": cid, "workload": w.model_dump(), "harness": near["harness"],
-                      "agent": agent, "unsupported": TOOLS_LATER if tools else None,
+                      "agent": agent, "unsupported": blocked,
                       "request": near["request"], "snippet": _snippet(root, *near["site"])})
     return {"root": str(root), "files_read": len(inv.files_read), "calls": calls,
             "other_calls": [c.model_dump() for c in inv.other_calls],
@@ -229,6 +239,21 @@ Expected answers must follow from the input alone. Prefer realistic inputs. A "c
 must name something only a correct answer would include (a specific value, id or conclusion),
 never a generic word such as the name of the format."""
 
+DRAFT_TOOLS = """
+
+This call gives the model tools, so its reply may be a tool call. Every test checks only the \
+model's first reply to the input. No tool has run yet, so never expect a call that needs the \
+result of another one. Give every case a "calls" object instead of "expect":
+  "calls": {"must": {"name": "tool_name", "arguments": {"argument": "value"}}, "never": []}
+    when the model has to call a tool. List only the arguments whose exact value follows from \
+the input. Leave out free text such as a reason or a search query, which can be right in many ways.
+  "calls": {"never": ["tool_name"]} when calling that tool would be a mistake.
+  "calls": {"none": true} when it should answer or ask back without a tool. Only here, add
+    "expect": {"contains": "text"} if the answer must name something specific.
+Use only the tools and argument names given. Cover the right tool with the right arguments, a \
+tool that must not be used yet, a similar tool that is the wrong one, and an input with \
+something missing."""
+
 DRAFT_COUNT = 10
 OUTPUT_CAP = 4096  # room for models that reason before answering; 512 cut most of them off
 # Labs whose own API can be called directly, keyed by their OpenRouter id prefix. Anthropic has
@@ -286,9 +311,13 @@ def draft_request(root: Path, call_id: str, count: int = DRAFT_COUNT,
                 f"their ids: {', '.join(avoid)}.")
     if real["copied"]:
         sent = {k: real[k] for k in ("system", "user", "inputs", "json_output")}
+        sent |= {"tools": real["tools"]} if real.get("tools") else {}
         ask += ("\n\nThe request the app really sends is below. Copy its system and user text as "
                 f"they are, and give every case exactly these inputs: {', '.join(real['inputs'])}. "
                 f"Take the expected answers from its rules.\n{json.dumps(sent, indent=1)}")
+    elif real.get("tools"):
+        ask += f"\n\nThe tools the app gives the model:\n{json.dumps(real['tools'], indent=1)}"
+    system = DRAFT_SYSTEM + (DRAFT_TOOLS if real.get("tools") else "")
     user = (f"{ask}\n\nStatic analysis:\n{json.dumps(facts, indent=1)[:12000]}"
             f"\n\nCode:\n{code}")
     return {"model": "made up locally (demo mode)" if demo.on() else drafter,
@@ -298,8 +327,8 @@ def draft_request(root: Path, call_id: str, count: int = DRAFT_COUNT,
             "settings": {"model": drafter, "max_tokens": DRAFT_LIMIT,
                          "response_format": {"type": "json_object"},
                          "provider": {"require_parameters": True, "data_collection": "deny"}},
-            "characters": len(DRAFT_SYSTEM) + len(user),
-            "messages": [{"role": "system", "content": DRAFT_SYSTEM},
+            "characters": len(system) + len(user),
+            "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": user}]}
 
 
@@ -364,9 +393,24 @@ def _read_draft(r: httpx.Response) -> dict:
         cases.append({"id": cid, "tags": c.get("tags") or [], "why": c.get("why") or "",
                       "critical": bool(c.get("critical")),
                       "input": c["input"] if isinstance(c.get("input"), dict) else {},
-                      "expect": c["expect"] if isinstance(c.get("expect"), dict) else {}})
+                      "expect": c["expect"] if isinstance(c.get("expect"), dict) else {}}
+                     | ({"calls": _expected(c["calls"])} if "calls" in c else {}))
     return {"summary": "", "system": "", "user": "", "inputs": [], "json_output": False,
             "critical": []} | draft | {"cases": cases}
+
+
+def _expected(raw: Any) -> dict | None:
+    """What a test asks of the tool calls: one that must be made, ones that must not, or none."""
+    if not isinstance(raw, dict):
+        return None
+    must, never = raw.get("must"), raw.get("never")
+    if not isinstance(must, dict) or not must.get("name"):
+        must = None
+    else:
+        given = must.get("arguments")
+        must = {"name": str(must["name"]), "arguments": given if isinstance(given, dict) else {}}
+    return {"must": must, "none": bool(raw.get("none")) and must is None,
+            "never": [n for n in never if isinstance(n, str)] if isinstance(never, list) else []}
 
 
 def blank_tests(root: Path, call_id: str) -> dict:
@@ -383,10 +427,14 @@ def _with_request(draft: dict, call: dict) -> dict:
     prompt could not be read, the drafter's version stays and is marked as reconstructed."""
     real = call["request"]
     out = draft | {"request": {k: real[k] for k in (
-        "copied", "fill_system", "prefill", "settings", "max_tokens", "parsing", "files",
+        "copied", "fill_system", "prefill", "settings", "tools", "max_tokens", "parsing", "files",
         "not_copied")}}
     if real["json_output"]:
         out["json_output"] = True
+    if real.get("tools"):  # a drafted answer with no word on tools means: answer without one
+        draft = draft | {"cases": [c | {"calls": c.get("calls") or {
+            "must": None, "never": [], "none": bool(c.get("expect"))}} for c in draft["cases"]]}
+        out["cases"] = draft["cases"]
     if not real["copied"]:
         return out
     names = real["inputs"]
@@ -396,7 +444,13 @@ def _with_request(draft: dict, call: dict) -> dict:
                   "cases": cases}
 
 
-def _checks(expect: dict, json_output: bool) -> list[dict]:
+def _checks(expect: dict, json_output: bool, calls: dict | None = None) -> list[dict]:
+    if calls:
+        checks = [{"type": "tool_call", **calls["must"]}] if calls["must"] else []
+        checks += [{"type": "no_tool_call", "name": n} for n in calls["never"]]
+        if calls["none"]:
+            checks = [{"type": "no_tool_call"}, *(_checks(expect, json_output) if expect else [])]
+        return checks
     if "contains" in expect:
         return [{"type": "contains", "value": str(expect["contains"])}]
     checks: list[dict] = [{"type": "json_object"}] if json_output else []
@@ -404,13 +458,42 @@ def _checks(expect: dict, json_output: bool) -> list[dict]:
     return checks or [{"type": "json_object"}]
 
 
+def _bad_calls(calls: dict, tools: list[dict]) -> str | None:
+    """Why no model could give the calls a test asks for, if none could."""
+    inputs, must = tool_inputs(tools), calls["must"]
+    for name in [*([must["name"]] if must else []), *calls["never"]]:
+        if name not in inputs:
+            return f"names {name}, which is not one of your tools"
+    if must is None:
+        return None if calls["never"] or calls["none"] else "has no right answer"
+    if must["name"] in calls["never"]:
+        return f"says {must['name']} both must and must not be called"
+    schema = inputs[must["name"]]
+    known = schema.get("properties") or {}
+    for k, v in must["arguments"].items():
+        if k not in known and schema.get("additionalProperties") in (None, False):
+            return f"checks {k}, but {must['name']} has no {k}"
+        part = {**{x: schema[x] for x in ("$defs", "definitions") if x in schema},
+                "properties": {k: known.get(k, {})}}
+        if error := next(Draft202012Validator(part).iter_errors({k: v}), None):
+            return f"has a wrong value for {k}: {error.message}"
+    return None
+
+
 def _unfinished(draft: dict) -> str | None:
     """Why these tests cannot be approved yet, if they cannot."""
+    tools = (draft.get("request") or {}).get("tools")
     if not draft["user"].strip():
         return "write the message your app sends first"
     for c in draft["cases"]:
         if c["input"] and not any(str(v).strip() for v in c["input"].values()):
             return f"{c['id']} has no input"
+        calls = _expected(c.get("calls")) if tools else None
+        if calls:
+            if why := _bad_calls(calls, tools):
+                return f"{c['id']} {why}"
+            if not calls["none"] or not c["expect"]:
+                continue
         named = c["expect"] and all(k.strip() for k in c["expect"])
         if not named or not str(c["expect"].get("contains", "x")).strip():
             return f"{c['id']} has no right answer"
@@ -426,13 +509,16 @@ def save_tests(root: Path, workload_id: str, draft: dict, current: dict,
     obs = obs_dir(root)
     (obs / "cases").mkdir(parents=True, exist_ok=True)
     real = draft.get("request") or {}
+    tools = real.get("tools")
     workload = {"id": workload_id, "description": draft.get("summary") or workload_id,
-                "task_type": "extraction", "sources": draft.get("sources", []),
+                "task_type": "agentic" if tools else "extraction",
+                "sources": draft.get("sources", []),
                 "request": {"system": draft.get("system") or None, "user": draft["user"]}
-                | {k: real[k] for k in ("fill_system", "prefill", "settings", "max_tokens",
+                | {k: real[k] for k in ("fill_system", "prefill", "settings", "tools", "max_tokens",
                                         "copied", "not_copied") if real.get(k) is not None},
                 "parsing": real.get("parsing") or {},
-                "required": {"json_output": bool(draft.get("json_output"))},
+                "required": {"json_output": bool(draft.get("json_output")),
+                             "tools": bool(tools)},
                 "critical_errors": draft.get("critical", [])}
     if calls_per_day:
         workload["traffic"] = {"calls_per_day": calls_per_day}
@@ -442,7 +528,8 @@ def save_tests(root: Path, workload_id: str, draft: dict, current: dict,
               "origin": "written" if draft.get("origin") == "own" else "generated",
               "critical": bool(c.get("critical")), "tags": c.get("tags", []),
               "input": {k: str(v) for k, v in c["input"].items()},
-              "expect": _checks(c["expect"], bool(draft.get("json_output"))),
+              "expect": _checks(c["expect"], bool(draft.get("json_output")),
+                                _expected(c.get("calls")) if tools else None),
               "confirmed": True} for c in draft["cases"]]
     deployments = _deployments(obs)
     route = (OPENROUTER_BASE, OPENROUTER_KEY_ENV, "openai_compat", current["model"])

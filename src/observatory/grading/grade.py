@@ -195,6 +195,8 @@ def _run_check(check: Check, text: str, answer: Any, trial: Trial) -> tuple[Stat
             return ("fail", why) if why else ("pass", "")
         case NoToolCall():
             made = [c for c in trial.tool_calls if check.name in (None, c.name)]
+            if not made and trial.finish_reason == "length":
+                return "fail", "ran out of room before finishing its answer"
             if not made:
                 return "pass", ""
             return "fail", f"called {_names(made)}, " + (
@@ -265,7 +267,11 @@ def grade(case: Case, trial: Trial, parsing: Parsing = Parsing(),  # noqa: B008
     text, stripped = strip_reasoning(trial.output_text)
     text = as_app_reads(text, parsing)
     answer = _parse(text)
-    misuse = _misuse(trial.tool_calls, tools) if tools and trial.tool_calls else None
+    misuse = None
+    if tools and trial.tool_calls is not None:
+        misuse = _misuse(trial.tool_calls, tools)
+        if not trial.tool_calls and not text.strip():
+            misuse = "sent back no text and called no tool"
     if misuse:
         return Grade(**base, outcome="fail", category="bad_tool_call", detail=misuse,
                      reasoning_stripped=stripped,

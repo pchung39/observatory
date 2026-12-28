@@ -22,6 +22,7 @@ from typing import Any
 import yaml
 
 from observatory.contracts import Deployment, load_project
+from observatory.contracts.tools import tool_inputs
 from observatory.runner.run import make_provider
 
 FOLDER = ".observatory-demo"
@@ -75,6 +76,19 @@ def _json(call: dict) -> bool:
     return "json" in call["workload"]["call"]["response_format"]["value"].lower()
 
 
+def _calls(tools: list[dict], n: int, ref: str) -> dict:
+    """What a demo test asks of the tools: mostly a call, sometimes none, sometimes not that one."""
+    inputs = list(tool_inputs(tools).items())
+    if n % 4 == 0:
+        return {"must": None, "never": [], "none": True}
+    if n % 5 == 0:
+        return {"must": None, "never": [inputs[-1][0]], "none": False}
+    name, schema = inputs[n % len(inputs)]
+    text = [k for k, v in (schema.get("properties") or {}).items() if v.get("type") == "string"]
+    return {"must": {"name": name, "arguments": {text[0]: ref} if text else {}}, "never": [],
+            "none": False}
+
+
 def draft(call: dict, count: int, avoid: list[str]) -> dict:
     """Tests shaped to the call's inputs and answer format, as the drafting model would return."""
     time.sleep(THINK_S)
@@ -92,9 +106,12 @@ def draft(call: dict, count: int, avoid: list[str]) -> dict:
         ref = f"REF-{1000 + int(_h(call['id'], cid) * 9000)}"
         values = {k: (text.format(ref=ref) if i == 0 else f"({k} for {cid})")
                   for i, k in enumerate(inputs)}
+        expect = {"answer": ref} if as_json else {"contains": ref}
+        calls = _calls(real["tools"], n, ref) if real.get("tools") else None
         cases.append({"id": cid, "tags": [tag], "critical": critical, "input": values,
                       "why": f"Demo: checks the {sid.replace('-', ' ')} situation.",
-                      "expect": {"answer": ref} if as_json else {"contains": ref}})
+                      "expect": expect if calls is None or calls["none"] else {}}
+                     | ({"calls": calls} if calls else {}))
     return {"summary": f"Demo tests for {call['id']}: find the one reference that matters.",
             "system": "You read a request and name the reference it is about.",
             "user": "\n".join(f"{k}: {{{k}}}" for k in inputs), "inputs": inputs,
