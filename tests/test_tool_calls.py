@@ -436,3 +436,61 @@ def test_demo_drafts_can_be_approved(repo: Path, monkeypatch: pytest.MonkeyPatch
     kinds = {k for c in d["cases"] for k in ("must", "never", "none") if c["calls"][k]}
     assert kinds == {"must", "never", "none"}
     ws.save_tests(repo, "research", d, CURRENT, None)
+
+
+# --- shown in the assessment --------------------------------------------------------------------
+
+@pytest.fixture
+def demo_run(repo: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
+    """A whole demo run of a call with tools: drafted, approved, run and assessed."""
+    import time
+
+    from observatory.web import demo
+    from observatory.web.assess import assess
+    monkeypatch.setattr(demo, "on", lambda: True)
+    monkeypatch.setattr(demo, "THINK_S", 0)
+    monkeypatch.setattr(demo, "PACE", 0)
+    ws.save_tests(repo, "research", ws.draft_tests(repo, "research"), CURRENT, 1000)
+    ws.use_models(repo, [p["deployment"] for p in ws.candidates(repo, "research")["picks"]])
+    run = ws.start_run(repo, "research", 1.0)
+    for _ in range(200):
+        status = ws.run_status(repo, run)
+        if status["done"]:
+            break
+        time.sleep(0.05)
+    from observatory.contracts import load_project
+    return {"status": status, "a": assess(load_project(ws.obs_dir(repo)), run)}
+
+
+def test_demo_mode_answers_with_tool_calls(demo_run: dict) -> None:
+    a = demo_run["a"]
+    cells = [c for row in a["grid"].values() for c in row.values()]
+    assert any(c["calls"] and c["kind"] == "pass" for c in cells)
+    assert any(c["calls"] and c["kind"] == "wrong" for c in cells)
+    assert a["health"] is None and demo_run["status"]["error"] is None
+    assert any("get_order(" in x["excerpt"] for x in demo_run["status"]["latest"])
+
+
+def test_an_assessment_of_an_agent_speaks_only_for_its_first_step() -> None:
+    from observatory.web import assess as mod
+    cur = {"id": "now", "name": "Now", "current": True, "passed": 9, "total": 10}
+    best = {"id": "open", "name": "Open", "current": False, "passed": 9, "total": 10,
+            "verdict": "replace", "broken": [], "critical": [], "errors": 0}
+    head, sub = mod._headline(best, [cur, best], first_step=True)
+    assert head == "Open is a match for the first step."
+    step = mod._next(best, [cur, best], 10, first_step=True)
+    assert "Later steps weren't tested" in step["text"] and "real requests" not in step["text"]
+    assert mod._headline(best, [cur, best])[0] == "Open is a match."
+
+
+def test_the_assessment_says_it_covers_the_first_step(demo_run: dict) -> None:
+    assert demo_run["a"]["first_step"] is True
+
+
+def test_the_call_to_paste_uses_the_apps_own_tools() -> None:
+    from observatory.web.snippet import call_code
+    code = call_code("python", {"model": "m", "tools": TOOLS, "tool_choice": "auto"},
+                     base_url="https://x.test", key_env="K", roles=["user"])
+    assert "tools=tools,  # yours, in OpenAI's format" in code and "issue_refund" not in code
+    assert "message.tool_calls" in code
+    compile(code, "call", "exec")

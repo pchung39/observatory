@@ -11,6 +11,7 @@ Everything is written under <project>/.observatory-demo/, never .observatory/.
 """
 
 import hashlib
+import json
 import os
 import re
 import time
@@ -259,7 +260,7 @@ def write_scripts(obs: Path, workload_id: str | None = None) -> None:
         responses = {}
         for w in p.workloads if workload_id is None else [p.workload(workload_id)]:
             for c in p.cases.get(w.id).cases if p.cases.get(w.id) else []:
-                answer = _answer(d, role, c, w.required.json_output)
+                answer = _answer(d, role, c, w.required.json_output, w.request.tools or [])
                 if "text" in answer:  # the app writes the start itself, so a model does not
                     answer["text"] = answer["text"].removeprefix(w.parsing.prepend)
                 responses[c.id] = answer
@@ -267,7 +268,39 @@ def write_scripts(obs: Path, workload_id: str | None = None) -> None:
             {"version": 1, "responses": responses}, sort_keys=False, width=100))
 
 
-def _answer(d: Deployment, role: str, case: Any, as_json: bool) -> dict:
+def _call(tools: list[dict], name: str, given: dict) -> dict:
+    """A call the tool would accept: the values given, and something for whatever else it needs."""
+    schema = tool_inputs(tools)[name]
+    sample = {"string": "demo", "number": 1, "integer": 1, "boolean": True, "array": [],
+              "object": {}}
+    args = {k: (schema.get("properties", {}).get(k, {}).get("enum") or [
+        sample.get(str(schema.get("properties", {}).get(k, {}).get("type")), "demo")])[0]
+        for k in schema.get("required", [])} | given
+    return {"name": name, "arguments": json.dumps(args)}
+
+
+def _tool_answers(case: Any, tools: list[dict], good: str) -> tuple[dict, dict, dict] | None:
+    """A right reply, a wrong one, and a badly formatted one, for a test about tool calls."""
+    must = next((e for e in case.expect if e.type == "tool_call"), None)
+    never = next((e for e in case.expect if e.type == "no_tool_call"), None)
+    if must is None and never is None:
+        return None
+    names = list(tool_inputs(tools))
+    if must is None:
+        wrong = {"text": "", "tool_calls": [_call(tools, never.name or names[0], {})]}
+        return {"text": good}, wrong, wrong
+    right = _call(tools, must.name, must.arguments)
+    other = next((n for n in names if n != must.name), None)
+    off = {k: f"{v}-OLD" if isinstance(v, str) else v for k, v in must.arguments.items()}
+    wrong = [_call(tools, must.name, off)] if off != must.arguments else \
+        [_call(tools, other, {})] if other else []
+    return ({"text": "", "tool_calls": [right]},
+            {"text": "" if wrong else "Done.", "tool_calls": wrong},
+            {"text": f"<tool_call>{json.dumps(right)}</tool_call>"})
+
+
+def _answer(d: Deployment, role: str, case: Any, as_json: bool,
+            tools: list[dict] | None = None) -> dict:
     ref = next((str(getattr(e, "value", "")) for e in case.expect
                 if e.type in ("contains", "field_equals")), "REF-0000")
     field = next((e.field for e in case.expect if e.type == "field_equals"), "answer")
@@ -285,8 +318,14 @@ def _answer(d: Deployment, role: str, case: Any, as_json: bool) -> dict:
         thought = 150 + int(500 * _h("r", d.id, case.id))
         out |= {"reasoning_tokens": thought, "output_tokens": out["output_tokens"] + thought,
                 "first_reasoning_ms": round(ms * 0.2), "first_content_ms": round(ms * 0.65)}
+    good = f'{{"{field}": "{ref}"}}' if as_json else f"The request is about {ref}."
+    replies = _tool_answers(case, tools, good) if tools else None
+    if replies and roll < right + wrong + fmt:
+        at = 0 if roll < right else 1 if roll < right + wrong else 2
+        reply = replies[at]
+        return out | reply | {"finish_reason": "tool_calls" if reply.get("tool_calls") else "stop"}
     if roll < right:
-        text = f'{{"{field}": "{ref}"}}' if as_json else f"The request is about {ref}."
+        text = good
     elif roll < right + wrong:
         text = f'{{"{field}": "{ref}-OLD"}}' if as_json else "It is about the older reference."
     elif roll < right + wrong + fmt:

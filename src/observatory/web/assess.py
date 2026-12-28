@@ -90,7 +90,8 @@ def assess(project: Project, run_id: str) -> dict:
         for m in candidates:
             m |= {"verdict": "unclear"}
     best = None if health else _best(candidates)
-    headline, subline = _headline(best, models)
+    first_step = bool(w.request.tools)
+    headline, subline = _headline(best, models, first_step)
     deps = {d.id: d for d in rep.project.deployments}
     switch = None
     if best is not None and best["verdict"] != "not_yet":
@@ -102,7 +103,8 @@ def assess(project: Project, run_id: str) -> dict:
         if d.base_url:
             r = w.request
             body = sent_request(project.root, view.trials[d.id]) or {
-                **r.settings, **({"max_tokens": r.max_tokens} if r.max_tokens else {}), **d.params}
+                **r.settings, **({"tools": r.tools} if r.tools else {}),
+                **({"max_tokens": r.max_tokens} if r.max_tokens else {}), **d.params}
             switch["code"] = call_code(
                 language, body | {"model": d.model}, base_url=d.base_url, key_env=d.api_key_env,
                 roles=[*(["system"] if r.system else []), "user",
@@ -114,14 +116,15 @@ def assess(project: Project, run_id: str) -> dict:
             "models": models, "grid": grid, "best": best["id"] if best else None,
             "headline": headline, "subline": subline, "offline": rep.offline,
             "health": health, "fidelity": _fidelity(w.request), "switch": switch,
-            "next": _next(best, models, len(cases)),
+            "next": _next(best, models, len(cases), first_step), "first_step": first_step,
             "speed_note": why_faster(best, next(m for m in models if m["current"]))
             if best is not None else None,
             "calls_per_month": per_day * 30 if per_day else None,
             "raw": str(project.root / "runs" / run_id / "raw")}
 
 
-def _next(best: dict | None, models: list[dict], n_tests: int) -> dict:
+def _next(best: dict | None, models: list[dict], n_tests: int,
+          first_step: bool = False) -> dict:
     """The one most useful thing to do with the verdict. `action` is what the app offers for it:
     copy (the call to paste), grid (open a test) or models."""
     cur = next(m for m in models if m["current"])
@@ -138,6 +141,12 @@ def _next(best: dict | None, models: list[dict], n_tests: int) -> dict:
                 "text": "If an expected answer is wrong, fix it and run again. If "
                         f"{best['name']} is wrong, stay on {cur['name']} for now and try "
                         "other open models."}
+    if first_step:  # the tests saw one reply, and a wrong tool call can do real harm
+        return {"title": f"Try {best['name']} on the first step", "read": best["broken"],
+                "action": "copy",
+                "text": "Later steps weren't tested, so don't switch the whole agent yet. Run it "
+                        "with test data and tools that can't change anything real, and read the "
+                        f"calls it makes. Keep {cur['name']} for your users."}
     doubt = (f"{_n(n_tests, 'test')} can show a problem, but can't rule one out."
              if n_tests < SMALL else "Move the rest once its answers hold up.")
     return {"title": f"Try this call on {best['name']}", "read": best["broken"], "action": "copy",
@@ -188,7 +197,8 @@ def _rank(v: str) -> int:
     return {"replace": 2, "close": 1}.get(v, 0)
 
 
-def _headline(best: dict | None, models: list[dict]) -> tuple[str, str]:
+def _headline(best: dict | None, models: list[dict],
+              first_step: bool = False) -> tuple[str, str]:
     """One short verdict sentence, and one line of detail under it."""
     if best is None:
         if len(models) == 1:
@@ -197,12 +207,13 @@ def _headline(best: dict | None, models: list[dict]) -> tuple[str, str]:
     cur = next(m for m in models if m["current"])
     broken = len(best["broken"])
     mistakes = _n(broken, "new mistake")
+    match = f"{best['name']} is a match{' for the first step' if first_step else ''}."
     if best["verdict"] == "replace":
-        return f"{best['name']} is a match.", f"It got everything right that {cur['name']} did."
+        return match, f"It got everything right that {cur['name']} did."
     if best["verdict"] == "close":
         score = "more tests right than" if best["passed"] > cur["passed"] \
             else "as many tests right as"
-        return (f"{best['name']} is a match.",
+        return (match,
                 f"It got {score} {cur['name']}, with {mistakes} to read first.")
     if best["critical"]:
         why = f"missed {_n(len(best['critical']), 'critical test')}"

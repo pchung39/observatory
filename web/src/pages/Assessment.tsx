@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode, useEffect, useState } from "react";
-import { api, q, type Assessment as A, type Cell, type ModelResult, secs, times, type TimeSplit, usd } from "../api";
+import { api, callText, q, type Assessment as A, type Cell, type ModelResult, secs, times, type TimeSplit, usd } from "../api";
 import Method from "../Method";
 import { Bar, Icon, Logo, Mark, OUTCOME, Spinner, Tile } from "../ui";
 
@@ -43,6 +43,11 @@ export default function Assessment({ root, runId, onGo }: { root: string; runId:
         {a.fidelity && (
           <div className="callout warn"><Icon name="info" size={18} />
             <div className="stack" style={{ gap: 2 }}><b>Not exactly your app's call</b><span>{a.fidelity}</span></div></div>
+        )}
+
+        {a.first_step && (
+          <div className="callout info"><Icon name="info" size={18} />
+            <div className="stack" style={{ gap: 2 }}><b>First step only</b><span>These tests check each model's first reply, before any tool has run. What your app does after that wasn't tested.</span></div></div>
         )}
 
         <section className="night verdict">
@@ -130,13 +135,13 @@ function Swap({ a, best, cur, jump }: { a: A; best: ModelResult; cur: ModelResul
   const q = best.passed - cur.passed;
   const rows: { k: string; sub: string; was: string; now: string; d: { text: string; tone: string } | null; bars?: boolean }[] = [
     { k: "Tests right", sub: `of ${best.total}`, was: `${cur.passed}`, now: `${best.passed}`, d: { text: q === 0 ? "same" : `${Math.abs(q)} ${q > 0 ? "more" : "fewer"}`, tone: q > 0 ? "good" : q < 0 ? "bad" : "same" } },
-    { k: monthly ? "Cost a month" : "Cost a call", sub: monthly && a.calls_per_month ? `${a.calls_per_month.toLocaleString()} calls` : "", was: money(cur), now: money(best), d: cheaper },
+    { k: monthly ? "Cost a month" : "Cost a call", sub: monthly && a.calls_per_month ? `${a.calls_per_month.toLocaleString()} ${a.first_step ? "first steps" : "calls"}` : "", was: money(cur), now: money(best), d: cheaper },
     { k: "Answer time", sub: "median", was: secs(cur.median_ms), now: secs(best.median_ms), d: faster, bars: true },
   ];
   const slowest = Math.max(cur.median_ms ?? 0, best.median_ms ?? 0);
   return (
     <table className="swap">
-      <thead><tr><td>If every call moved</td><th scope="col"><span><Logo name={cur.name} size={20} />{cur.name}</span></th><th scope="col" className="to"><span><Logo name={best.name} size={20} />{best.name}</span></th></tr></thead>
+      <thead><tr><td>{a.first_step ? "If every first step moved" : "If every call moved"}</td><th scope="col"><span><Logo name={cur.name} size={20} />{cur.name}</span></th><th scope="col" className="to"><span><Logo name={best.name} size={20} />{best.name}</span></th></tr></thead>
       <tbody>
         {rows.map((x) => (
           <tr key={x.k}><th scope="row">{x.k}{x.sub && <small>{x.sub}</small>}</th><td>{x.was}{x.bars && <TimeBar m={cur} max={slowest} />}</td><td className="to"><b>{x.now}</b>{x.d && <small className={x.d.tone}>{x.d.text}</small>}{x.bars && <TimeBar m={best} max={slowest} />}</td></tr>
@@ -358,7 +363,7 @@ function TestDetail({ a, index, pos, onPrev, onNext }: { a: A; index: number; po
 function Answer({ name, current, cell }: { name: string; current: boolean; cell?: Cell }) {
   const [full, setFull] = useState(false);
   const k = cell?.kind ?? "missing";
-  const text = cell?.answer ?? "";
+  const text = cell?.answer ?? "", calls = cell?.calls ?? [];
   const long = text.length > 600;
   return (
     <li>
@@ -368,18 +373,34 @@ function Answer({ name, current, cell }: { name: string; current: boolean; cell?
         {cell?.ms != null && <span className="small muted num">{secs(cell.ms)}{cell.cost != null ? ` · ${usd(cell.cost, 4)}` : ""}</span>}
       </div>
       {k !== "pass" && cell?.detail && <p className="small ea-why">{cell.detail.replace(/^[^:]+:\s*/, "")}</p>}
+      {calls.map((c, i) => <Called key={i} name={c.name} raw={c.arguments} />)}
       {text ? (
         <>
           <pre className={`ans-text ${long && !full ? "clip" : ""}`}>{text}</pre>
           {long && <button className="btn quiet" style={{ alignSelf: "flex-start" }} onClick={() => setFull((f) => !f)}>{full ? "Show less" : "Show the whole answer"}</button>}
         </>
-      ) : <span className="small muted">{k === "cutoff" ? "The model used all its room thinking and wrote no answer." : "It sent back no text."}</span>}
+      ) : calls.length > 0 ? null : <span className="small muted">{k === "cutoff" ? "The model used all its room thinking and wrote no answer." : "It sent back no text."}</span>}
     </li>
+  );
+}
+
+/** A tool the model asked for: its name, then each value it passed. Broken arguments are shown as they came. */
+function Called({ name, raw }: { name: string; raw: string }) {
+  let args: unknown = {};
+  try { args = raw.trim() ? JSON.parse(raw) : {}; } catch { args = null; }
+  const rows = args && typeof args === "object" && !Array.isArray(args) ? Object.entries(args) : null;
+  return (
+    <div className="called">
+      <span><Icon name="arrow" size={12} />Calls <b>{name || "a tool with no name"}</b></span>
+      {rows ? rows.length > 0 && <dl>{rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{typeof v === "string" ? v : JSON.stringify(v)}</dd></div>)}</dl> : <pre>{raw}</pre>}
+    </div>
   );
 }
 
 function describe(e: Record<string, unknown>): string {
   const t = String(e.type);
+  if (t === "tool_call") return `calls ${callText(String(e.name), e.arguments)}`;
+  if (t === "no_tool_call") return e.name ? `doesn't call ${e.name}` : "answers without a tool";
   if (t === "field_equals") return `${e.field} is ${JSON.stringify(e.value)}`;
   if (t === "field_in") return `${e.field} is one of ${JSON.stringify(e.values)}`;
   if (t === "json_object") return "is valid JSON";

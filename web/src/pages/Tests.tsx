@@ -190,7 +190,7 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
             <section className="panel">
               <div className="ph">
                 <div className="stack"><h2>Your current model</h2><p>The one to beat: it takes every test too. Your code names <span className="mono">{call.workload.call.model.value}</span>.</p></div>
-                <label className="row small muted" style={{ gap: 8 }}>Calls per day
+                <label className="row small muted" style={{ gap: 8 }}>{draft.request.tools ? "First steps per day" : "Calls per day"}
                   <input className="field num" type="number" min={1} value={perDay} onChange={(e) => setPerDay(Number(e.target.value))} style={{ width: 110 }} /></label>
               </div>
               <div className="pb"><ModelPicker models={frontier} value={current} onChange={setCurrent} hints={hints} /></div>

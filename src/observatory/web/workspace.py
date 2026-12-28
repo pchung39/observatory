@@ -763,10 +763,16 @@ def run_status(root: Path, run_id: str) -> dict:
         s["median_ms"] = times[len(times) // 2] if times else None
     latest = [{"model": t.deployment_id, "name": names.get(t.deployment_id, t.deployment_id),
                "test": t.case_id, "kind": cells[t.deployment_id][t.case_id], "ms": t.total_ms,
-               "excerpt": (t.output_text or t.error or "")[:220]} for t in done[-6:]][::-1]
+               "excerpt": (t.output_text or _asked_for(t) or t.error or "")[:220]}
+              for t in done[-6:]][::-1]
     return {"run_id": run_id, "planned": state["planned"], "finished": len(done),
             "cells": cells, "stats": stats, "latest": latest, "names": names,
             "done": state["done"], "error": state["error"]}
+
+
+def _asked_for(t: Any) -> str:
+    """The tools a reply asks for, as it would be written in code."""
+    return ", ".join(f"{c.name}({c.arguments})" for c in t.tool_calls or [])
 
 
 def _graded(p: Any, run_id: str) -> tuple[Any, dict[str, dict[str, str]]]:
