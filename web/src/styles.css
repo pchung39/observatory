@@ -806,6 +806,11 @@ button.et-row:focus-visible { outline-offset: -2px; }
 .mt-try { display: grid; grid-template-columns: 92px minmax(0, 1fr) minmax(0, 300px); gap: 24px; align-items: center; padding: 8px 0; font-size: 14px; color: var(--ink-2); }
 .mt-try > b { font-weight: 600; color: var(--ink); }
 .mt-try.gone { color: var(--muted); } .mt-try.gone > b { font-weight: 500; color: var(--ink-2); }
+.mt-matters { display: flex; flex-direction: column; gap: 16px; padding-top: 26px; border-top: 1px solid var(--line); }
+.mt-matters h3 { font-size: 16px; letter-spacing: -0.012em; }
+.mt-matters dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px 32px; margin: 0; font-size: 14px; }
+.mt-matters dt { font-weight: 600; } .mt-matters dd { margin: 2px 0 0; color: var(--ink-2); }
+@media (max-width: 820px) { .mt-matters dl { grid-template-columns: 1fr 1fr; } }
 .mt-legs { display: grid; grid-template-columns: 3fr 7fr; gap: 3px; font-size: 13px; color: var(--muted); }
 .mt-legs b { font-weight: 500; padding-bottom: 5px; border-bottom: 1px solid var(--line); }
 .mt-call > div { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }

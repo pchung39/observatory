@@ -76,17 +76,31 @@ You see the estimated cost before each run starts.
 | **4. Run** | A quick tryout, then a final. All of them take your three most telling tests, next to the model you use now, and the best three take the rest. |
 | **5. Assessment** | Each open model is a match or not ready, with its cost, its speed and every answer to compare. |
 
+### What matters most to you
+
+You choose one, and right answers still come first:
+
+| Choice | Good for | How models are compared |
+| --- | --- | --- |
+| **Lower cost** | Calls you make a lot | The price of a typical call |
+| **Faster first word** | Chat, or anything a person watches | The wait before the first word (TTFT) |
+| **Faster full answer** | Agents, JSON | That wait, plus the time to write your usual answer |
+| **Better answers** | Hard or risky calls | The Intelligence Index, benchmarked by [Artificial Analysis](https://artificialanalysis.ai) |
+
+Published prices, speeds and scores only decide who gets to try. After that, cost and speed are what
+Observatory measures on your own tests. The speeds come from OpenRouter, which only shows them with
+a key, so press **Refresh** on the Models page after setting yours.
+
 ### The tryout
 
 Nobody can tell from a price list which model will do your job, so Observatory tries more of them on
 fewer tests. For 10 tests, that is at most 55 calls instead of 90.
 
-- **Who gets to try:** models that did well on your tests before, then half by best public score and
-  half one of each size. The scores are the Intelligence Index, benchmarked by
-  [Artificial Analysis](https://artificialanalysis.ai).
+- **Who gets to try:** models that did well on your tests before. Half the other places go to what
+  matters most to you, and the rest are a mix of sizes.
 - **The three tests** are your critical ones first, then the most different kinds of input.
 - **A model goes out** if it misses a critical test your model got right. The three with the most
-  tests right go on, and the cheaper one wins a tie.
+  tests right go on. On a tie, what matters most to you decides.
 - **Nothing is sent twice.** The tryout answers count towards the result.
 - **Bad luck happens.** The assessment says why each model went out, and any of them can still take
   the full test.
