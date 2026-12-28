@@ -145,6 +145,7 @@ h3 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 15px; 
 .btn.accent:not(:disabled):hover { background: #1b3ad6; }
 .btn.ghost { background: var(--panel); color: var(--ink); border-color: var(--line); }
 .btn.ghost:not(:disabled):hover { background: var(--wash); }
+.btn.danger { background: var(--bad-wash); color: var(--bad); border-color: transparent; }
 .btn.quiet { background: none; border-color: transparent; box-shadow: none; color: var(--muted); padding: 0 8px; }
 .btn.quiet:not(:disabled):hover { color: var(--ink); background: rgba(17, 17, 17, 0.04); }
 .btn.lg { height: 46px; padding: 0 20px; font-size: 15px; border-radius: 12px; }
@@ -637,6 +638,9 @@ button.et-row:focus-visible { outline-offset: -2px; }
 .pop-rail button .pmark { margin-right: -2px; }
 .pop-h { display: flex; align-items: center; gap: 8px; }
 .mc-who { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; }
+
+.way-pen { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--wash); border: 1px solid var(--line); color: var(--ink-2); }
+.ways .route { padding: 20px; }
 
 /* --- how to call it ---------------------------------------------------------------------- */
 .route .pmark { align-self: flex-start; }

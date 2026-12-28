@@ -64,6 +64,7 @@ const PATHS: Record<string, ReactNode> = {
   coin: <><circle cx="10" cy="10" r="7" /><path d="M12 7.5c-.5-.7-1.2-1-2-1-1.2 0-2 .7-2 1.6 0 2.2 4 1.2 4 3.6 0 .9-.9 1.6-2 1.6-.9 0-1.6-.4-2-1M10 5.5v9" /></>,
   eye: <><path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z" /><circle cx="10" cy="10" r="2.3" /></>,
   rule: <path d="M4 5h12M4 10h12M4 15h7" />,
+  pen: <path d="M4 16l.8-3.6L13.6 3.6a1.4 1.4 0 012 0l.8.8a1.4 1.4 0 010 2L7.6 15.2zM12 5.2l2.8 2.8" />,
   key: <><circle cx="7" cy="12" r="3.5" /><path d="M9.5 9.5L16 3M13.5 5.5l2 2" /></>,
   bolt: <path d="M11 2L4 11h5l-1 7 7-9h-5z" />,
   clock: <><circle cx="10" cy="10" r="7.5" /><path d="M10 6v4l2.5 2" /></>,

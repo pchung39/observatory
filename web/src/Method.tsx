@@ -189,7 +189,7 @@ function Tests() {
         <div className="mt-same"><span>Right answer, all four times</span><code>category: billing</code><code>priority: high</code></div>
       </div>
       <ol className="mt-who">
-        <li><b>AI drafts them</b>A model reads the code around your call and suggests 10 tests.</li>
+        <li><b>AI drafts them, or you do</b>Mistral 5 Nano reads the code around your call and suggests 10. Or start blank and write your own.</li>
         <li><b>You approve them</b>Edit, add or remove any. Nothing runs until you say so.</li>
         <li><b>You mark the critical ones</b>The mistakes you can't afford. One miss rules a model out.</li>
       </ol>
