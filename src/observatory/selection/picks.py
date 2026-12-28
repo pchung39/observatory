@@ -180,7 +180,7 @@ def choose(elig: Eligibility, prof: Profile) -> Selection:
         f = proven.get(m.id)
         why = (f"Got {f.passed} of {f.cases} of your tests right last time" if f
                else f"Public benchmark score {score:g}" if (score := _independent(m)) is not None
-               else f"{others + 1} hosts run it" if others
+               else f"Popular for its size, {others + 1} hosts" if others
                else "No public benchmark score yet")
         return Pick(c, why, f is not None, risks, settings, monthly, savings, others)
 

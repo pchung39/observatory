@@ -166,23 +166,31 @@ def frontier() -> list[dict]:
     return sorted(FRONTIER, key=lambda m: (m["provider"].lower(), m["name"].lower()))
 
 
-# role, deployment id, name, model, host, precision, context, in, out, hypothesis, risks
+_FP8 = "served at fp8, compressed from the original weights"
+_APACHE = "license rule for apache-2.0 not yet reviewed by a person"
+_MIT = "license rule for mit not yet reviewed by a person"
+_ONE_HOST = "one host only: no fallback if it goes down"
+
+# deployment id, name, model, host, context, in, out, why, risks; cheapest first
 PICKS = [
-    ("strongest", "deepseek-v4-1-flash", "DeepSeek V4.1 Flash", "deepseek/deepseek-v4.1-flash",
-     "StepFun", "fp8", 1_000_000, 0.07, 0.30,
-     "If the strongest eligible model fails too, keep the current model.",
-     ["served at fp8, compressed from the original weights",
-      "license rule for mit not yet reviewed by a person"]),
-    ("best_value", "qwen4-35b-a3b", "Qwen4 35B A3B", "qwen/qwen4-35b-a3b", "Venice", "fp8",
-     500_000, 0.02, 0.15, "Enough quality for this workload at a fraction of the cost.",
-     ["served at fp8, compressed from the original weights",
-      "license rule for apache-2.0 not yet reviewed by a person",
-      "no independent quality score"]),
-    ("cheapest", "llama-3-1-8b", "Llama 3.1 8B Instruct", "meta-llama/llama-3.1-8b-instruct",
-     "DeepInfra", "fp8", 131_072, 0.02, 0.04, "The task is easy enough for a small, cheap model.",
-     ["one host only: no fallback if it goes down",
-      "license llama3.1: products over 700M monthly active users need a separate license",
+    ("llama-3-1-8b", "Llama 3.1 8B Instruct", "meta-llama/llama-3.1-8b-instruct", "DeepInfra",
+     131_072, 0.02, 0.04, "Popular for its size, 6 hosts",
+     [_FP8, "license llama3.1: products over 700M monthly active users need a separate license",
       "weights are gated"]),
+    ("qwen4-35b-a3b", "Qwen4 35B A3B", "qwen/qwen4-35b-a3b", "Venice", 500_000, 0.02, 0.15,
+     "Public benchmark score 24", [_FP8, _APACHE]),
+    ("gpt-oss-120b", "GPT-OSS 120B", "openai/gpt-oss-120b", "Nebius", 131_072, 0.04, 0.19,
+     "Popular for its size, 9 hosts", [_FP8, _APACHE]),
+    ("deepseek-v4-1-flash", "DeepSeek V4.1 Flash", "deepseek/deepseek-v4.1-flash", "StepFun",
+     1_000_000, 0.07, 0.30, "Public benchmark score 40", [_FP8, _MIT]),
+    ("gemma-4-26b", "Gemma 4 26B", "google/gemma-4-26b-a4b-it", "Novita", 262_144, 0.10, 0.35,
+     "Popular for its size, 5 hosts", [_FP8, _APACHE]),
+    ("glm-5-3-flash", "GLM 5.3 Flash", "z-ai/glm-5.3-flash", "Parasail", 200_000, 0.12, 0.50,
+     "Public benchmark score 26", [_FP8, _MIT, _ONE_HOST]),
+    ("inkling-2-small", "Inkling 2 Small", "thinkingmachines/inkling-2-small", "Cerebras",
+     262_144, 0.25, 0.95, "Public benchmark score 28", [_FP8, _APACHE, _ONE_HOST]),
+    ("kimi-k2-7", "Kimi K2.7", "moonshotai/kimi-k2.7", "Fireworks", 262_144, 0.30, 1.10,
+     "Popular for its size, 8 hosts", [_FP8]),
 ]
 
 
@@ -200,28 +208,31 @@ def candidates(obs: Path, workload_id: str) -> dict:
     cur_call, cur_month = _monthly(price.input_per_mtok, price.output_per_mtok, per_day) \
         if price else (None, None)
     picks = []
-    for role, did, name, model, host, prec, ctx, i, o, why, risks in PICKS:
+    for did, name, model, host, ctx, i, o, why, risks in PICKS:
         _, month = _monthly(i, o, per_day)
         dep = {"id": did, "name": name, "role": "candidate", "provider": "offline",
-               "model": model, "host": host, "precision": prec, "context": ctx,
+               "model": model, "host": host, "precision": "fp8", "context": ctx,
                "script": f"offline/{did}.yaml",
                # what a real pick would carry, so the switch settings read true; never called
                "base_url": "https://openrouter.ai/api/v1", "api_key_env": "OPENROUTER_API_KEY",
                "params": {"provider": {"order": [host.lower()], "allow_fallbacks": False}}
-               | ({"reasoning": {"effort": "none"}} if role == "strongest" else {}),
+               | ({} if did in THINKS else {"reasoning": {"effort": "none"}}),
                "price": {"input_per_mtok": i, "output_per_mtok": o, "source": "demo",
                          "as_of": date.today().isoformat()}}
-        picks.append({"role": role, "model": model, "name": name, "host": host,
-                      "precision": prec, "context": ctx, "input_per_mtok": i,
+        picks.append({"model": model, "name": name, "host": host,
+                      "precision": "fp8", "context": ctx, "input_per_mtok": i,
                       "output_per_mtok": o, "monthly_cost": month,
                       "monthly_savings": cur_month - month if cur_month and month else None,
-                      "hypothesis": why, "reasons": [], "risks": risks, "evidence": [],
+                      "why": why, "proven": False, "risks": risks,
                       "deployment": dep})
-    return {"current": {"model": inc.model, "cost_per_call": cur_call, "monthly_cost": cur_month},
+    from observatory.web.workspace import tryout_tests  # it imports this module
+    return {"tryout": tryout_tests(p, workload_id),
+            "current": {"model": inc.model, "cost_per_call": cur_call, "monthly_cost": cur_month},
             "eligible": 42, "excluded": {"context": 7, "format": 5, "price": 3},
             "picks": picks, "shortfall": [], "warnings": [],
-            "considered": {"models": 57, "fit": 42, "picked": 3, "runners_up": [
-                "Gemma 3 27B", "GLM 4.6 Air", "Mistral Small 3.2", "Phi-5", "Qwen3 32B"],
+            "considered": {"models": 57, "fit": 42, "picked": 8, "tested": [],
+                "runners_up": ["Gemma 3 27B", "GLM 4.6 Air", "Mistral Small 3.2", "Phi-5",
+                               "Qwen3 32B"],
                 "out": [
                     {"rule": "context", "label": "too small for your inputs", "count": 7,
                      "examples": ["Gemma 3 4B", "Llama 3.2 3B", "Phi-4 mini"]},
@@ -245,21 +256,28 @@ def incumbent(current: dict) -> dict:
 # 3. answers ----------------------------------------------------------------------------------
 
 # share of answers that are right, wrong, right-but-badly-formatted, cut off, missing
-MIX = {"current": (0.86, 0.09, 0.0, 0.05, 0.0), "strongest": (0.78, 0.12, 0.04, 0.06, 0.0),
-       "best_value": (0.62, 0.2, 0.08, 0.1, 0.0), "cheapest": (0.42, 0.33, 0.1, 0.07, 0.08)}
-SPEED_MS = {"current": (2200, 5200), "strongest": (1200, 3200), "best_value": (900, 2600),
-            "cheapest": (400, 1400)}
-THINKS = {"current", "best_value"}  # the strongest pick is told not to; the cheapest cannot
+MIX = {"current": (0.86, 0.09, 0.0, 0.05, 0.0),
+       "deepseek-v4-1-flash": (0.9, 0.06, 0.02, 0.02, 0.0),
+       "glm-5-3-flash": (0.82, 0.12, 0.03, 0.03, 0.0), "kimi-k2-7": (0.88, 0.07, 0.02, 0.03, 0.0),
+       "inkling-2-small": (0.8, 0.12, 0.04, 0.04, 0.0),
+       "gpt-oss-120b": (0.74, 0.16, 0.06, 0.04, 0.0),
+       "gemma-4-26b": (0.6, 0.25, 0.1, 0.05, 0.0), "qwen4-35b-a3b": (0.62, 0.2, 0.08, 0.1, 0.0),
+       "llama-3-1-8b": (0.42, 0.33, 0.1, 0.07, 0.08)}
+SPEED_MS = {"current": (2200, 5200), "deepseek-v4-1-flash": (1200, 3200),
+            "kimi-k2-7": (1800, 4600),
+            "inkling-2-small": (500, 1200), "llama-3-1-8b": (400, 1400)}
+USUAL_MS = (900, 2600)
+THINKS = {"current", "glm-5-3-flash"}  # the others are told not to
+CAREFUL = {"current", "gpt-oss-120b"}  # always right on the tests that matter most
 
 
 def write_scripts(obs: Path, workload_id: str | None = None) -> None:
     """An offline script per deployment, answering every current test in its fixed mix. Answers
     are keyed by test name, which calls can share, so a run asks only for its own call's."""
     p = load_project(obs)
-    roles = {d: r for r, d, *_ in PICKS}
     (obs / "offline").mkdir(exist_ok=True)
     for d in p.deployments:
-        role = "current" if d.role == "incumbent" else roles.get(d.id, "best_value")
+        role = "current" if d.role == "incumbent" else d.id
         responses = {}
         for w in p.workloads if workload_id is None else [p.workload(workload_id)]:
             for c in p.cases.get(w.id).cases if p.cases.get(w.id) else []:
@@ -308,10 +326,10 @@ def _answer(d: Deployment, role: str, case: Any, as_json: bool,
                 if e.type in ("contains", "field_equals")), "REF-0000")
     field = next((e.field for e in case.expect if e.type == "field_equals"), "answer")
     roll = _h(d.id, case.id)
-    right, wrong, fmt, cut, _ = MIX[role]
-    if role == "current" and case.critical:
-        roll = 0.0  # the baseline handles the cases that matter
-    lo, hi = SPEED_MS[role]
+    right, wrong, fmt, cut, _ = MIX.get(role, MIX["gemma-4-26b"])
+    if role in CAREFUL and case.critical:
+        roll = 0.0
+    lo, hi = SPEED_MS.get(role, USUAL_MS)
     ms = lo + (hi - lo) * _h("t", d.id, case.id)
     out = {"input_tokens": TOKENS_IN + int(400 * _h("i", case.id)),
            "output_tokens": 80 + int(400 * _h("o", d.id, case.id)),

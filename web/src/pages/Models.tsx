@@ -1,13 +1,7 @@
 import { useEffect, useState } from "react";
-import { api, q, type Candidates, type Pick, share, usd } from "../api";
+import { api, FINALISTS, q, type Candidates, type Pick, share, usd } from "../api";
 import Method from "../Method";
 import { Bar, Icon, Logo, maker, Spinner } from "../ui";
-
-const ROLE: Record<string, { label: string; icon: string; means: string }> = {
-  strongest: { label: "Strongest", icon: "target", means: "Closest to your current model" },
-  best_value: { label: "Best value", icon: "scale", means: "Best balance of quality and price" },
-  cheapest: { label: "Cheapest", icon: "coin", means: "The lowest price that still fits" },
-};
 
 type Note = { tone: "good" | "warn" | "info"; label: string; tip: string };
 
@@ -30,6 +24,7 @@ function plain(p: Pick): Note[] {
   return notes;
 }
 
+const WORDS = ["None", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"];
 
 export default function Models({ root, workload, onUsed }: { root: string; workload: string; onUsed: () => void }) {
   const [method, setMethod] = useState(false);
@@ -55,6 +50,7 @@ export default function Models({ root, workload, onUsed }: { root: string; workl
 
   const chosen = data?.picks.filter((p) => on[p.model]).length ?? 0;
   const now = data?.current.monthly_cost ?? null;
+  const tryout = !!data && data.tryout.length > 0 && chosen > FINALISTS;
 
   return (
     <>
@@ -65,7 +61,9 @@ export default function Models({ root, workload, onUsed }: { root: string; workl
       <div className="content">
         <section className="intro"><div className="stack">
           <h1>Open models to try</h1>
-          <p className="lede">On paper, each of these can do the job for less. The run shows whether it really can.</p>
+          <p className="lede">{!data || !chosen ? "Small and large ones, all cheaper than your model today."
+            : tryout ? `${WORDS[chosen] ?? chosen} take a quick tryout: your ${data.tryout.length} most telling tests. The best ${FINALISTS} go on to the rest.`
+              : chosen === 1 ? "It takes every test, next to your model." : `All ${WORDS[chosen].toLowerCase()} take every test, next to your model.`}</p>
         </div></section>
         {error && <p className="problem" role="alert">{error}</p>}
         {busy && !data && <p className="row muted"><Spinner />Checking today's open models</p>}
@@ -73,11 +71,13 @@ export default function Models({ root, workload, onUsed }: { root: string; workl
         {data && (
           <>
             {data.history && <p className="small muted row" style={{ gap: 8, flexWrap: "nowrap" }}><Icon name="info" size={14} />Your last results for this call aren't used here, because {data.history}.</p>}
-            {data.considered && <Considered c={data.considered} onMethod={() => setMethod(true)} />}
+            {data.considered && <Considered c={data.considered} chosen={chosen} tryout={tryout} onMethod={() => setMethod(true)} />}
             <Method open={method} onClose={() => setMethod(false)} considered={data.considered} />
-            <div className="grid3">
-              {data.picks.map((p) => <ModelCard key={p.model} p={p} now={now} on={!!on[p.model]} onToggle={(v) => setOn({ ...on, [p.model]: v })} />)}
-            </div>
+            {data.picks.length > 0 && (
+              <section className="panel">
+                {data.picks.map((p) => <ModelRow key={p.model} p={p} now={now} on={!!on[p.model]} onToggle={(v) => setOn({ ...on, [p.model]: v })} />)}
+              </section>
+            )}
             {data.shortfall.length > 0 && <p className="small muted row" style={{ gap: 8, flexWrap: "nowrap" }}><Icon name="info" size={14} />{data.shortfall.join(" ")}</p>}
           </>
         )}
@@ -86,7 +86,7 @@ export default function Models({ root, workload, onUsed }: { root: string; workl
   );
 }
 
-function Considered({ c, onMethod }: { c: NonNullable<Candidates["considered"]>; onMethod: () => void }) {
+function Considered({ c, chosen, tryout, onMethod }: { c: NonNullable<Candidates["considered"]>; chosen: number; tryout: boolean; onMethod: () => void }) {
   const [open, setOpen] = useState(false);
   const out = c.models - c.fit;
   return (
@@ -97,7 +97,8 @@ function Considered({ c, onMethod }: { c: NonNullable<Candidates["considered"]>;
           <Icon name="chev" size={14} />
           <span className="fun-step"><b className="num">{c.fit}</b><span>fit this job</span></span>
           <Icon name="chev" size={14} />
-          <span className="fun-step on"><b className="num">{c.picked}</b><span>picked to test</span></span>
+          <span className="fun-step on"><b className="num">{chosen}</b><span>{tryout ? "try out" : "to test"}</span></span>
+          {tryout && <><Icon name="chev" size={14} /><span className="fun-step on"><b className="num">{FINALISTS}</b><span>in the final</span></span></>}
         </div>
         <span className="row" style={{ gap: 4 }}>
           <button className="btn quiet" onClick={() => setOpen((o) => !o)} aria-expanded={open}>{open ? "Hide" : "Which ones"}</button>
@@ -105,16 +106,18 @@ function Considered({ c, onMethod }: { c: NonNullable<Candidates["considered"]>;
         </span>
       </div>
       <div className="fun-bar" aria-hidden="true">
-        <span className="out" style={{ flex: out }} /><span className="fit" style={{ flex: c.fit - c.picked }} /><span className="pick" style={{ flex: Math.max(c.picked, 1) }} />
+        <span className="out" style={{ flex: out }} /><span className="fit" style={{ flex: Math.max(c.fit - chosen, 0) }} /><span className="pick" style={{ flex: Math.max(chosen, 1) }} />
       </div>
-      {c.out.length > 0 && (
+      {c.out.length + c.tested.length > 0 && (
         <div className="fun-out small">
           <span className="muted">Ruled out:</span>
+          {c.tested.length > 0 && <span className="badge accent" title={c.tested.map((t) => t.name).join(", ")}><b className="num">{c.tested.length}</b>by your own tests</span>}
           {c.out.map((g) => <span key={g.rule} className="badge outline" title={g.examples.join(", ")}><b className="num">{g.count}</b>{g.label}</span>)}
         </div>
       )}
       {open && (
         <div className="fun-more fade small">
+          {c.tested.map((t) => <div key={t.name}><span className="muted">Ruled out by your tests:</span> {t.name} {t.why}</div>)}
           {c.out.map((g) => <div key={g.rule}><span className="muted">{g.label[0].toUpperCase() + g.label.slice(1)}:</span> {g.examples.join(", ")}{g.count > g.examples.length ? ` and ${g.count - g.examples.length} more` : ""}</div>)}
           {c.runners_up.length > 0 && <div><span className="muted">Also fit, not picked:</span> {c.runners_up.join(", ")}</div>}
         </div>
@@ -123,61 +126,42 @@ function Considered({ c, onMethod }: { c: NonNullable<Candidates["considered"]>;
   );
 }
 
-function ModelCard({ p, now, on, onToggle }: { p: Pick; now: number | null; on: boolean; onToggle: (v: boolean) => void }) {
+/** One model: whether it takes part, who runs it, why it's here and what it costs. The rest is one click away. */
+function ModelRow({ p, now, on, onToggle }: { p: Pick; now: number | null; on: boolean; onToggle: (v: boolean) => void }) {
   const [more, setMore] = useState(false);
-  const role = ROLE[p.role] ?? { label: p.role, icon: "spark", means: "" };
   const change = now && p.monthly_cost != null ? p.monthly_cost / now - 1 : null;
   const notes = plain(p);
+  const heads = notes.find((n) => n.tone === "warn");
   return (
-    <section className={`panel mcard ${on ? "" : "off"}`}>
-      <div className="mc-top">
-        <b className="mc-role"><Icon name={role.icon} size={15} />{role.label}</b>
-        <span className="small muted">{role.means}</span>
+    <div className={`fd ${on ? "" : "off"}`}>
+      <div className="fd-row">
+        <label className="switch on-accent"><input type="checkbox" checked={on} onChange={(e) => onToggle(e.target.checked)} aria-label={`Include ${p.name}`} /><span className="track" aria-hidden="true" /></label>
+        <span className="fd-name"><Logo name={maker(p.model)} size={28} /><span><b>{p.name}</b><span>by {maker(p.model)}, on {p.host}</span></span></span>
+        <span className="fd-why">{p.proven ? <b className="is-accent">{p.why}</b> : p.why}{heads && <span>{heads.label}</span>}</span>
+        <span className="fd-cost"><b className="num">{p.monthly_cost != null ? usd(p.monthly_cost) : `$${p.output_per_mtok.toFixed(2)}`}</b>
+          <span>{p.monthly_cost == null ? "per M tokens out" : change != null ? <>a month, {share(change)} {change <= 0 ? "less" : "more"}</> : "a month"}</span></span>
+        <button className="fd-more" onClick={() => setMore((m) => !m)} aria-expanded={more} aria-label={`Details of ${p.name}`}><Icon name="chev" size={16} /></button>
       </div>
-      <div className="mc-body">
-        <div>
-          <h2 className="mc-name">{p.name}</h2>
-          <span className="mc-who small muted"><span className="row" style={{ gap: 6 }}><Logo name={maker(p.model)} size={16} />by {maker(p.model)}</span>
-            <span className="row" style={{ gap: 6 }}><Logo name={p.host} size={16} />hosted by {p.host}</span></span>
-        </div>
-        <div className="mc-price">
-          <span className="row" style={{ alignItems: "baseline", gap: 6 }}><span className="num big">{usd(p.monthly_cost)}</span><span className="muted">a month</span></span>
-          {change != null && (
-            <>
-              <div className="vs" aria-hidden="true"><span style={{ width: `${Math.min(100, Math.max(1.5, 100 + change * 100))}%` }} /></div>
-              <span className="small"><b className={change <= 0 ? "is-good" : "is-bad"}>{share(change)} {change <= 0 ? "less" : "more"}</b> <span className="muted">than you pay now</span></span>
-            </>
+      {more && (
+        <div className="fd-body fade">
+          {notes.length > 0 && (
+            <ul className="notes" aria-label="Good to know">
+              {notes.map((n) => (
+                <li key={n.label} className={n.tone}>
+                  <Icon name={n.tone === "good" ? "check" : n.tone === "warn" ? "warn" : "info"} size={14} />
+                  <span><b>{n.label}</b><span className="muted"> · {n.tip}</span></span>
+                </li>
+              ))}
+            </ul>
           )}
-        </div>
-        {notes.length > 0 && (
-          <ul className="notes" aria-label="Good to know">
-            {notes.map((n) => (
-              <li key={n.label} className={n.tone}>
-                <Icon name={n.tone === "good" ? "check" : n.tone === "warn" ? "warn" : "info"} size={14} />
-                <span><b>{n.label}</b><span className="muted"> · {n.tip}</span></span>
-              </li>
-            ))}
-          </ul>
-        )}
-        {more && (
-          <dl className="dl fade">
+          <dl className="dl">
             <dt>Model id</dt><dd className="mono">{p.model}</dd>
             <dt>Per M tokens</dt><dd className="mono">${p.input_per_mtok.toFixed(2)} in · ${p.output_per_mtok.toFixed(2)} out</dd>
             {p.context ? <><dt>Context</dt><dd className="mono">{p.context.toLocaleString()} tokens</dd></> : null}
             {p.precision && <><dt>Precision</dt><dd className="mono">{p.precision}</dd></>}
-            <dt>Why picked</dt><dd>{p.hypothesis}</dd>
-            {p.risks.length > 0 && <><dt>Raw notes</dt><dd>{p.risks.join("; ")}</dd></>}
           </dl>
-        )}
-      </div>
-      <div className="pf">
-        <label className="switch on-accent">
-          <input type="checkbox" checked={on} onChange={(e) => onToggle(e.target.checked)} />
-          <span className="track" aria-hidden="true" /><span>Include in the test</span>
-        </label>
-        <button className="btn quiet" onClick={() => setMore((m) => !m)} aria-expanded={more}>{more ? "Less" : "Details"}</button>
-      </div>
-    </section>
+        </div>
+      )}
+    </div>
   );
 }
-

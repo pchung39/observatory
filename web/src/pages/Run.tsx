@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { api, q, type Estimate, type RunStatus, secs, usd } from "../api";
+import { api, FINALISTS, q, type Estimate, type RunStatus, secs, usd } from "../api";
 import { Bar, Icon, Logo, Mark, OUTCOME, Spinner, Strip } from "../ui";
 
-type Plan = Estimate & { plan?: { deployments: { id: string; name?: string | null }[]; case_ids: string[] } };
+type Plan = Estimate & { plan?: { deployments: { id: string; name?: string | null }[]; case_ids: string[]; tryout: string[] } };
 
 const clock = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`; };
 
@@ -41,6 +41,12 @@ export default function Run({ root, workload, onDone }: { root: string; workload
 
   const deps = est?.plan?.deployments.map((d) => d.id) ?? Object.keys(status?.names ?? {});
   const tests = est?.plan?.case_ids ?? [];
+  const tryout = est?.plan?.tryout ?? [];
+  const rest = tests.length - tryout.length;
+  const decided = status?.finalists ?? null; // who went on, best first; null until the tryout is over
+  const on = tryout.length && decided ? deps.filter((d) => !status?.out[d]).sort((x, y) => decided.indexOf(x) - decided.indexOf(y)) : deps;
+  const gone = decided ? deps.filter((d) => status?.out[d]) : [];
+  const over = !!est && est.ceiling_usd > budget;
   const planned = status?.planned ?? est?.requests ?? 0;
   const pct = planned ? Math.round(((status?.finished ?? 0) / planned) * 100) : 0;
   const elapsed = started ? now - started : 0;
@@ -61,17 +67,26 @@ export default function Run({ root, workload, onDone }: { root: string; workload
       </Bar>
       <div className="content">
         <section className="intro"><div className="stack">
-          <h1>{!status ? "Ready to run" : status.done ? "All answers are in" : "Running your tests"}</h1>
-          <p className="lede">{!status ? "Every model takes every test. Fixed rules grade each answer as it arrives."
-            : status.done ? "Every answer is graded and saved, failed calls included." : "Every model is taking the same tests. Failed calls are kept and shown."}</p>
+          <h1>{!status ? "Ready to run" : status.done ? "All answers are in" : !tryout.length ? "Running your tests" : decided ? "The final" : "The tryout"}</h1>
+          <p className="lede">{!status ? (tryout.length ? "A quick tryout, then a final. Fixed rules grade each answer as it arrives." : "Every model takes every test. Fixed rules grade each answer as it arrives.")
+            : status.done ? (decided?.length === 0 ? "No open model got through the tryout, so the run stopped there." : "Every answer is graded and saved, failed calls included.")
+              : !tryout.length ? "Every model is taking the same tests. Failed calls are kept and shown."
+                : decided ? `The best ${decided.length === 1 ? "one takes" : `${decided.length} take`} the other ${rest} tests, next to your model.`
+                  : `Every model takes the same ${tryout.length} tests. The best ${FINALISTS} go on.`}</p>
         </div></section>
         {error && <p className="problem" role="alert">{error}</p>}
 
         {est && !status && (
           <section className="panel">
-            <div className="ph"><div className="stack"><h2>What it will cost</h2><p>{est.destinations.every((d) => d.startsWith("offline")) ? "Demo mode: nothing is sent." : `Sent to ${est.destinations.join(", ")}.`}</p></div></div>
+            <div className="ph"><div className="stack"><h2>What it will cost</h2><p>{est.destinations.every((d) => d.startsWith("offline")) ? "Demo mode: nothing is sent." : `Your tests go to ${est.destinations.join(", ")}${est.hosts.length ? `, which passes them to ${est.hosts.join(", ")}` : ""}.`}</p></div></div>
+            {tryout.length > 0 && (
+              <ol className="legs">
+                <li><b>Tryout</b><span>All {deps.length} models take your {tryout.length} most telling tests: {tryout.map((t, i) => <span key={t}>{i > 0 && ", "}<code>{t}</code></span>)}.</span></li>
+                <li><b>Final</b><span>The best {FINALISTS} and your model take the other {rest}. A model that misses a critical test yours got right goes out.</span></li>
+              </ol>
+            )}
             <div className="stats">
-              <div className="stat"><span className="k">Requests</span><span className="v">{est.requests}</span><span className="d">{tests.length} tests × {deps.length} models</span></div>
+              <div className="stat"><span className="k">Requests</span><span className="v">{est.requests}</span><span className="d">{tryout.length ? `at most: ${deps.length} × ${tryout.length}, then ${FINALISTS + 1} × ${rest}` : `${tests.length} tests × ${deps.length} models`}</span></div>
               <div className="stat"><span className="k">Typical cost</span><span className="v">{usd(est.typical_usd, 2)}</span><span className="d">for answers of a usual length</span></div>
               <div className="stat"><span className="k">At most</span><span className="v">{usd(est.ceiling_usd, 2)}</span><span className="d">if every answer is as long as allowed</span></div>
             </div>
@@ -79,7 +94,8 @@ export default function Run({ root, workload, onDone }: { root: string; workload
               <label className="row small" style={{ gap: 10 }}>Don't start if it could cost more than
                 <span className="row" style={{ gap: 4 }}>$<input className="field num" type="number" min={0.01} step={0.5} value={budget}
                   onChange={(e) => setBudget(Number(e.target.value))} style={{ width: 96 }} /></span></label>
-              <button className="btn accent" onClick={start}>Run {est.requests} requests<Icon name="arrow" /></button>
+              <span className="row">{over && <span className="small is-bad">It could cost up to {usd(est.ceiling_usd, 2)}</span>}
+                <button className="btn accent" onClick={start} disabled={over}>{tryout.length ? "Start the tryout" : `Run ${est.requests} requests`}<Icon name="arrow" /></button></span>
             </div>
           </section>
         )}
@@ -97,19 +113,32 @@ export default function Run({ root, workload, onDone }: { root: string; workload
               </div>
               <div className="watch-bar" role="progressbar" aria-label="Answers in" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}><span style={{ width: `${pct}%` }} /></div>
               <ul className="watch-models">
-                {deps.map((d) => {
+                {on.map((d) => {
                   const s = status.stats[d], name = status.names[d] ?? d;
                   const note = [d === "current" ? "Your model now" : "Open model", s?.cutoff ? `${s.cutoff} cut off` : null, s?.errors ? `${s.errors} no answer` : null].filter(Boolean).join(" · ");
                   return (
                     <li key={d}>
                       <span className="wm-name"><Logo name={name} size={28} /><span><b>{name}</b><span>{note}</span></span></span>
-                      <Strip kinds={ids.map((t) => status.cells[d]?.[t])} names={ids} live={!status.done} />
+                      <Strip kinds={(tryout.length && !decided?.length ? tryout : ids).map((t) => status.cells[d]?.[t])} names={ids} of={ids.length} live={!status.done} />
                       <span className="wm-score"><b>{s?.passed ?? 0}</b> of {s?.answered ?? 0} right</span>
                       <span className="wm-meta">{secs(s?.median_ms)}<br />{usd(s?.cost ?? 0, 3)}</span>
                     </li>
                   );
                 })}
               </ul>
+              {gone.length > 0 && (
+                <div className="watch-out fade">
+                  <h2>Out in the tryout</h2>
+                  <ul>
+                    {gone.map((d) => (
+                      <li key={d}>
+                        <span className="wm-name"><Logo name={status.names[d] ?? d} size={20} /><b>{status.names[d] ?? d}</b></span>
+                        <span className="wo-why"><Strip kinds={tryout.map((t) => status.cells[d]?.[t])} names={tryout} of={ids.length} /><span>{status.out[d]}</span></span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <div className="strip-key">{kinds.map((k) => <span key={k}><i className={k} />{OUTCOME[k]}</span>)}</div>
             </section>
             {cur && cur.answered >= 4 && cur.passed * 2 < cur.answered && (

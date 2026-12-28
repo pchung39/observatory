@@ -60,7 +60,8 @@ def test_the_whole_flow_runs_in_demo_mode_without_the_network(repo: Path, offlin
     assert ws.keys() == {k: True for k in ws.KEY_ENVS}
 
     picks = ws.candidates(repo, call)["picks"]
-    assert [p["role"] for p in picks] == ["strongest", "best_value", "cheapest"]
+    assert len(picks) == 8 and all(p["why"] for p in picks)
+    assert [p["monthly_cost"] for p in picks] == sorted(p["monthly_cost"] for p in picks)
     ws.use_models(repo, [p["deployment"] for p in picks])
 
     obs = repo / ".observatory-demo"
@@ -68,14 +69,16 @@ def test_the_whole_flow_runs_in_demo_mode_without_the_network(repo: Path, offlin
     p = load_project(obs)
     assert {d.provider for d in p.deployments} == {"offline"}
 
-    assert ws.estimate(repo, call, 1.0)["requests"] == 15 * 4
+    assert ws.estimate(repo, call, 1.0)["requests"] == 9 * 3 + 4 * 12
     rid = ws.start_run(repo, call, 1.0)
     for _ in range(400):
         if ws.run_status(repo, rid)["done"]:
             break
         time.sleep(0.02)
     status = ws.run_status(repo, rid)
-    assert status["done"] and status["error"] is None and status["finished"] == 60
+    assert status["done"] and status["error"] is None
+    assert status["finished"] == status["planned"] and len(status["finalists"]) == 3
+    assert len(status["out"]) == 5
 
     a = assess(load_project(obs), rid)
     kinds = {c["kind"] for row in a["grid"].values() for c in row.values()}
@@ -108,7 +111,7 @@ def test_demo_picks_say_which_models_were_considered(repo: Path, offline: None) 
     frontier = ws.frontier_models()
     ws.save_tests(repo, call, ws.draft_tests(repo, call), frontier[0], 1000)
     c = ws.candidates(repo, call)["considered"]
-    assert c["models"] > c["fit"] > c["picked"] == 3 and c["out"]
+    assert c["models"] > c["fit"] > c["picked"] == 8 and c["out"]
 
 
 def test_demo_picks_carry_the_settings_a_real_switch_needs(repo: Path, offline: None) -> None:
@@ -158,6 +161,6 @@ def test_the_demo_shows_models_that_think_and_one_told_not_to(repo: Path, offlin
     while not ws.run_status(repo, rid)["done"]:
         time.sleep(0.02)
     models = {m["id"]: m for m in assess(load_project(ws.obs_dir(repo)), rid)["models"]}
-    assert [m["thinking"] for m in models.values()] == ["on", "off", "on", None]
+    assert [m["thinking"] for m in models.values()] == ["on", "off", "off", "on"]
     assert models["current"]["time"]["thinking_ms"] > 0
     assert models["deepseek-v4-1-flash"]["time"]["thinking_ms"] == 0

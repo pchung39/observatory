@@ -8,8 +8,8 @@ type Props = { demo: boolean; scan: Scan | null; onScan: (s: Scan) => void; onCh
 const HOW = [
   ["Find", "Every AI call in your code, read without running it."],
   ["Test", "Ten tests for the call you choose. You approve them."],
-  ["Pick", "Three cheaper open models that fit the job."],
-  ["Run", "The same tests on your model and all three."],
+  ["Pick", "Up to eight cheaper open models, big and small."],
+  ["Run", "A quick tryout, then the best three take every test."],
   ["Decide", "What you can switch, and what should stay."],
 ];
 
