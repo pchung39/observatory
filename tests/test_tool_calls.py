@@ -232,3 +232,94 @@ def test_tools_count_toward_the_cost_and_the_context(tmp_path: Path) -> None:
     armed = ChatRequest(model="m", messages=bare.messages, tools=TOOLS)
     assert estimate(armed, d).input_tokens_ceiling > estimate(bare, d).input_tokens_ceiling + 300
     assert estimate(armed, d).typical_usd > estimate(bare, d).typical_usd
+
+
+# --- graded by fixed rules ----------------------------------------------------------------------
+
+def _grade(expect: list[dict], calls: list[tuple[str, object]] | None, text: str = "") -> "object":
+    from observatory.contracts import Trial
+    from observatory.grading import grade
+    made = None if calls is None else [
+        {"name": n, "arguments": a if isinstance(a, str) else json.dumps(a)} for n, a in calls]
+    return grade(_case(*expect), Trial(run_id="r", case_id="c", deployment_id="d", status="ok",
+                                       output_text=text, tool_calls=made), tools=TOOLS)
+
+
+MUST = {"type": "tool_call", "name": "issue_refund",
+        "arguments": {"order_id": "A-1002", "amount": 129}}
+NEVER = {"type": "no_tool_call", "name": "issue_refund"}
+NONE = {"type": "no_tool_call"}
+RIGHT = {"order_id": "A-1002", "amount": 129.0, "reason": "It arrived broken."}
+
+
+@pytest.mark.parametrize(("expect", "calls", "text"), [
+    ([MUST], [("issue_refund", RIGHT)], ""),  # the reason is not checked, and 129.0 is 129
+    ([MUST], [("get_order", {"order_id": "A-1002"}), ("issue_refund", RIGHT)], "On it."),
+    ([{"type": "tool_call", "name": "get_order"}], [("get_order", {"order_id": "any"})], ""),
+    ([NEVER], [("get_order", {"order_id": "A-2040"})], ""),
+    ([NEVER], [], "This one needs approval."),
+    ([NONE, {"type": "contains", "value": "Which"}], [], "Which order?"),
+])
+def test_right_calls_pass(expect: list[dict], calls: list, text: str) -> None:
+    g = _grade(expect, calls, text)
+    assert g.outcome == "pass", g.detail
+
+
+@pytest.mark.parametrize(("expect", "calls", "text", "said"), [
+    ([MUST], [("issue_refund", RIGHT | {"amount": 1290})], "", "amount was 1290, expected 129"),
+    ([MUST], [("issue_refund", RIGHT | {"amount": True})], "", "do not fit issue_refund"),
+    ([MUST], [("get_order", {"order_id": "A-1002"})], "", "called get_order, not issue_refund"),
+    ([MUST], [], "Done!", "did not call issue_refund"),
+    ([MUST], [], '<tool_call>{"name": "issue_refund"}', "wrote about issue_refund"),
+    ([NEVER], [("issue_refund", RIGHT)], "", "called issue_refund, which it must not"),
+    ([NONE], [("get_order", {"order_id": "A-1"})], "Looking.", "called get_order"),
+    # always wrong, whatever the test asks for
+    ([NEVER], [("cancel_order", {})], "", "cancel_order, which is not one of your tools"),
+    ([NEVER], [("get_order", '{"order_id": ')], "", "not valid JSON"),
+    ([NEVER], [("get_order", {"id": "A-1"})], "", "do not fit get_order"),
+    ([NEVER], [("get_order", "")], "", "do not fit get_order"),
+])
+def test_wrong_calls_fail_and_say_why(expect: list[dict], calls: list, text: str,
+                                      said: str) -> None:
+    g = _grade(expect, calls, text)
+    assert g.outcome == "fail" and said in g.detail, g.detail
+
+
+def test_the_first_call_that_matches_is_enough() -> None:
+    other = {"order_id": "A-9", "amount": 1}
+    assert _grade([MUST], [("issue_refund", other), ("issue_refund", RIGHT)]).outcome == "pass"
+
+
+def test_calls_that_were_not_recorded_are_never_marked_right() -> None:
+    assert _grade([NONE], None).outcome == "fail"
+
+
+def test_a_tool_with_no_inputs_takes_an_empty_call() -> None:
+    from observatory.contracts import Trial
+    from observatory.grading import grade
+    ping = [{"type": "function", "function": {"name": "ping"}}]
+    t = Trial(run_id="r", case_id="c", deployment_id="d", status="ok", output_text="",
+              tool_calls=[{"name": "ping", "arguments": ""}])
+    assert grade(_case({"type": "tool_call", "name": "ping"}), t, tools=ping).outcome == "pass"
+
+
+def test_a_failed_call_is_explained_in_the_report(tmp_path: Path) -> None:
+    from observatory.contracts import load_project
+    from observatory.runner.store import Store
+    from observatory.web.assess import assess
+    _replay(tmp_path, {"text": "", "tool_calls": [
+        {"name": "cancel_order", "arguments": "{}"}]}, expect=NEVER)
+    obs = tmp_path / ".observatory"
+    store = Store(obs / "runs" / "observatory.db")
+    run = store.list_runs()[-1].id
+    store.close()
+    cell = assess(load_project(obs), run)["grid"]["now"]["c"]
+    assert cell["kind"] == "wrong" and "not one of your tools" in cell["detail"]
+    assert cell["calls"] == [{"name": "cancel_order", "arguments": "{}"}]
+
+
+@pytest.mark.parametrize("schema", [{"type": "objekt"}, {"$ref": "https://x.test/schema.json"}])
+def test_inputs_no_grader_could_check_are_refused_when_copied(schema: dict) -> None:
+    from observatory.contracts.tools import UnknownTool, shared_tool
+    with pytest.raises(UnknownTool, match="ping"):
+        shared_tool({"name": "ping", "input_schema": schema})

@@ -148,7 +148,8 @@ def _load(project: Project, run_id: str) -> RunView:
         store.close()
     project = as_run(project, run)
     cases = {c.id: c for c in project.cases[run.workload_id].cases}
-    parsing = project.workload(run.workload_id).parsing
+    workload = project.workload(run.workload_id)
+    parsing, tools = workload.parsing, workload.request.tools
     by_dep: dict[str, list[Trial]] = {d: [] for d in run.deployment_ids}
     uncertain = 0
     for t in latest_attempts(trials).values():  # grade only each key's latest attempt
@@ -160,7 +161,8 @@ def _load(project: Project, run_id: str) -> RunView:
     for d, ts in by_dep.items():
         per_case: dict[str, list[tuple[Trial, Grade]]] = {}
         for t in sorted(ts, key=lambda t: t.repetition):
-            per_case.setdefault(t.case_id, []).append((t, grade(cases[t.case_id], t, parsing)))
+            per_case.setdefault(t.case_id, []).append(
+                (t, grade(cases[t.case_id], t, parsing, tools)))
         results[d] = {cid: _case_result(per_case[cid]) for cid in run.case_ids
                       if cid in per_case}
     return RunView(project, run_id, run.workload_id, cases, by_dep, results, uncertain,
@@ -227,7 +229,7 @@ def _fail_line(case: Case, r: CaseResult) -> str:
         tries = f" ({trial.attempt} attempts)" if trial.attempt > 1 else ""
         return f"{case.id}: {g.detail}{tries}{note}"
     failed = next(x for x in g.checks if x.status in ("fail", "unknown"))
-    check = case.expect[failed.index]
+    check = case.expect[failed.index] if failed.index >= 0 else None
     if isinstance(check, FieldEquals) and isinstance(g.answer, dict):
         got = g.answer.get(check.field)
         return f"{case.id}: answered {_v(got)}, expected {_v(check.value)}{note}"

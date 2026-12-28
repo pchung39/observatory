@@ -5,7 +5,11 @@ parameters}}. A provider's adapter turns it back into its own. Anything a host r
 as web search, is refused: no other host has it, so a comparison would not be fair.
 """
 
+import json
+import re
 from typing import Any
+
+from jsonschema import Draft202012Validator, SchemaError
 
 NO_INPUTS = {"type": "object", "properties": {}}
 IGNORED = {"cache_control"}  # changes the bill, never the answer
@@ -35,6 +39,12 @@ def shared_tool(raw: Any) -> dict[str, Any]:
     if fn.get("description"):
         out["description"] = fn["description"]
     out["parameters"] = fn.get(schema) or NO_INPUTS
+    try:
+        Draft202012Validator.check_schema(out["parameters"])
+    except SchemaError as e:
+        raise UnknownTool(f"the tool `{fn['name']}`: its inputs are not a valid schema") from e
+    if re.search(r'"\$ref": "(?!#)', json.dumps(out["parameters"])):
+        raise UnknownTool(f"the tool `{fn['name']}`: its inputs are described in another file")
     if fn.get("strict") is not None:
         out["strict"] = fn["strict"]
     return {"type": "function", "function": out}

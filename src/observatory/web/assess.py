@@ -38,6 +38,7 @@ def grade_grid(view: RunView) -> dict[str, dict[str, dict]]:
             detail = (f"{cid}: ran out of room{f' after {n} tokens' if n else ''} "
                       "before finishing its answer")
         return {"kind": kind, "answer": r.trial.output_text,
+                "calls": [c.model_dump() for c in r.trial.tool_calls or []],
                 "detail": "passed" if kind == "pass" else detail or _fail_line(view.cases[cid], r),
                 "ms": r.trial.total_ms, "cost": r.trial.cost_usd}
 
