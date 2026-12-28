@@ -632,7 +632,8 @@ def candidates(root: Path, workload_id: str, refresh: bool = False) -> dict:
     return {"current": {"model": prof.incumbent_model, "cost_per_call":
                         prof.incumbent_cost_per_call, "monthly_cost": prof.monthly_cost},
             "eligible": len(elig.eligible), "excluded": elig.by_rule(), "picks": picks,
-            "shortfall": sel.shortfall, "warnings": warnings + staleness(cat, now),
+            "history": prof.history, "shortfall": sel.shortfall,
+            "warnings": warnings + staleness(cat, now),
             "considered": considered(
                 elig.excluded, [c.model.id for c in elig.eligible],
                 [pk.model.id for pk in sel.picks],

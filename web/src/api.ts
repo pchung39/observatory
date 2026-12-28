@@ -58,7 +58,7 @@ export type Pick = {
 };
 export type Candidates = {
   current: { model: string; cost_per_call: number | null; monthly_cost: number | null };
-  eligible: number; excluded: Record<string, number>; picks: Pick[]; shortfall: string[]; warnings: string[];
+  eligible: number; excluded: Record<string, number>; picks: Pick[]; shortfall: string[]; warnings: string[]; history?: string | null;
   considered?: { models: number; fit: number; picked: number; runners_up: string[]; out: { rule: string; label: string; count: number; examples: string[] }[] };
 };
 

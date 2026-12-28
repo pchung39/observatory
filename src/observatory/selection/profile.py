@@ -9,10 +9,11 @@ import statistics
 from collections import Counter
 from dataclasses import dataclass, field
 
-from observatory.contracts import JsonSchemaCheck, Project
+from observatory.contracts import JsonSchemaCheck, Project, Run
 from observatory.report.terminal import build, cell_kind
 from observatory.runner.render import messages_for
 from observatory.runner.store import Store
+from observatory.selection.history import why_not
 
 DEFAULT_OUTPUT_CAP = 512
 TYPICAL_OUTPUT = DEFAULT_OUTPUT_CAP // 2  # guessed length of an answer nobody has measured yet
@@ -57,6 +58,7 @@ class Profile:
     critical_errors: list[str]
     findings: list[Finding] = field(default_factory=list)
     input_tokens_mean: int = 0  # estimated
+    history: str | None = None  # why the last run's results are not used, when they are not
     needs_one_call: bool = False  # the app allows only one tool call at a time
     output_tokens_typical: int = 0  # measured from the current model's answers, when known
 
@@ -95,6 +97,28 @@ def _p95(values: list[int]) -> int:
     return math.ceil(statistics.quantiles(values, n=20, method="inclusive")[-1])
 
 
+def _findings(project: Project, run: Run) -> dict[str, Finding]:
+    """What each open model did in a run, by model, on the tests that run used."""
+    rep = build(project, run.id)
+    deployments = {d.id: d for d in rep.project.deployments}
+    current = rep.view.results.get(rep.incumbent)
+    out = {}
+    for dep_id, results in rep.view.results.items():
+        if dep_id == rep.incumbent:
+            continue
+        kinds = [cell_kind(r) for r in results.values()]
+        cats = Counter(r.grade.category for r in results.values()
+                       if r.grade.outcome == "fail" and r.grade.category)
+        model = deployments[dep_id].model
+        out[model] = Finding(
+            model=model, deployment_id=dep_id, run_id=run.id, split=run.split,
+            cases=len(results), passed=kinds.count("pass"), errors=kinds.count("error"),
+            categories=dict(cats), format_only=kinds.count("format"),
+            current_passed=sum(cell_kind(r) == "pass" for r in current.values())
+            if current else None)
+    return out
+
+
 def profile(project: Project, workload_id: str, output_cap: int | None = None) -> Profile:
     """`output_cap` is the limit the next run will use. Without it, the last run's stands."""
     w = project.workload(workload_id)
@@ -103,11 +127,10 @@ def profile(project: Project, workload_id: str, output_cap: int | None = None) -
     tokens = [(tools + sum(len(m["content"]) for m in messages_for(w, c, project.repo))) // 4
               for c in cases]
     inc = project.incumbent
-    deployments = {d.id: d for d in project.deployments}
-
-    runs, findings_by_model, inc_costs = [], {}, None
+    findings_by_model: dict[str, Finding] = {}
+    inc_costs = inc_out = history = None
     last_cap = DEFAULT_OUTPUT_CAP
-    inc_out: float | None = None
+    runs: list[Run] = []
     db = project.root / "runs" / "observatory.db"
     if db.exists():
         store = Store(db)
@@ -115,35 +138,22 @@ def profile(project: Project, workload_id: str, output_cap: int | None = None) -
             runs = [r for r in store.list_runs()
                     if r.workload_id == workload_id and r.kind == "screen"
                     and r.split == "dev"]  # holdout results must not shape the picks
+            spent = {r.id: store.trials(r.id) for r in runs}
         finally:
             store.close()
     for run in runs:  # oldest first, so the latest run per model wins
         last_cap = run.max_output_tokens or last_cap
-        rep = build(project, run.id)
-        inc_results = rep.view.results.get(inc.id)
-        inc_passed = (sum(cell_kind(r) == "pass" for r in inc_results.values())
-                      if inc_results else None)
-        for dep_id, results in rep.view.results.items():
-            trials = rep.view.trials[dep_id]
-            if dep_id == inc.id:
-                costs = [t.cost_usd for t in trials if t.cost_usd is not None]
-                if costs:
-                    inc_costs = statistics.fmean(costs)
-                outs = [t.output_tokens for t in trials if t.output_tokens is not None]
-                if outs:
-                    inc_out = statistics.fmean(outs)
-                continue
-            d = deployments.get(dep_id)
-            if d is None:
-                continue
-            kinds = [cell_kind(r) for r in results.values()]
-            cats = Counter(r.grade.category for r in results.values()
-                           if r.grade.outcome == "fail" and r.grade.category)
-            findings_by_model[d.model] = Finding(
-                model=d.model, deployment_id=dep_id, run_id=run.id, split=run.split,
-                cases=len(results), passed=kinds.count("pass"), errors=kinds.count("error"),
-                categories=dict(cats), format_only=kinds.count("format"),
-                current_passed=inc_passed)
+        # What the current model costs stays worth knowing when the tests change.
+        then = next((d for d in run.deployments if d.role == "incumbent"), inc)
+        if then.model == inc.model:
+            mine = [t for t in spent[run.id] if t.deployment_id == then.id]
+            if costs := [t.cost_usd for t in mine if t.cost_usd is not None]:
+                inc_costs = statistics.fmean(costs)
+            if outs := [t.output_tokens for t in mine if t.output_tokens is not None]:
+                inc_out = statistics.fmean(outs)
+        history = why_not(project, run, output_cap)
+        if history is None:
+            findings_by_model |= _findings(project, run)
 
     output_cap = output_cap or last_cap
     if inc_costs is not None:
@@ -168,6 +178,7 @@ def profile(project: Project, workload_id: str, output_cap: int | None = None) -
             for c in cases for x in c.expect),
         needs_schema=any(isinstance(x, JsonSchemaCheck) for c in cases for x in c.expect),
         needs_tools=w.required.tools,
+        history=history,
         needs_one_call=w.request.settings.get("parallel_tool_calls") is False,
         min_context=w.required.min_context,
         calls_per_day=w.traffic.calls_per_day if w.traffic else None,
