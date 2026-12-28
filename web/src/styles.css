@@ -357,11 +357,22 @@ ul.plain { margin: 0; padding-left: 16px; font-size: 13.5px; line-height: 1.6; c
 
 /* --- model cards ------------------------------------------------------------------------- */
 /* the models that try out: one row each, details on demand */
+/* what matters most */
+.prio { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px 18px; }
+.prio h2 { font-size: 16px; letter-spacing: -0.012em; }
+.prio p { grid-column: 1 / -1; font-size: 13.5px; color: var(--muted); }
+.prio-set { justify-self: start; display: flex; gap: 3px; padding: 3px; border-radius: 11px; background: var(--line-2); }
+.prio-set button { height: 34px; padding: 0 14px; border: 0; border-radius: 8px; background: none; font-size: 14px; font-weight: 500; color: var(--ink-2); cursor: pointer; }
+.prio-set button:hover:not(:disabled) { color: var(--ink); }
+.prio-set button[aria-checked="true"] { background: var(--panel); color: var(--accent); font-weight: 600; box-shadow: 0 1px 3px rgb(16 20 31 / .14); }
+.prio-set button:disabled { opacity: .45; cursor: not-allowed; }
+@media (max-width: 820px) { .prio { grid-template-columns: minmax(0, 1fr); } .prio-set { justify-self: stretch; display: grid; grid-template-columns: 1fr 1fr; } .prio-set button { padding: 0 6px; } }
+.fd-foot { padding: 12px 20px 14px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
 .fd-way + .fd-way { border-top: 1px solid var(--line); }
 .fd-head { padding: 18px 20px 6px; }
 .fd-head h2 { font-size: 16px; letter-spacing: -0.012em; }
 .fd-head p { max-width: 78ch; margin-top: 2px; font-size: 13.5px; color: var(--muted); text-wrap: pretty; }
-.fd-head a { color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--faint); }
+.fd-head a, .fd-foot a { color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--faint); }
 .fd + .fd { border-top: 1px solid var(--line-2); }
 .fd-row { display: grid; grid-template-columns: 34px minmax(190px, 1.3fr) minmax(150px, 1fr) 170px 32px; gap: 18px; align-items: center; padding: 13px 14px 13px 20px; }
 .fd.off .fd-row > :not(.switch):not(.fd-more) { opacity: .45; }

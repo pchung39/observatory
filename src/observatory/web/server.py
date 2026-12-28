@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from observatory.contracts import ContractError, load_project
+from observatory.contracts.workload import Priority
 from observatory.plan import PlanError
 
 from . import demo
@@ -55,6 +56,8 @@ class Save(BaseModel):
 class Use(BaseModel):
     path: str
     deployments: list[dict]
+    workload: str | None = None
+    priority: Priority | None = None
 
 
 class Run(BaseModel):
@@ -124,13 +127,15 @@ def tests_save(body: Save) -> dict:
 
 
 @app.get("/api/models")
-def models(path: str, workload: str, refresh: bool = False) -> dict:
-    return _guard(ws.candidates, _root(path), workload, refresh)
+def models(path: str, workload: str, refresh: bool = False,
+           priority: Priority | None = None) -> dict:
+    return _guard(ws.candidates, _root(path), workload, refresh, priority)
 
 
 @app.post("/api/models/use")
 def models_use(body: Use) -> dict:
-    return _guard(ws.use_models, _root(body.path), body.deployments)
+    return _guard(ws.use_models, _root(body.path), body.deployments, body.workload,
+                  body.priority)
 
 
 @app.get("/api/run/estimate")

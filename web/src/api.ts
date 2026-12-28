@@ -54,11 +54,15 @@ export type Pick = {
   model: string; name: string; host: string; precision: string | null; context: number | null;
   input_per_mtok: number; output_per_mtok: number; monthly_cost: number | null; monthly_savings: number | null;
   /** The rule that gave it its place, and the fact behind it. The rest is true of it, but didn't decide. */
-  way: "yours" | "score" | "size"; why: string; score: number | null; size_b: number | null; hosts: number;
+  way: "yours" | "priority" | "size"; why: string; fact: string | null; score: number | null; size_b: number | null; hosts: number;
   risks: string[];
   deployment: Record<string, unknown>;
 };
+/** What the user wants from a switch, once the answers are right. */
+export type Priority = "cost" | "first_word" | "full_answer" | "quality";
 export type Candidates = {
+  /** `speeds`: why the hosts' speeds are unknown, or null when they are known. */
+  priority: Priority; speeds: string | null;
   current: { model: string; cost_per_call: number | null; monthly_cost: number | null };
   eligible: number; excluded: Record<string, number>; picks: Pick[]; shortfall: string[]; warnings: string[]; history?: string | null;
   /** The tests everyone takes first, or none when there are too few tests to need a tryout. */

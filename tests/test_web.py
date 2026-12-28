@@ -359,3 +359,37 @@ def test_suggestions_use_the_same_answer_limit_as_the_run(
         ws.candidates(repo, "deployment-lookup")
     plan = ws.estimate(repo, "deployment-lookup", 1.0)["plan"]
     assert asked["cap"] == plan["max_output_tokens"]
+
+
+# --- what matters most --------------------------------------------------------------------------
+
+def _catalog(repo: Path, speeds: bool) -> None:
+    from test_picks import AT, ENDPOINTS, MODELS
+
+    from observatory.catalog.sync import write_snapshot
+    from observatory.contracts.catalog import Catalog
+    hosts = [e | ({"latency_ms": 300, "throughput_tps": 90} if speeds else {}) for e in ENDPOINTS]
+    write_snapshot(Catalog.model_validate({"version": 1, "fetched_at": AT, "models": MODELS,
+                                           "endpoints": hosts}),
+                   repo / ".observatory" / "catalog" / "snapshot.json")
+
+
+def test_the_priority_is_kept_with_the_call(repo: Path) -> None:
+    _catalog(repo, speeds=True)
+    assert ws.candidates(repo, "deployment-lookup")["priority"] == "cost"
+    c = ws.candidates(repo, "deployment-lookup", priority="first_word")
+    assert c["priority"] == "first_word" and c["speeds"] is None
+    assert ws.candidates(repo, "deployment-lookup")["priority"] == "cost"  # looking changes nothing
+    ws.use_models(repo, [p["deployment"] for p in c["picks"]], "deployment-lookup",
+                  "first_word")
+    saved = load_project(repo / ".observatory").workload("deployment-lookup")
+    assert saved.priority == "first_word"
+    assert ws.candidates(repo, "deployment-lookup")["priority"] == "first_word"
+
+
+def test_missing_speeds_are_explained(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _catalog(repo, speeds=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    assert "OPENROUTER_API_KEY" in ws.candidates(repo, "deployment-lookup")["speeds"]
+    monkeypatch.setenv("OPENROUTER_API_KEY", "made-up")
+    assert "Refresh" in ws.candidates(repo, "deployment-lookup")["speeds"]

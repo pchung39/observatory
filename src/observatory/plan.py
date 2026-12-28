@@ -30,8 +30,9 @@ class PlanError(Exception):
     """The plan cannot be made, or no longer matches the project."""
 
 
-def _hash(model: BaseModel) -> str:
-    return hashlib.sha256(model.model_dump_json().encode()).hexdigest()
+def _workload_hash(w: Workload) -> str:
+    """Everything about the call that is sent or graded. The priority is neither."""
+    return hashlib.sha256(w.model_dump_json(exclude={"priority"}).encode()).hexdigest()
 
 
 def settings_hash(d: Deployment) -> str:
@@ -174,7 +175,7 @@ def build_plan(project: Project, workload_id: str, *, split: Split = "dev",
         max_output_tokens=max_output_tokens, budget_usd=budget_usd,
         case_ids=[c.id for c in cases],
         case_hashes={c.id: case_hash(workload, c, project.repo) for c in cases},
-        workload_hash=_hash(workload), deployments=planned, kind=kind,
+        workload_hash=_workload_hash(workload), deployments=planned, kind=kind,
         files_sent=sorted({f for c in cases for f in c.files.values()}),
         warnings=warnings, tryout=tryout,
     )
@@ -215,7 +216,7 @@ def verify_plan(project: Project, plan: Plan) -> list[str]:
         workload = project.workload(plan.workload)
     except ContractError:
         return [f"workload {plan.workload} no longer exists"]
-    if _hash(workload) != plan.workload_hash:
+    if _workload_hash(workload) != plan.workload_hash:
         problems.append(f"workload {plan.workload} changed since the plan")
     deployments = {d.id: d for d in project.deployments}
     for pd in plan.deployments:

@@ -67,8 +67,12 @@ class Profile:
     def call_cost(self, input_per_mtok: float, output_per_mtok: float) -> float:
         """What one typical call would cost at these prices."""
         tokens_in = self.input_tokens_mean or self.input_tokens_p95
-        tokens_out = self.output_tokens_typical or min(self.output_cap // 2, TYPICAL_OUTPUT)
-        return (tokens_in * input_per_mtok + tokens_out * output_per_mtok) / 1e6
+        return (tokens_in * input_per_mtok + self.typical_output * output_per_mtok) / 1e6
+
+    @property
+    def typical_output(self) -> int:
+        """Tokens in a usual answer: measured when known, else a guess."""
+        return self.output_tokens_typical or min(self.output_cap // 2, TYPICAL_OUTPUT)
 
     @property
     def context_needed(self) -> int:

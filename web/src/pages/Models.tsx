@@ -1,5 +1,5 @@
-import { type ReactNode, useEffect, useState } from "react";
-import { api, FINALISTS, q, type Candidates, type Pick, share, usd } from "../api";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { api, FINALISTS, q, type Candidates, type Pick, type Priority, share, usd } from "../api";
 import Method from "../Method";
 import { Bar, Icon, Logo, maker, Spinner } from "../ui";
 
@@ -24,10 +24,24 @@ function plain(p: Pick): Note[] {
   return notes;
 }
 
-/** The three ways to get a place, in the order they are given out. */
-const WAYS: { way: Pick["way"]; title: string; text: ReactNode }[] = [
+const AA = <a href="https://artificialanalysis.ai" target="_blank" rel="noreferrer">Artificial Analysis</a>;
+
+/** What can matter most, and how the first group of models is then chosen. */
+const PRIORITIES: { id: Priority; label: string; use: string; title: string; text: ReactNode }[] = [
+  { id: "cost", label: "Lower cost", use: "Good for calls you make a lot.",
+    title: "Lowest cost", text: "The cheapest recent models of each size, so they aren't all tiny." },
+  { id: "first_word", label: "Faster first word", use: "Time to first token (TTFT). Good for chat, or anything a person watches.",
+    title: "Fastest first word", text: "The shortest wait among recent models of each size, each on its fastest host. Speeds are OpenRouter's, from when this list was loaded. Your tests measure the real ones." },
+  { id: "full_answer", label: "Faster full answer", use: "Good for agents, JSON and anything that needs the whole answer.",
+    title: "Fastest full answer", text: "The first wait plus the writing time for your usual answer, among recent models of each size, each on its fastest host. Speeds are OpenRouter's, from when this list was loaded. Your tests measure the real ones." },
+  { id: "quality", label: "Better answers", use: "Good for hard or risky calls.",
+    title: "Top public scores", text: <>The highest scores on the Intelligence Index, a general test of skills like reasoning and coding. Benchmarking by {AA}, an independent company.</> },
+];
+
+/** The ways to get a place, in the order they are given out. */
+const ways = (priority: Priority): { way: Pick["way"]; title: string; text: ReactNode }[] => [
   { way: "yours", title: "Did well on your tests", text: "They kept up with your model the last time they took these tests." },
-  { way: "score", title: "Top public scores", text: <>The highest scores on the Intelligence Index, a general test of skills like reasoning and coding. Benchmarking by <a href="https://artificialanalysis.ai" target="_blank" rel="noreferrer">Artificial Analysis</a>, an independent company.</> },
+  { way: "priority", ...PRIORITIES.find((x) => x.id === priority)! },
   { way: "size", title: "A mix of sizes", text: "Small to very large, so you learn how small you can go. For each size, we favor recent models that many hosts run. 8B means 8 billion parameters, the usual measure of size." },
 ];
 
@@ -40,18 +54,22 @@ export default function Models({ root, workload, onUsed }: { root: string; workl
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
 
-  const load = (refresh = false) => {
-    setBusy(true); setError(null);
-    api<Candidates>(`/api/models?${q({ path: root, workload, refresh })}`)
-      .then((d) => { setData(d); setOn(Object.fromEntries(d.picks.map((p) => [p.model, true]))); })
-      .catch((e) => setError(e.message)).finally(() => setBusy(false));
+  const asked = useRef(0); // only the latest answer counts, however fast someone clicks
+  const [want, setWant] = useState<Priority | null>(null); // null: the one saved with the call
+
+  const load = (refresh = false, priority = want) => {
+    const n = ++asked.current;
+    setBusy(true); setError(null); setWant(priority);
+    api<Candidates>(`/api/models?${q({ path: root, workload, refresh, ...(priority ? { priority } : {}) })}`)
+      .then((d) => { if (n === asked.current) { setData(d); setOn(Object.fromEntries(d.picks.map((p) => [p.model, true]))); } })
+      .catch((e) => { if (n === asked.current) setError(e.message); }).finally(() => { if (n === asked.current) setBusy(false); });
   };
-  useEffect(() => load(), [root, workload]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => load(false, null), [root, workload]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const use = async () => {
     if (!data) return;
     setBusy(true);
-    try { await api("/api/models/use", { path: root, deployments: data.picks.filter((p) => on[p.model]).map((p) => p.deployment) }); onUsed(); }
+    try { await api("/api/models/use", { path: root, deployments: data.picks.filter((p) => on[p.model]).map((p) => p.deployment), workload, priority: data.priority }); onUsed(); }
     catch (e) { setError((e as Error).message); setBusy(false); }
   };
 
@@ -80,18 +98,22 @@ export default function Models({ root, workload, onUsed }: { root: string; workl
             {data.history && <p className="small muted row" style={{ gap: 8, flexWrap: "nowrap" }}><Icon name="info" size={14} />Your last results for this call aren't used here, because {data.history}.</p>}
             {data.considered && <Considered c={data.considered} chosen={chosen} tryout={tryout} onMethod={() => setMethod(true)} />}
             <Method open={method} onClose={() => setMethod(false)} considered={data.considered} />
+            <Priorities value={want ?? data.priority} speeds={data.speeds} onChange={(p) => load(false, p)} />
             {data.picks.length > 0 && (
               <section className="panel" aria-label="How each model was chosen">
-                {WAYS.map(({ way, title, text }) => {
+                {ways(data.priority).map(({ way, title, text }) => {
                   const picks = data.picks.filter((p) => p.way === way)
-                    .sort((a, b) => way === "score" ? (b.score ?? 0) - (a.score ?? 0) : way === "size" ? (a.size_b ?? Infinity) - (b.size_b ?? Infinity) : 0);
+                    .sort((a, b) => way === "priority" && data.priority === "quality" ? (b.score ?? 0) - (a.score ?? 0) : way === "size" ? (a.size_b ?? Infinity) - (b.size_b ?? Infinity) : 0);
                   return picks.length > 0 && (
                     <div key={way} className="fd-way">
                       <div className="fd-head"><h2>{title}</h2><p>{text}</p></div>
-                      {picks.map((p) => <ModelRow key={p.model} p={p} now={now} on={!!on[p.model]} onToggle={(v) => setOn({ ...on, [p.model]: v })} />)}
+                      {picks.map((p) => <ModelRow key={p.model} p={p} fast={data.priority !== "cost"} now={now} on={!!on[p.model]} onToggle={(v) => setOn({ ...on, [p.model]: v })} />)}
                     </div>
                   );
                 })}
+                {data.priority !== "quality" && data.picks.some((p) => p.score != null) && (
+                  <p className="fd-foot">Scores are from the Intelligence Index, a general test of skills like reasoning and coding. Benchmarking by {AA}.</p>
+                )}
               </section>
             )}
             {data.shortfall.length > 0 && <p className="small muted row" style={{ gap: 8, flexWrap: "nowrap" }}><Icon name="info" size={14} />{data.shortfall.join(" ")}</p>}
@@ -99,6 +121,22 @@ export default function Models({ root, workload, onUsed }: { root: string; workl
         )}
       </div>
     </>
+  );
+}
+
+/** One question that decides who gets to try, and who wins a tie. */
+function Priorities({ value, speeds, onChange }: { value: Priority; speeds: string | null; onChange: (p: Priority) => void }) {
+  return (
+    <section className="prio">
+      <h2 id="prio">What matters most?</h2>
+      <div className="prio-set" role="radiogroup" aria-labelledby="prio">
+        {PRIORITIES.map((x) => (
+          <button key={x.id} role="radio" aria-checked={x.id === value} onClick={() => onChange(x.id)}
+            disabled={!!speeds && (x.id === "first_word" || x.id === "full_answer")}>{x.label}</button>
+        ))}
+      </div>
+      <p>{PRIORITIES.find((x) => x.id === value)!.use} Right answers still come first.{speeds && <> {speeds}</>}</p>
+    </section>
   );
 }
 
@@ -143,14 +181,15 @@ function Considered({ c, chosen, tryout, onMethod }: { c: NonNullable<Candidates
 }
 
 /** One model: whether it takes part, who runs it, why it's here and what it costs. The rest is one click away. */
-function ModelRow({ p, now, on, onToggle }: { p: Pick; now: number | null; on: boolean; onToggle: (v: boolean) => void }) {
+function ModelRow({ p, fast, now, on, onToggle }: { p: Pick; fast: boolean; now: number | null; on: boolean; onToggle: (v: boolean) => void }) {
   const [more, setMore] = useState(false);
   const change = now && p.monthly_cost != null ? p.monthly_cost / now - 1 : null;
   const notes = plain(p);
   const also = [ // what else is true of it, leaving out the fact that decided
+    fast && p.way !== "priority" && p.fact,
     p.way !== "size" && p.size_b && `${p.size_b < 10 ? +p.size_b.toFixed(1) : Math.round(p.size_b)}B`,
     `${p.hosts} host${p.hosts === 1 ? "" : "s"}`,
-    p.way !== "score" && (p.score != null ? `score ${p.score}` : "no public score"),
+    !p.why.startsWith("Score") && (p.score != null ? `score ${p.score}` : "no public score"),
     notes.some((n) => n.label === "License has conditions") && "license has conditions",
   ].filter(Boolean).join(" · ");
   return (

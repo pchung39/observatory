@@ -3,7 +3,7 @@
 Turned on with OBSERVATORY_DEMO=1. Reading the project stays real (it is local and free). What
 would cost money or take minutes is made up here, deterministically:
 - drafting: tests shaped to the chosen call, from a bank of situations
-- models: a fixed list of frontier models and three open-model picks
+- models: a fixed list of frontier models, and open models that the real rules pick from
 - running: offline scripts whose answers are right, wrong, cut off or missing in a fixed mix,
   paced so a run takes seconds; grading stays the real, fixed rules
 
@@ -16,15 +16,22 @@ import os
 import re
 import time
 from collections.abc import Iterator
-from datetime import date
+from dataclasses import replace
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from observatory.contracts import Deployment, load_project
+from observatory.catalog.merge import load_licenses
+from observatory.contracts import Deployment, Workload, load_project
+from observatory.contracts.catalog import CatalogModel, Endpoint, Score, Source
 from observatory.contracts.tools import tool_inputs
 from observatory.runner.run import make_provider
+from observatory.selection.deploy import slug
+from observatory.selection.eligibility import Candidate, Eligibility
+from observatory.selection.picks import INDEPENDENT
+from observatory.selection.profile import Profile
 
 FOLDER = ".observatory-demo"
 PACE = 0.12  # real seconds slept per scripted second, so a demo run takes ~15 s
@@ -166,85 +173,85 @@ def frontier() -> list[dict]:
     return sorted(FRONTIER, key=lambda m: (m["provider"].lower(), m["name"].lower()))
 
 
-_FP8 = "served at fp8, compressed from the original weights"
-_APACHE = "license rule for apache-2.0 not yet reviewed by a person"
-_MIT = "license rule for mit not yet reviewed by a person"
-_ONE_HOST = "one host only: no fallback if it goes down"
-
-# deployment id, name, model, host, context, in, out, way, why, score, size, hosts, risks;
-# cheapest first
-PICKS = [
-    ("llama-3-1-8b", "Llama 3.1 8B Instruct", "meta-llama/llama-3.1-8b-instruct", "DeepInfra",
-     131_072, 0.02, 0.04, "size", "Small, 8B", None, 8, 6,
-     [_FP8, "license llama3.1: products over 700M monthly active users need a separate license",
-      "weights are gated"]),
-    ("qwen4-35b-a3b", "Qwen4 35B A3B", "qwen/qwen4-35b-a3b", "Venice", 500_000, 0.02, 0.15,
-     "score", "Score 24", 24, 35, 3, [_FP8, _APACHE]),
-    ("gpt-oss-120b", "GPT-OSS 120B", "openai/gpt-oss-120b", "Nebius", 131_072, 0.04, 0.19,
-     "size", "Large, 120B", 22, 120, 9, [_FP8, _APACHE]),
-    ("deepseek-v4-1-flash", "DeepSeek V4.1 Flash", "deepseek/deepseek-v4.1-flash", "StepFun",
-     1_000_000, 0.07, 0.30, "score", "Score 40", 40, 763, 4, [_FP8, _MIT]),
-    ("gemma-4-26b", "Gemma 4 26B", "google/gemma-4-26b-a4b-it", "Novita", 262_144, 0.10, 0.35,
-     "size", "Medium, 26B", 17, 26, 5, [_FP8, _APACHE]),
-    ("glm-5-3-flash", "GLM 5.3 Flash", "z-ai/glm-5.3-flash", "Parasail", 200_000, 0.12, 0.50,
-     "score", "Score 26", 26, 321, 1, [_FP8, _MIT, _ONE_HOST]),
-    ("inkling-2-small", "Inkling 2 Small", "thinkingmachines/inkling-2-small", "Cerebras",
-     262_144, 0.25, 0.95, "score", "Score 28", 28, 594, 1, [_FP8, _APACHE, _ONE_HOST]),
-    ("kimi-k2-7", "Kimi K2.7", "moonshotai/kimi-k2.7", "Fireworks", 262_144, 0.30, 1.10,
-     "size", "Very large, 1000B", None, 1000, 8, [_FP8]),
+# id, name, model, size in billions, public score, license, how many hosts, and the two that matter:
+# the cheapest and a faster one, each as (host, dollars in, dollars out, first word ms, tokens a
+# second). All made up, but picked from by the real rules.
+FIELD = [
+    ("granite-4-2-8b", "Granite 4.2 8B", "ibm-granite/granite-4.2-8b", 8.8, None, "apache-2.0", 2,
+     ("CoreWeave", 0.02, 0.05, 420, 130), ("Groq", 0.05, 0.10, 90, 700)),
+    ("qwen3-5-9b", "Qwen3.5 9B", "qwen/qwen3.5-9b", 9.7, None, "apache-2.0", 8,
+     ("PrimeIntellect", 0.03, 0.12, 510, 110), ("Together", 0.05, 0.15, 260, 170)),
+    ("ministral-3-8b", "Ministral 3 8B", "mistralai/ministral-3-8b", 8.0, None, "apache-2.0", 3,
+     ("DeepInfra", 0.05, 0.12, 330, 150), ("Mistral", 0.10, 0.10, 210, 190)),
+    ("gemma-4-26b", "Gemma 4 26B", "google/gemma-4-26b-a4b-it", 26, 17, "gemma", 5,
+     ("Novita", 0.06, 0.25, 480, 95), ("Parasail", 0.10, 0.35, 300, 140)),
+    ("qwen3-8-27b", "Qwen3.8 27B", "qwen/qwen3.8-27b", 27, None, "apache-2.0", 9,
+     ("Near AI", 0.15, 0.60, 640, 60), ("Together", 0.20, 0.80, 380, 90)),
+    ("qwen4-35b-a3b", "Qwen4 35B A3B", "qwen/qwen4-35b-a3b", 35, 24, "apache-2.0", 3,
+     ("Venice", 0.02, 0.15, 450, 120), ("Fireworks", 0.08, 0.30, 230, 260)),
+    ("gpt-oss-120b", "GPT-OSS 120B", "openai/gpt-oss-120b", 117, 22, "apache-2.0", 9,
+     ("Nebius", 0.04, 0.19, 520, 140), ("Cerebras", 0.15, 0.60, 160, 1400)),
+    ("glm-4-6-air", "GLM 4.6 Air", "z-ai/glm-4.6-air", 106, 19, "mit", 4,
+     ("SiliconFlow", 0.10, 0.45, 700, 70), ("Parasail", 0.14, 0.60, 420, 100)),
+    ("ling-3-2-air", "Ling 3.2 Air", "inclusionai/ling-3.2-air", 128, None, "mit", 2,
+     ("Featherless", 0.03, 0.14, 830, 55), ("Novita", 0.06, 0.25, 560, 80)),
+    ("deepseek-v4-1-flash", "DeepSeek V4.1 Flash", "deepseek/deepseek-v4.1-flash", 763, 40, "mit",
+     6, ("StepFun", 0.07, 0.30, 780, 90), ("Fireworks", 0.14, 0.56, 340, 210)),
+    ("glm-5-3-flash", "GLM 5.3 Flash", "z-ai/glm-5.3-flash", 321, 26, "mit", 5,
+     ("Parasail", 0.12, 0.50, 600, 85), ("Together", 0.18, 0.70, 410, 120)),
+    ("inkling-2-small", "Inkling 2 Small", "thinkingmachines/inkling-2-small", 594, 28,
+     "apache-2.0", 1, ("Cerebras", 0.25, 0.95, 140, 900), None),
+    ("kimi-k2-7", "Kimi K2.7", "moonshotai/kimi-k2.7", 1000, None, "modified-mit", 4,
+     ("Fireworks", 0.30, 1.10, 620, 75), ("Moonshot AI", 0.32, 1.20, 540, 95)),
 ]
+SPEEDS = {(did, h[0]): h[3:] for did, *_, a, b in FIELD for h in (a, b) if h}
+MORE_HOSTS = ("Nscale", "Crusoe", "BaseTen", "AkashML", "Phala", "Chutes", "SambaNova")
 
 
-def _monthly(i: float, o: float, per_day: int | None) -> tuple[float, float | None]:
-    per_call = (TOKENS_IN * i + TOKENS_OUT * o) / 1e6
-    return per_call, per_call * per_day * 30 if per_day else None
+def field(prof: Profile, current: Deployment) -> tuple[Profile, Eligibility]:
+    """The made-up models as if they had passed every check, and the call at a made-up size."""
+    source = Source(kind="fetched", url="demo", at=datetime.now(UTC))
+    rules = load_licenses()
+    prof = replace(prof, input_tokens_mean=TOKENS_IN, output_tokens_typical=TOKENS_OUT)
+    if current.price:
+        prof = replace(prof, incumbent_cost_per_call=prof.call_cost(
+            current.price.input_per_mtok, current.price.output_per_mtok))
+    fits = []
+    for did, name, model, size, score, license_id, hosts, cheap, fast in FIELD:
+        m = CatalogModel(
+            id=model, name=name, family=model.split("/")[0], license=license_id, params_b=size,
+            context=262_144, reasoning=None if did in THINKS else "optional", sources=[source],
+            scores=[Score(name=INDEPENDENT, value=score, tier="independent", source=source)]
+            if score else [])
+        known = [h for h in (cheap, fast) if h]
+        extra = [(h, cheap[1] * 1.5, cheap[2] * 1.5, cheap[3] * 1.5, cheap[4] / 1.5)
+                 for h in MORE_HOSTS[:hosts - len(known)]]
+        for host, i, o, wait, speed in known + extra:
+            e = Endpoint(model_id=model, provider=host, tag=f"{slug(host)}/fp8", precision="fp8",
+                         input_per_mtok=i, output_per_mtok=o, context=262_144, latency_ms=wait,
+                         throughput_tps=speed, status_ok=True, uptime_1d=99.9, source=source)
+            fits.append(Candidate(m, e, rules.lookup(license_id), prof.call_cost(i, o)))
+    return prof, Eligibility(fits, [])
 
 
-def candidates(obs: Path, workload_id: str) -> dict:
-    p = load_project(obs)
-    w = p.workload(workload_id)
-    per_day = w.traffic.calls_per_day if w.traffic else None
-    inc = p.incumbent
-    price = inc.price
-    cur_call, cur_month = _monthly(price.input_per_mtok, price.output_per_mtok, per_day) \
-        if price else (None, None)
-    picks = []
-    for did, name, model, host, ctx, i, o, way, why, score, size, hosts, risks in PICKS:
-        _, month = _monthly(i, o, per_day)
-        dep = {"id": did, "name": name, "role": "candidate", "provider": "offline",
-               "model": model, "host": host, "precision": "fp8", "context": ctx,
-               "script": f"offline/{did}.yaml",
-               # what a real pick would carry, so the switch settings read true; never called
-               "base_url": "https://openrouter.ai/api/v1", "api_key_env": "OPENROUTER_API_KEY",
-               "params": {"provider": {"order": [host.lower()], "allow_fallbacks": False}}
-               | ({} if did in THINKS else {"reasoning": {"effort": "none"}}),
-               "price": {"input_per_mtok": i, "output_per_mtok": o, "source": "demo",
-                         "as_of": date.today().isoformat()}}
-        picks.append({"model": model, "name": name, "host": host,
-                      "precision": "fp8", "context": ctx, "input_per_mtok": i,
-                      "output_per_mtok": o, "monthly_cost": month,
-                      "monthly_savings": cur_month - month if cur_month and month else None,
-                      "way": way, "why": why, "score": score, "size_b": size,
-                      "hosts": hosts, "risks": risks,
-                      "deployment": dep})
-    from observatory.web.workspace import tryout_tests  # it imports this module
-    return {"tryout": tryout_tests(p, workload_id),
-            "current": {"model": inc.model, "cost_per_call": cur_call, "monthly_cost": cur_month},
-            "eligible": 42, "excluded": {"context": 7, "format": 5, "price": 3},
-            "picks": picks, "shortfall": [], "warnings": [],
-            "considered": {"models": 57, "fit": 42, "picked": 8, "tested": [],
-                "runners_up": ["Gemma 3 27B", "GLM 4.6 Air", "Mistral Small 3.2", "Phi-5",
-                               "Qwen3 32B"],
-                "out": [
-                    {"rule": "context", "label": "too small for your inputs", "count": 7,
-                     "examples": ["Gemma 3 4B", "Llama 3.2 3B", "Phi-4 mini"]},
-                    {"rule": "tools", "label": "cannot use tools"} | {
-                     "count": 5, "examples": ["DeepSeek R1 Distill", "OLMo 3", "Yi 2"]}
-                    if w.request.tools else
-                    {"rule": "structured_outputs", "label": "cannot guarantee JSON",
-                     "count": 5, "examples": ["DeepSeek R1 Distill", "OLMo 3", "Yi 2"]},
-                    {"rule": "cost_vs_current", "label": "not cheaper than now",
-                     "count": 3, "examples": ["Llama 4 Behemoth", "MiniMax M3"]}]}}
+def offline(d: dict) -> dict:
+    """The same model settings, answered by a script. The rest is what a real pick carries, so the
+    settings for a switch read true."""
+    did = next(did for did, _, model, *_ in FIELD if model == d["model"])
+    return d | {"id": did, "provider": "offline", "script": f"offline/{did}.yaml"}
+
+
+def looked_at(w: Workload) -> dict:
+    """A made-up count of the models checked before these."""
+    return {"models": 57, "fit": 42, "out": [
+        {"rule": "context", "label": "too small for your inputs", "count": 7,
+         "examples": ["Gemma 3 4B", "Llama 3.2 3B", "Phi-4 mini"]},
+        {"rule": "tools", "label": "cannot use tools", "count": 5,
+         "examples": ["DeepSeek R1 Distill", "OLMo 3", "Yi 2"]} if w.request.tools else
+        {"rule": "structured_outputs", "label": "cannot guarantee JSON", "count": 5,
+         "examples": ["DeepSeek R1 Distill", "OLMo 3", "Yi 2"]},
+        {"rule": "cost_vs_current", "label": "not cheaper than now", "count": 3,
+         "examples": ["Llama 4 Behemoth", "MiniMax M3"]}]}
 
 
 def incumbent(current: dict) -> dict:
@@ -263,12 +270,11 @@ MIX = {"current": (0.86, 0.09, 0.0, 0.05, 0.0),
        "glm-5-3-flash": (0.82, 0.12, 0.03, 0.03, 0.0), "kimi-k2-7": (0.88, 0.07, 0.02, 0.03, 0.0),
        "inkling-2-small": (0.8, 0.12, 0.04, 0.04, 0.0),
        "gpt-oss-120b": (0.74, 0.16, 0.06, 0.04, 0.0),
-       "gemma-4-26b": (0.6, 0.25, 0.1, 0.05, 0.0), "qwen4-35b-a3b": (0.62, 0.2, 0.08, 0.1, 0.0),
-       "llama-3-1-8b": (0.42, 0.33, 0.1, 0.07, 0.08)}
-SPEED_MS = {"current": (2200, 5200), "deepseek-v4-1-flash": (1200, 3200),
-            "kimi-k2-7": (1800, 4600),
-            "inkling-2-small": (500, 1200), "llama-3-1-8b": (400, 1400)}
-USUAL_MS = (900, 2600)
+       "qwen3-8-27b": (0.78, 0.14, 0.04, 0.04, 0.0),
+       "qwen3-5-9b": (0.44, 0.3, 0.15, 0.11, 0.0),
+       "granite-4-2-8b": (0.42, 0.33, 0.1, 0.07, 0.08)}
+USUAL_MIX = (0.62, 0.22, 0.09, 0.07, 0.0)
+CURRENT_MS = (2200, 5200)
 THINKS = {"current", "glm-5-3-flash"}  # the others are told not to
 CAREFUL = {"current", "gpt-oss-120b"}  # always right on the tests that matter most
 
@@ -328,19 +334,26 @@ def _answer(d: Deployment, role: str, case: Any, as_json: bool,
                 if e.type in ("contains", "field_equals")), "REF-0000")
     field = next((e.field for e in case.expect if e.type == "field_equals"), "answer")
     roll = _h(d.id, case.id)
-    right, wrong, fmt, cut, _ = MIX.get(role, MIX["gemma-4-26b"])
+    right, wrong, fmt, cut, _ = MIX.get(role, USUAL_MIX)
     if role in CAREFUL and case.critical:
         roll = 0.0
-    lo, hi = SPEED_MS.get(role, USUAL_MS)
-    ms = lo + (hi - lo) * _h("t", d.id, case.id)
+    written = 80 + int(400 * _h("o", d.id, case.id))
+    thought = 150 + int(500 * _h("r", d.id, case.id)) if role in THINKS else 0
+    vary = 0.8 + 0.4 * _h("t", d.id, case.id)
+    if role == "current":
+        lo, hi = CURRENT_MS
+        ms = lo + (hi - lo) * _h("t", d.id, case.id)
+        wait, first = ms * 0.2, ms * 0.65
+    else:  # about as fast as its host was said to be
+        latency, speed = SPEEDS[d.id, d.host]
+        wait = latency * vary
+        first = wait + thought / speed * 1000
+        ms = first + written / speed * 1000
     out = {"input_tokens": TOKENS_IN + int(400 * _h("i", case.id)),
-           "output_tokens": 80 + int(400 * _h("o", d.id, case.id)),
-           "first_byte_ms": round(ms * 0.15), "first_content_ms": round(ms * 0.3),
-           "total_ms": round(ms)}
-    if role in THINKS:
-        thought = 150 + int(500 * _h("r", d.id, case.id))
-        out |= {"reasoning_tokens": thought, "output_tokens": out["output_tokens"] + thought,
-                "first_reasoning_ms": round(ms * 0.2), "first_content_ms": round(ms * 0.65)}
+           "output_tokens": written + thought, "first_byte_ms": round(wait * 0.7),
+           "first_content_ms": round(first), "total_ms": round(ms)}
+    if thought:
+        out |= {"reasoning_tokens": thought, "first_reasoning_ms": round(wait)}
     good = f'{{"{field}": "{ref}"}}' if as_json else f"The request is about {ref}."
     replies = _tool_answers(case, tools, good) if tools else None
     if replies and roll < right + wrong + fmt:

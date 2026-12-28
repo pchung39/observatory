@@ -52,11 +52,11 @@ PROFILE = Profile(
     critical_errors=["wrong_environment"], input_tokens_mean=190, output_tokens_typical=34)
 
 
-def select(models=MODELS, endpoints=ENDPOINTS, prof: Profile = PROFILE):
+def select(models=MODELS, endpoints=ENDPOINTS, prof: Profile = PROFILE, priority="quality"):
     cat = Catalog.model_validate({"version": 1, "fetched_at": AT, "models": models,
                                   "endpoints": endpoints})
     elig = eligible(resolve(cat, []), prof, Constraints(), load_licenses(), now=AT)
-    return choose(elig, prof)
+    return choose(elig, prof, priority)
 
 
 def ids(sel) -> list[str]:
@@ -124,6 +124,70 @@ def test_lineage_follows_the_base_model_and_normalises_org_names() -> None:
     assert lineage(tune) == lineage(seeker) == "deep"
 
 
+# --- what matters most --------------------------------------------------------------------------
+
+def speeds(n: int = 6) -> tuple[list[dict], list[dict]]:
+    """n models of each size. The later ones are dearer, start sooner and write slower."""
+    models, endpoints = [], []
+    for size, b in {"s": 8, "m": 30, "l": 100, "x": 300}.items():
+        for i in range(n):
+            mid = f"{size}{i}/m-{b}b"
+            models.append(m(mid, b))
+            endpoints.append(e(mid, "H", 0.05 * (i + 1), latency_ms=1000 - 100 * i,
+                               throughput_tps=200 / (i + 1)))
+    return models, endpoints
+
+
+def first(priority: str, **kw: object) -> dict[str, str]:
+    """The models that got a place for the priority, and the fact shown for each."""
+    sel = select(*speeds(), priority=priority, **kw)
+    assert len(sel.picks) == 8
+    return {p.model.id: p.why for p in sel.picks if p.way == "priority"}
+
+
+def test_low_cost_takes_the_cheapest_of_each_size() -> None:
+    """The cheapest four overall could all be tiny."""
+    assert set(first("cost")) == {"s0/m-8b", "m0/m-30b", "l0/m-100b", "x0/m-300b"}
+    assert first("cost")["s0/m-8b"] == "$0.005 per 1,000 calls"
+
+
+def test_a_fast_first_word_takes_the_shortest_waits() -> None:
+    assert first("first_word") == {f"{s}5/m-{b}b": "0.50 s to first word"
+                                   for s, b in (("s", 8), ("m", 30), ("l", 100), ("x", 300))}
+
+
+def test_a_fast_full_answer_counts_the_wait_and_the_writing() -> None:
+    prof = replace(PROFILE, output_tokens_typical=400)  # 1 s + 400/200 beats 0.5 s + 400/33
+    got = first("full_answer", prof=prof)
+    assert got["s0/m-8b"] == "3.0 s for a full answer" and len(got) == 4
+    short = replace(PROFILE, output_tokens_typical=5)
+    assert "s5/m-8b" in first("full_answer", prof=short)
+
+
+def test_a_speed_priority_runs_each_model_on_its_fastest_host() -> None:
+    hosts = [e("deep/seeker-200b", "Cheap", 0.40, latency_ms=900, throughput_tps=40),
+             e("deep/seeker-200b", "Quick", 0.90, latency_ms=200, throughput_tps=50),
+             e("deep/seeker-200b", "Writer", 0.80, latency_ms=500, throughput_tps=900),
+             e("deep/seeker-200b", "Silent", 0.35)]
+    prof = replace(PROFILE, output_tokens_typical=400)
+    for priority, host in {"cost": "Silent", "quality": "Silent", "first_word": "Quick",
+                           "full_answer": "Writer"}.items():
+        pick, = select([MODELS[2]], hosts, prof, priority).picks
+        assert pick.candidate.endpoint.provider == host, priority
+
+
+def test_a_model_with_no_known_speed_never_claims_one() -> None:
+    sel = select(priority="first_word")
+    assert sel.picks and {p.way for p in sel.picks} == {"size"}
+    assert all(p.fact is None for p in sel.picks)
+
+
+def test_your_own_results_still_come_before_the_priority() -> None:
+    prof = replace(PROFILE, findings=[found("s3/m-8b", 9)])
+    pick, = [p for p in select(*speeds(), prof, "first_word").picks if p.way == "yours"]
+    assert pick.model.id == "s3/m-8b" and pick.fact == "0.70 s to first word"
+
+
 # --- your own results come first ----------------------------------------------------------------
 
 def test_a_model_that_passed_your_tests_always_gets_a_place() -> None:
@@ -179,7 +243,7 @@ def test_each_pick_has_a_cost_a_reason_and_its_risks() -> None:
     by = {p.model.id: p for p in select().picks}
     titan = by["big/titan-400b"]
     assert titan.monthly_savings == PROFILE.monthly_cost - titan.monthly_cost
-    assert (titan.way, titan.why, titan.score) == ("score", "Score 40", 40)
+    assert (titan.way, titan.why, titan.score) == ("priority", "Score 40", 40)
     micro = by["tiny/micro-3b"]
     assert (micro.way, micro.why, micro.score) == ("size", "Small, 3B", None)
     for risk in ("one host", "fp8", "not yet reviewed"):
@@ -192,8 +256,8 @@ def test_a_model_picked_for_its_size_never_claims_its_score() -> None:
     models, endpoints = crowd(40)
     models = [{**x, "scores": m("a/b", 1, aa=50 - i)["scores"]} for i, x in enumerate(models)]
     picks = select(models, endpoints).picks
-    assert [p.way for p in picks].count("score") == 4 == [p.way for p in picks].count("size")
-    lowest = min(p.score for p in picks if p.way == "score")
+    assert [p.way for p in picks].count("priority") == 4 == [p.way for p in picks].count("size")
+    lowest = min(p.score for p in picks if p.way == "priority")
     for p in picks:
         if p.way == "size":
             assert p.score <= lowest and "core" not in p.why and p.why.endswith("B")

@@ -3,10 +3,11 @@
 - Your own results come first. A model that held up on your tests gets a place; one that fell short
   of your current model, or missed a critical test, does not. Neither says anything about any other
   model.
-- Half of the other places go to the best public benchmark scores.
+- Half of the other places go to what the user said matters most: the best public scores, or the
+  cheapest or fastest recent model of each size. The four cheapest overall could all be tiny.
 - The other half go to one model of each size, smallest first, so small ones get a chance: the
-  recent one that the most hosts run. Most models have no public score, and those that do are
-  mostly large.
+  recent one that the most hosts run.
+- Each model runs on its cheapest host, or on its fastest when speed matters most.
 - A second model from one family must be under half, or over twice, the size of the first.
 
 This only decides who gets to try. The tests decide who is good.
@@ -18,7 +19,9 @@ from datetime import timedelta
 from typing import Literal
 
 from observatory.contracts.catalog import CatalogModel
+from observatory.contracts.workload import Priority
 from observatory.selection.eligibility import Candidate, Eligibility
+from observatory.selection.priority import expected, fact
 from observatory.selection.profile import Finding, Profile
 
 FIELD = 8  # models in the tryout
@@ -26,7 +29,7 @@ PROVEN = 3  # at most this many places for models that already held up, to leave
 SIZES_B = (10, 40, 150, float("inf"))  # billions of parameters
 SIZE_NAMES = ("Small", "Medium", "Large", "Very large")
 RECENT = timedelta(days=365)
-SAME_PRICE = 1.10  # hosts within 10% of the cheapest count as the same price
+SAME = 1.10  # hosts within 10% of the best count as equally cheap, or equally fast
 PRECISION_RANK = {"bf16": 3, "fp16": 3, "fp8": 2}
 INDEPENDENT = "artificial_analysis.intelligence_index"
 
@@ -40,8 +43,9 @@ def lineage(m: CatalogModel) -> str:
 @dataclass(frozen=True)
 class Pick:
     candidate: Candidate
-    way: Literal["yours", "score", "size"]  # the rule that gave it its place
+    way: Literal["yours", "priority", "size"]  # the rule that gave it its place
     why: str  # the fact behind that rule, as shown
+    fact: str | None  # its price or speed, as the priority asks
     score: float | None  # the public score, whether or not it decided anything
     risks: list[str]
     settings: list[str]  # how it should be run, e.g. "reasoning off"
@@ -67,10 +71,13 @@ class Selection:
     shortfall: list[str] = field(default_factory=list)
 
 
-def _host(options: list[Candidate]) -> Candidate:
-    """Cheapest host; within 10% of it, prefer higher precision, then uptime."""
-    cheapest = min(c.call_cost for c in options)
-    close = [c for c in options if c.call_cost <= cheapest * SAME_PRICE]
+def _host(options: list[Candidate], prof: Profile, priority: Priority) -> Candidate:
+    """The cheapest host, or the fastest when speed matters most; within 10% of it, prefer higher
+    precision, then uptime. Hosts with no known speed count only when no other has one."""
+    values = [(v, c) for c in options if (v := expected(c, prof, priority)) is not None] \
+        or [(c.call_cost, c) for c in options]
+    best = min(v for v, _ in values)
+    close = [c for v, c in values if v <= best * SAME]
     return sorted(close, key=lambda c: (-PRECISION_RANK.get(c.endpoint.precision or "", 0),
                                         -(c.endpoint.uptime_1d or 0), c.call_cost,
                                         c.endpoint.tag))[0]
@@ -107,7 +114,7 @@ def _too_alike(a: CatalogModel, b: CatalogModel) -> bool:
     return max(a.params_b, b.params_b) < 2 * min(a.params_b, b.params_b)
 
 
-def choose(elig: Eligibility, prof: Profile) -> Selection:
+def choose(elig: Eligibility, prof: Profile, priority: Priority = "cost") -> Selection:
     sel = Selection()
     by_model: dict[str, list[Candidate]] = {}
     for c in elig.eligible:
@@ -121,11 +128,11 @@ def choose(elig: Eligibility, prof: Profile) -> Selection:
             del by_model[f.model]
         elif f.passed:
             held_up.append(f)
-    best = {mid: _host(options) for mid, options in by_model.items()}
+    best = {mid: _host(options, prof, priority) for mid, options in by_model.items()}
 
     chosen: list[Candidate] = []
     proven: dict[str, Finding] = {}
-    scored: set[str] = set()
+    preferred: set[str] = set()
 
     def take(c: Candidate) -> bool:
         family = [x.model for x in chosen if lineage(x.model) == lineage(c.model)]
@@ -134,11 +141,19 @@ def choose(elig: Eligibility, prof: Profile) -> Selection:
         chosen.append(c)
         return True
 
-    def hosted(c: Candidate) -> tuple:
-        """Recent first, then run by the most hosts, then cheapest."""
+    def old(c: Candidate) -> bool:
         day = c.model.released
-        return (not (day and newest and day >= newest - RECENT), -len(by_model[c.model.id]),
-                c.call_cost, c.model.id)
+        return not (day and newest and day >= newest - RECENT)
+
+    def of_each_size(ranked: list[Candidate], places: int) -> list[Candidate]:
+        """The first of each size at a time, until the places or the models run out."""
+        before, start = -1, len(chosen)
+        while before < len(chosen) < places:
+            before = len(chosen)
+            for low, high in zip((0, *SIZES_B), SIZES_B, strict=False):
+                if len(chosen) < places:
+                    any(take(c) for c in ranked if low <= (c.model.params_b or 0) < high)
+        return chosen[start:]
 
     newest = max((c.model.released for c in best.values() if c.model.released), default=None)
 
@@ -147,21 +162,18 @@ def choose(elig: Eligibility, prof: Profile) -> Selection:
         if len(proven) < PROVEN and take(best[f.model]):
             proven[f.model] = f
 
-    by_score = len(chosen) + (FIELD - len(chosen) + 1) // 2
-    for c in sorted((c for c in best.values() if _independent(c.model) is not None),
-                    key=lambda c: (-(_independent(c.model) or 0), c.call_cost, c.model.id)):
-        if len(chosen) < by_score:
-            if take(c):
-                scored.add(c.model.id)
-
-    # One of each size at a time, until the places or the models run out.
-    ranked = sorted(best.values(), key=hosted)
-    before = -1
-    while before < len(chosen) < FIELD:
-        before = len(chosen)
-        for low, high in zip((0, *SIZES_B), SIZES_B, strict=False):
-            if len(chosen) < FIELD:
-                any(take(c) for c in ranked if low <= (c.model.params_b or 0) < high)
+    half = len(chosen) + (FIELD - len(chosen) + 1) // 2
+    if priority == "quality":
+        for c in sorted((c for c in best.values() if _independent(c.model) is not None),
+                        key=lambda c: (-(_independent(c.model) or 0), c.call_cost, c.model.id)):
+            if len(chosen) < half and take(c):
+                preferred.add(c.model.id)
+    else:
+        known = [(v, c) for c in best.values() if (v := expected(c, prof, priority)) is not None]
+        known.sort(key=lambda x: (old(x[1]), x[0], x[1].model.id))
+        preferred |= {c.model.id for c in of_each_size([c for _, c in known], half)}
+    of_each_size(sorted(best.values(), key=lambda c: (
+        old(c), -len(by_model[c.model.id]), c.call_cost, c.model.id)), FIELD)
 
     def make(c: Candidate) -> Pick:
         m, e = c.model, c.endpoint
@@ -191,13 +203,14 @@ def choose(elig: Eligibility, prof: Profile) -> Selection:
         savings = (prof.monthly_cost - monthly
                    if monthly is not None and prof.monthly_cost is not None else None)
         score = _independent(m)
+        shown = fact(expected(c, prof, priority), priority)
         if f := proven.get(m.id):
             way, why = "yours", f"{f.passed} of {f.cases} right last time"
-        elif m.id in scored:
-            way, why = "score", f"Score {score:g}"
+        elif m.id in preferred:
+            way, why = "priority", shown or f"Score {score:g}"
         else:
             way, why = "size", _size(m)
-        return Pick(c, way, why, score, risks, settings, monthly, savings, others)
+        return Pick(c, way, why, shown, score, risks, settings, monthly, savings, others)
 
     sel.picks = [make(c) for c in sorted(chosen,
                                          key=lambda c: (c.call_cost, c.model.id))]

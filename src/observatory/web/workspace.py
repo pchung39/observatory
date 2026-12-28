@@ -26,7 +26,9 @@ from jsonschema import Draft202012Validator
 from observatory.catalog.merge import load_licenses, load_patches, resolve, staleness
 from observatory.catalog.sync import catalog_client, load_snapshot, sync, write_snapshot
 from observatory.contracts import Run, load_project
+from observatory.contracts.catalog import Catalog
 from observatory.contracts.tools import tool_inputs
+from observatory.contracts.workload import Priority
 from observatory.discovery import discover
 from observatory.discovery.harness import build
 from observatory.discovery.request import Request, read_request
@@ -527,8 +529,9 @@ def save_tests(root: Path, workload_id: str, draft: dict, current: dict,
         saved = (yaml.safe_load((obs / "workloads.yaml").read_text()) or {}).get("workloads", [])
     others = [w for w in saved if w.get("id") != workload_id]
     before = next((w for w in saved if w.get("id") == workload_id), {})
-    # Limits set by hand in the file: the page can't show them, so saving must not erase them.
-    workload |= {k: before[k] for k in ("constraints", "acceptance") if before.get(k)}
+    # Not on this page, so saving it must not erase them: limits set by hand, and the priority.
+    workload |= {k: before[k] for k in ("constraints", "acceptance", "priority")
+                 if before.get(k)}
     if (context := (before.get("required") or {}).get("min_context")) is not None:
         workload["required"]["min_context"] = context
     if calls_per_day:
@@ -603,49 +606,65 @@ def frontier_models() -> list[dict]:
 
 # 4. models ------------------------------------------------------------------------------------
 
-def candidates(root: Path, workload_id: str, refresh: bool = False) -> dict:
-    """Open-weight models from the catalog to try out, each with why it is there and its risks."""
-    if demo.on():
-        return demo.candidates(obs_dir(root), workload_id)
+def candidates(root: Path, workload_id: str, refresh: bool = False,
+               priority: Priority | None = None) -> dict:
+    """Open-weight models from the catalog to try out, each with why it is there and its risks.
+    `priority` tries another answer to "what matters most" than the one saved with the call."""
     obs = obs_dir(root)
-    snap = obs / "catalog" / "snapshot.json"
-    now = datetime.now(UTC)
-    cat = None if refresh else load_snapshot(snap)
-    warnings: list[str] = []
-    if cat is None:
-        with catalog_client() as client:
-            result = sync(client, at=now, key=os.environ.get(OPENROUTER_KEY_ENV))
-        cat, warnings = result.catalog, result.warnings
-        write_snapshot(cat, snap)
     p = load_project(obs)
+    w = p.workload(workload_id)
+    priority = priority or w.priority
     prof = selection_profile(p, workload_id, _cap(p, workload_id))
-    licenses = load_licenses()
-    resolved = resolve(cat, load_patches(obs / "catalog"))
-    elig = eligible(resolved, prof, p.workload(workload_id).constraints, licenses, now=now)
-    sel = choose(elig, prof)
+    warnings: list[str] = []
+    speeds = None  # why the hosts' speeds are unknown, when they are
+    if demo.on():
+        prof, elig = demo.field(prof, p.incumbent)
+        names = {c.model.id: c.model.name for c in elig.eligible}
+    else:
+        now = datetime.now(UTC)
+        cat, warnings = _catalog(obs, now, refresh)
+        resolved = resolve(cat, load_patches(obs / "catalog"))
+        elig = eligible(resolved, prof, w.constraints, load_licenses(), now=now)
+        names = {m.id: m.name for m in resolved.catalog.models}
+        warnings = warnings + staleness(cat, now)
+        if all(e.latency_ms is None for e in cat.endpoints):
+            speeds = ("Press Refresh to load how fast each host is."
+                      if os.environ.get(OPENROUTER_KEY_ENV) else
+                      f"Set {OPENROUTER_KEY_ENV} and press Refresh to compare speeds.")
+    sel = choose(elig, prof, priority)
     picks = []
     for pick in sel.picks:
         e = pick.candidate.endpoint
-        d = deployment_for(pick, prof, schema=None)
+        d = deployment_for(pick, prof, schema=None).model_dump(mode="json", exclude_none=True)
         picks.append({
             "model": pick.model.id, "name": pick.model.name,
             "host": e.provider, "precision": e.precision, "context": e.context,
             "input_per_mtok": e.input_per_mtok, "output_per_mtok": e.output_per_mtok,
             "monthly_cost": pick.monthly_cost, "monthly_savings": pick.monthly_savings,
-            "way": pick.way, "why": pick.why, "score": pick.score,
+            "way": pick.way, "why": pick.why, "fact": pick.fact, "score": pick.score,
             "size_b": pick.model.params_b, "hosts": pick.other_hosts + 1, "risks": pick.risks,
-            "deployment": d.model_dump(mode="json", exclude_none=True)})
+            "deployment": demo.offline(d) if demo.on() else d})
+    seen = considered(elig.excluded, [c.model.id for c in elig.eligible],
+                      [pk.model.id for pk in sel.picks], names,
+                      {s.model_id: s.why for s in sel.skipped})
     return {"current": {"model": prof.incumbent_model, "cost_per_call":
                         prof.incumbent_cost_per_call, "monthly_cost": prof.monthly_cost},
             "eligible": len(elig.eligible), "excluded": elig.by_rule(), "picks": picks,
-            "history": prof.history, "shortfall": sel.shortfall,
-            "warnings": warnings + staleness(cat, now),
+            "priority": priority, "speeds": speeds,
+            "history": prof.history, "shortfall": sel.shortfall, "warnings": warnings,
             "tryout": tryout_tests(p, workload_id),
-            "considered": considered(
-                elig.excluded, [c.model.id for c in elig.eligible],
-                [pk.model.id for pk in sel.picks],
-                {m.id: m.name for m in resolved.catalog.models},
-                {s.model_id: s.why for s in sel.skipped})}
+            "considered": seen | demo.looked_at(w) if demo.on() else seen}
+
+
+def _catalog(obs: Path, now: datetime, refresh: bool) -> tuple[Catalog, list[str]]:
+    """The saved list of models, or a new one when there is none or one is asked for."""
+    snap = obs / "catalog" / "snapshot.json"
+    if not refresh and (cat := load_snapshot(snap)) is not None:
+        return cat, []
+    with catalog_client() as client:
+        result = sync(client, at=now, key=os.environ.get(OPENROUTER_KEY_ENV))
+    write_snapshot(result.catalog, snap)
+    return result.catalog, result.warnings
 
 
 def tryout_tests(p: Any, workload_id: str) -> list[dict]:
@@ -691,9 +710,18 @@ def considered(excluded: list, fit: list[str], picked: list[str], names: dict[st
             "tested": [{"name": names.get(m, m), "why": why} for m, why in tested.items()]}
 
 
-def use_models(root: Path, chosen: list[dict]) -> dict:
-    """Replace the candidate deployments with the chosen ones."""
+def use_models(root: Path, chosen: list[dict], workload_id: str | None = None,
+               priority: Priority | None = None) -> dict:
+    """Replace the candidate deployments with the chosen ones, and keep what they were chosen for
+    with the call: it also settles ties once the answers are in."""
     obs = obs_dir(root)
+    if workload_id and priority:
+        path = obs / "workloads.yaml"
+        data = yaml.safe_load(path.read_text())
+        for w in data["workloads"]:
+            if w["id"] == workload_id:
+                w["priority"] = priority
+        path.write_text(yaml.safe_dump(data, sort_keys=False, width=100))
     keep = [d for d in _deployments(obs) if d["role"] == "incumbent"]
     (obs / "deployments.yaml").write_text(yaml.safe_dump(
         {"version": 1, "deployments": keep + [d | {"role": "candidate"} for d in chosen]},

@@ -62,9 +62,7 @@ def test_the_whole_flow_runs_in_demo_mode_without_the_network(repo: Path, offlin
     picks = ws.candidates(repo, call)["picks"]
     assert len(picks) == 8 and all(p["why"] for p in picks)
     ways = [p["way"] for p in picks]
-    assert ways.count("score") == ways.count("size") == 4
-    scored = [p["score"] for p in picks if p["way"] == "score"]
-    assert min(scored) > max(p["score"] or 0 for p in picks if p["way"] == "size")
+    assert ways.count("priority") == ways.count("size") == 4
     assert [p["monthly_cost"] for p in picks] == sorted(p["monthly_cost"] for p in picks)
     ws.use_models(repo, [p["deployment"] for p in picks])
 
@@ -116,6 +114,21 @@ def test_demo_picks_say_which_models_were_considered(repo: Path, offline: None) 
     ws.save_tests(repo, call, ws.draft_tests(repo, call), frontier[0], 1000)
     c = ws.candidates(repo, call)["considered"]
     assert c["models"] > c["fit"] > c["picked"] == 8 and c["out"]
+
+
+def test_what_matters_most_changes_the_demo_picks(repo: Path, offline: None) -> None:
+    call = ws.scan(repo)["calls"][0]["id"]
+    ws.save_tests(repo, call, ws.draft_tests(repo, call), ws.frontier_models()[0], 1000)
+    seen = {}
+    for priority in ("cost", "first_word", "full_answer", "quality"):
+        c = ws.candidates(repo, call, priority=priority)
+        assert c["priority"] == priority and c["speeds"] is None and len(c["picks"]) == 8
+        seen[priority] = {p["model"] for p in c["picks"] if p["way"] == "priority"}
+        assert len(seen[priority]) == 4
+    assert seen["cost"] != seen["first_word"] != seen["quality"]
+    hosts = {o: next(p["host"] for p in ws.candidates(repo, call, priority=o)["picks"]
+                     if p["name"] == "DeepSeek V4.1 Flash") for o in ("cost", "full_answer")}
+    assert hosts["cost"] != hosts["full_answer"]  # the same model, on a faster host
 
 
 def test_demo_picks_carry_the_settings_a_real_switch_needs(repo: Path, offline: None) -> None:

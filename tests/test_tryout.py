@@ -2,6 +2,7 @@
 only the best three take the rest."""
 
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -299,6 +300,14 @@ def test_a_run_that_could_pass_the_limit_does_not_start(tmp_path: Path) -> None:
     _priced(obs)
     with pytest.raises(ws.WorkspaceError, match="limit"):
         ws.start_run(obs.parent, "w", 0.000001)
+
+
+def test_what_matters_most_is_not_part_of_what_a_run_sends(tmp_path: Path) -> None:
+    """Changing it must not make an earlier plan look out of date."""
+    project = load_project(make_project(tmp_path, FIELD))
+    w = project.workload("w")
+    quick = replace(project, workloads=[w.model_copy(update={"priority": "first_word"})])
+    assert build_plan(project, "w").workload_hash == build_plan(quick, "w").workload_hash
 
 
 # --- giving one that went out the full test -----------------------------------------------------
