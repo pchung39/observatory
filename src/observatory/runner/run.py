@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Literal
 
 from observatory import __version__
-from observatory.contracts import Deployment, Project, Run, Trial
+from observatory.contracts import Deployment, Project, Run, ToolCall, Trial
 from observatory.plan import Plan, PlanError, build_plan, load_plan, verify_plan, write_plan
 
 from .anthropic_compat import AnthropicCompatAdapter
@@ -76,6 +76,8 @@ def _trial_from_events(base: dict, events: list[Event], d: Deployment) -> Trial:
         error_kind=None if ok else classify(events),
         http_status=_status(events),
         output_text=end.data.get("text") if ok else None,
+        tool_calls=[ToolCall(name=e.data.get("name") or "", arguments=e.data.get("arguments") or "")
+                    for e in events if e.kind == "tool_call"] if ok else None,
         finish_reason=end.data.get("finish_reason") if ok else None,
         served_model=end.data.get("served_model"),
         served_provider=end.data.get("served_provider"),

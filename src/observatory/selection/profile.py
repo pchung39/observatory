@@ -3,6 +3,7 @@
 Token counts are estimates (characters ÷ 4) and are labelled so wherever they are shown.
 """
 
+import json
 import math
 import statistics
 from collections import Counter
@@ -14,6 +15,7 @@ from observatory.runner.render import messages_for
 from observatory.runner.store import Store
 
 DEFAULT_OUTPUT_CAP = 512
+TYPICAL_OUTPUT = DEFAULT_OUTPUT_CAP // 2  # guessed length of an answer nobody has measured yet
 CONTEXT_MARGIN = 1.25  # room above the longest input
 
 
@@ -55,12 +57,13 @@ class Profile:
     critical_errors: list[str]
     findings: list[Finding] = field(default_factory=list)
     input_tokens_mean: int = 0  # estimated
+    needs_one_call: bool = False  # the app allows only one tool call at a time
     output_tokens_typical: int = 0  # measured from the current model's answers, when known
 
     def call_cost(self, input_per_mtok: float, output_per_mtok: float) -> float:
         """What one typical call would cost at these prices."""
         tokens_in = self.input_tokens_mean or self.input_tokens_p95
-        tokens_out = self.output_tokens_typical or self.output_cap // 2
+        tokens_out = self.output_tokens_typical or min(self.output_cap // 2, TYPICAL_OUTPUT)
         return (tokens_in * input_per_mtok + tokens_out * output_per_mtok) / 1e6
 
     @property
@@ -92,15 +95,18 @@ def _p95(values: list[int]) -> int:
     return math.ceil(statistics.quantiles(values, n=20, method="inclusive")[-1])
 
 
-def profile(project: Project, workload_id: str) -> Profile:
+def profile(project: Project, workload_id: str, output_cap: int | None = None) -> Profile:
+    """`output_cap` is the limit the next run will use. Without it, the last run's stands."""
     w = project.workload(workload_id)
     cases = [c for c in project.cases[workload_id].cases if c.confirmed]
-    tokens = [sum(len(m["content"]) for m in messages_for(w, c, project.repo)) // 4
+    tools = len(json.dumps(w.request.tools)) if w.request.tools else 0
+    tokens = [(tools + sum(len(m["content"]) for m in messages_for(w, c, project.repo))) // 4
               for c in cases]
     inc = project.incumbent
     deployments = {d.id: d for d in project.deployments}
 
-    runs, findings_by_model, inc_costs, output_cap = [], {}, None, DEFAULT_OUTPUT_CAP
+    runs, findings_by_model, inc_costs = [], {}, None
+    last_cap = DEFAULT_OUTPUT_CAP
     inc_out: float | None = None
     db = project.root / "runs" / "observatory.db"
     if db.exists():
@@ -112,7 +118,7 @@ def profile(project: Project, workload_id: str) -> Profile:
         finally:
             store.close()
     for run in runs:  # oldest first, so the latest run per model wins
-        output_cap = run.max_output_tokens or output_cap
+        last_cap = run.max_output_tokens or last_cap
         rep = build(project, run.id)
         inc_results = rep.view.results.get(inc.id)
         inc_passed = (sum(cell_kind(r) == "pass" for r in inc_results.values())
@@ -139,12 +145,13 @@ def profile(project: Project, workload_id: str) -> Profile:
                 categories=dict(cats), format_only=kinds.count("format"),
                 current_passed=inc_passed)
 
+    output_cap = output_cap or last_cap
     if inc_costs is not None:
         cost, source = inc_costs, "measured"
     elif inc.price is not None and tokens:
         mean_in = statistics.fmean(tokens)
         cost = (mean_in * inc.price.input_per_mtok
-                + 0.5 * output_cap * inc.price.output_per_mtok) / 1e6
+                + min(output_cap / 2, TYPICAL_OUTPUT) * inc.price.output_per_mtok) / 1e6
         source = "estimated"
     else:
         cost, source = None, None
@@ -160,7 +167,9 @@ def profile(project: Project, workload_id: str) -> Profile:
             isinstance(x, JsonSchemaCheck) or x.type == "json_object"
             for c in cases for x in c.expect),
         needs_schema=any(isinstance(x, JsonSchemaCheck) for c in cases for x in c.expect),
-        needs_tools=w.required.tools, min_context=w.required.min_context,
+        needs_tools=w.required.tools,
+        needs_one_call=w.request.settings.get("parallel_tool_calls") is False,
+        min_context=w.required.min_context,
         calls_per_day=w.traffic.calls_per_day if w.traffic else None,
         incumbent_id=inc.id, incumbent_model=inc.model,
         incumbent_cost_per_call=cost, incumbent_cost_source=source,

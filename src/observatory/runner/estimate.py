@@ -33,7 +33,8 @@ class Estimate:
 
 def estimate(request: ChatRequest, d: Deployment) -> Estimate:
     body = {"model": request.model, "messages": request.messages,
-            "max_tokens": request.max_tokens, **request.extra}
+            "max_tokens": request.max_tokens, **request.extra,
+            **({"tools": request.tools} if request.tools else {})}
     in_ceiling = len(json.dumps(body, ensure_ascii=False).encode())
     out_cap = request.max_tokens
     if d.provider == "offline":
@@ -42,6 +43,7 @@ def estimate(request: ChatRequest, d: Deployment) -> Estimate:
         return Estimate(in_ceiling, out_cap, None, None, False)
     p = d.price
     chars = sum(len(m["content"]) for m in request.messages if isinstance(m.get("content"), str))
+    chars += len(json.dumps(request.tools, ensure_ascii=False)) if request.tools else 0
     ceiling = (in_ceiling * p.input_per_mtok + out_cap * p.output_per_mtok) / 1e6
     typical = (chars / CHARS_PER_TOKEN * p.input_per_mtok
                + out_cap * TYPICAL_OUTPUT_SHARE * p.output_per_mtok) / 1e6

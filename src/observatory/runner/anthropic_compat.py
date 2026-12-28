@@ -31,8 +31,23 @@ def _convert_tool(tool: dict[str, Any]) -> dict[str, Any]:
                                "input_schema": fn.get("parameters") or {"type": "object"}}
         if fn.get("description"):
             out["description"] = fn["description"]
+        if fn.get("strict") is not None:
+            out["strict"] = fn["strict"]
         return out
     return tool
+
+
+def _tool_choice(extra: dict[str, Any]) -> dict[str, Any]:
+    """The shared tool settings, taken out of `extra`, as Anthropic's one tool_choice."""
+    choice = extra.pop("tool_choice", None)
+    alone = extra.pop("parallel_tool_calls", None) is False
+    if isinstance(choice, dict) and isinstance(choice.get("function"), dict):
+        choice = {"type": "tool", "name": choice["function"]["name"]}
+    elif isinstance(choice, str):
+        choice = {"type": "any" if choice == "required" else choice}
+    if alone and (choice is None or choice["type"] != "none"):
+        choice = {**(choice or {"type": "auto"}), "disable_parallel_tool_use": True}
+    return {"tool_choice": choice} if choice else {}
 
 
 class AnthropicCompatAdapter:
@@ -63,8 +78,10 @@ class AnthropicCompatAdapter:
 
     def _body(self, req: ChatRequest) -> dict[str, Any]:
         system = [m["content"] for m in req.messages if m["role"] == "system"]
+        extra = dict(req.extra)
+        choice = _tool_choice(extra)
         body: dict[str, Any] = {
-            **req.extra,
+            **extra,
             "model": req.model,
             "max_tokens": req.max_tokens,
             "messages": [m for m in req.messages if m["role"] != "system"],
@@ -74,6 +91,7 @@ class AnthropicCompatAdapter:
             body["system"] = "\n\n".join(system)
         if req.tools:
             body["tools"] = [_convert_tool(t) for t in req.tools]
+            body |= choice
         return body
 
     def stream(self, request: ChatRequest) -> Iterator[Event]:

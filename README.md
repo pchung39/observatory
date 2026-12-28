@@ -109,8 +109,24 @@ If your current model fails most of the tests, there is no verdict: the tests ne
 It recognises the OpenAI, Anthropic, Google Gemini, Mistral, Cohere, Groq, Together and Ollama
 libraries, plus LiteLLM in Python and the Vercel AI SDK in TypeScript.
 
-**Listed but not testable yet:** calls that give the model tools, embeddings, and plain HTTP calls in
-Python. If part of a request can't be copied, the app tells you which part.
+**Listed but not testable yet:** calls whose tools can't be read from the code (built while the app
+runs, run by the host, or written in TypeScript), embeddings, and plain HTTP calls in Python. If part of a request can't be copied, the app tells you which part.
+
+## Calls that use tools
+
+An agent works in steps: the model asks for a tool, your app runs it, and the model goes on from the
+result. Observatory tests **the first step**, which is the model's first reply. It copies your tools
+from the code, gives every model the same ones, and **never runs them**.
+
+A test can ask for one of three things:
+
+- **Calls a tool:** this tool, with the values you choose to check. Leave free text, such as a
+  reason, unchecked.
+- **Must not call:** a tool that would be a mistake here, such as a refund that needs approval.
+- **Answers without a tool:** a plain answer, or a question back.
+
+A tool that doesn't exist, or values the tool can't take, always fail. A match on the first step says
+nothing about the later ones, so don't switch a whole agent because of it.
 
 ## Your data
 

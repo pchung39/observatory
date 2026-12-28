@@ -51,6 +51,7 @@ def call_code(language: str, body: dict, *, base_url: str, key_env: str | None,
               roles: list[str]) -> str:
     """The call as Python or TypeScript, using the openai library."""
     settings = {k: v for k, v in body.items() if k not in NOT_SETTINGS}
+    has_tools = bool(settings.pop("tools", None))  # the app has these already, so not repeated
     named = {k: v for k, v in settings.items() if k in NAMED}
     extra = {k: v for k, v in settings.items() if k not in NAMED}
     model, url = json.dumps(body["model"]), json.dumps(base_url)
@@ -72,10 +73,15 @@ def call_code(language: str, body: dict, *, base_url: str, key_env: str | None,
              "client = OpenAI(", f"    base_url={url},", f"    api_key={key},", ")", "",
              "response = client.chat.completions.create(", f"    model={model},",
              "    messages=[  # your prompt, unchanged", *said, "    ],"]
+    if has_tools:
+        lines.append("    tools=tools,  # yours, in OpenAI's format")
     lines += [f"    {k}={_literal(v, False, 1, len(k) + 1)}," for k, v in named.items()]
     if extra:
         lines.append(f"    extra_body={_literal(extra, False, 1, 11)},")
-    return "\n".join([*lines, ")", "answer = response.choices[0].message.content"])
+    end = ["message = response.choices[0].message",
+           "# message.tool_calls has the tools to run, message.content the answer"] if has_tools \
+        else ["answer = response.choices[0].message.content"]
+    return "\n".join([*lines, ")", *end])
 
 
 def _camel(name: str) -> str:

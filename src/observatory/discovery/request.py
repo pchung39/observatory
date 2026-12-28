@@ -17,6 +17,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from observatory.contracts import Parsing
+from observatory.contracts.tools import UnknownTool, shared_choice, shared_tool
 from observatory.discovery.python import (
     VALIDATORS,
     Frame,
@@ -29,6 +30,7 @@ from observatory.discovery.python import (
 )
 
 PORTABLE = ("temperature", "top_p", "response_format")  # settings that mean the same everywhere
+TOOL_SETTINGS = ("tool_choice", "parallel_tool_calls")
 LIMITS = ("max_tokens", "max_completion_tokens", "max_output_tokens")
 PROMPTS = ("system", "instructions", "messages", "input", "prompt", "contents")
 HANDLED = {*PORTABLE, *LIMITS, *PROMPTS, "model", "stream", "stream_options", "timeout", "tools",
@@ -50,6 +52,8 @@ class Request(BaseModel):
     inputs: list[str] = Field(default_factory=list)
     settings: dict[str, Any] = Field(default_factory=dict)
     max_tokens: int | None = None
+    tools: list[dict[str, Any]] | None = None  # in one shape, whichever API the app uses
+    tools_unread: str | None = None  # why the tools it gives the model could not be copied
     json_output: bool = False  # the app reads the answer as JSON
     parsing: Parsing = Parsing()
     files: list[str] = Field(default_factory=list)  # where the prompt's text was read
@@ -76,6 +80,7 @@ class _Reader:
     def __init__(self, root: Path, modules: dict[str, Module]) -> None:
         self.root, self.modules = root.resolve(), modules
         self.files: list[str] = []
+        self.keep_files = False  # note where constants are read, as text() always does
         self.names: dict[str, str] = {}  # placeholder -> the expression it stands for
 
     # names ------------------------------------------------------------------------------------
@@ -134,6 +139,9 @@ class _Reader:
             value = self.literal(node.operand, frame, depth + 1)
             if isinstance(value, (int, float)):
                 return -value
+        if (self.keep_files and isinstance(node, (ast.List, ast.Dict))
+                and frame.mod.path not in self.files):
+            self.files.append(frame.mod.path)
         if isinstance(node, ast.List):
             return [self.literal(x, frame, depth + 1) for x in node.elts]
         if isinstance(node, ast.Tuple):
@@ -148,6 +156,31 @@ class _Reader:
         if nxt is None:
             raise Unreadable(unparse(node, 40))
         return self.literal(*nxt, depth + 1)
+
+    def tools(self, node: ast.expr, frame: Frame) -> list[dict[str, Any]] | None:
+        """The tools the app gives the model. A list that anything adds to is unreadable."""
+        at: tuple[ast.expr, Frame] | None = (node, frame)
+        while at is not None and isinstance(at[0], (ast.Name, ast.Attribute)):
+            node, frame = at
+            at = self._follow(node, frame)
+            name = (dotted(node) or "").rpartition(".")[2]
+            if at is not None and at[1].func is None and _grows(name, at[1].mod.tree):
+                raise Unreadable(f"`{name}` changes while the app runs")
+        if at is not None:
+            node, frame = at
+        self.keep_files = True
+        try:
+            found = self.literal(node, frame)
+        finally:
+            self.keep_files = False
+        if not found:
+            return None
+        if not isinstance(found, (list, tuple)):
+            raise Unreadable(f"`{unparse(node, 40)}`")
+        try:
+            return [shared_tool(t) for t in found]
+        except UnknownTool as e:
+            raise Unreadable(str(e)) from e
 
     def schema(self, node: ast.expr, mod: Module) -> dict[str, Any]:
         """The JSON schema pydantic makes for a flat model of plain types. Anything else
@@ -481,7 +514,7 @@ def _reading(call: ast.Call, frame: Frame, r: _Reader) -> tuple[Parsing, bool]:
             if id(scope) not in own:
                 continue
             name = dotted(n.func) or ""
-            if name in ("json.loads", "loads"):
+            if name in ("json.loads", "loads") and not _tool_arguments(n):
                 as_json = True
                 arg = n.args[0] if n.args else None
                 if (isinstance(arg, ast.BinOp) and isinstance(arg.op, ast.Add)
@@ -490,6 +523,21 @@ def _reading(call: ast.Call, frame: Frame, r: _Reader) -> tuple[Parsing, bool]:
             as_json |= name.rpartition(".")[2] in VALIDATORS & {
                 "model_validate_json", "validate_json", "parse_raw"}
     return Parsing(code_fence=fence, prepend=prepend), as_json
+
+
+def _grows(name: str, tree: ast.AST) -> bool:
+    """Whether anything in the file adds to this list after it is written."""
+    return any((isinstance(n, ast.AugAssign) and dotted(n.target) == name)
+               or (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                   and dotted(n.func.value) == name
+                   and n.func.attr in ("append", "extend", "insert"))
+               for n in ast.walk(tree))
+
+
+def _tool_arguments(node: ast.Call) -> bool:
+    """json.loads(call.function.arguments) reads a tool call, not the answer."""
+    return any(isinstance(n, ast.Attribute) and n.attr == "arguments"
+               for a in node.args for n in ast.walk(a))
 
 
 def _strips_fence(node: ast.AST) -> bool:
@@ -545,9 +593,24 @@ def read_request(call: ast.Call, frame: Frame, modules: dict[str, Module], root:
 
     settings: dict[str, Any] = {}
     max_tokens = None
+    tools = tools_unread = None
+    if "tools" in args or "functions" in args:
+        try:
+            if "tools" not in args:
+                raise Unreadable("the older `functions` setting")
+            tools = r.tools(*args["tools"])
+        except Unreadable as e:
+            tools_unread = str(e)
+            missing.append(f"the tools: {e}")
     for name, (node, where) in args.items():
         try:
-            if name in PORTABLE:
+            if name in TOOL_SETTINGS and tools:
+                value = r.literal(node, where)
+                if name == "tool_choice":
+                    settings |= shared_choice(value)
+                elif value is not None:
+                    settings[name] = value
+            elif name in PORTABLE:
                 value = r.literal(node, where)
                 if value is not None:
                     settings[name] = value
@@ -556,6 +619,8 @@ def read_request(call: ast.Call, frame: Frame, modules: dict[str, Module], root:
                 max_tokens = value if isinstance(value, int) and value > 0 else max_tokens
             elif name not in HANDLED:
                 missing.append(f"the setting {name}")
+        except UnknownTool:
+            missing.append(f"the setting {name}")
         except Unreadable:
             missing.append(f"the setting {name}, which is worked out while the app runs")
 
@@ -567,5 +632,6 @@ def read_request(call: ast.Call, frame: Frame, modules: dict[str, Module], root:
         copied=copied, system=joined if fields or joined is None else _plain(joined),
         fill_system=bool(fields), user=user, prefill=prefill,
         inputs=[n for n in r.names if n in used], settings=settings, max_tokens=max_tokens,
+        tools=tools, tools_unread=tools_unread,
         json_output=as_json or "response_format" in settings, parsing=parsing,
         files=r.files, not_copied=list(dict.fromkeys(missing)))

@@ -2,6 +2,8 @@
 
 Rules:
 - A failed attempt is not graded: outcome "error", category infrastructure_failure.
+- Every tool call must name one of the app's tools and fit its inputs, whatever the test asks.
+  No tool is ever run.
 - Checks run in order. After the first failure the rest are "not_run".
 - A format failure (json_object, json_schema) is bad_format.
 - A wrong value takes the category of a matching known_wrong entry, else wrong_value.
@@ -29,12 +31,17 @@ from observatory.contracts import (
     JsonObject,
     JsonSchemaCheck,
     MaxOutputTokens,
+    NoToolCall,
     Parsing,
     Regex,
+    ToolCall,
+    ToolCallCheck,
     Trial,
 )
+from observatory.contracts.tools import tool_inputs
 
-GRADER_VERSION = "3"
+GRADER_VERSION = "4"
+CALLS = -1  # the index of the check every test gets when the app gives the model tools
 
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _STRAY_CLOSE = re.compile(r"^.*?</think>", re.DOTALL | re.IGNORECASE)
@@ -89,6 +96,58 @@ def _field(answer: Any, path: str) -> Any:
     return answer
 
 
+def _arguments(call: ToolCall) -> Any:
+    """What a call passes. Some models leave it empty for a tool that takes nothing."""
+    return _parse(call.arguments) if call.arguments.strip() else {}
+
+
+def _misuse(calls: list[ToolCall], tools: list[dict]) -> str | None:
+    """The first call the app itself could not have run."""
+    inputs = tool_inputs(tools)
+    for c in calls:
+        if c.name not in inputs:
+            return f"called {c.name or 'a tool with no name'}, which is not one of your tools"
+        args = _arguments(c)
+        if args is _MISSING:
+            return f"the arguments for {c.name} are not valid JSON"
+        errors = sorted(Draft202012Validator(inputs[c.name]).iter_errors(args),
+                        key=lambda e: [str(p) for p in e.path])
+        if errors:
+            return f"the arguments do not fit {c.name}: {errors[0].message}"
+    return None
+
+
+def _same(got: Any, want: Any) -> bool:
+    """Equal, but never true for 1, which Python would allow."""
+    return got == want and isinstance(got, bool) == isinstance(want, bool)
+
+
+def _called(check: ToolCallCheck, calls: list[ToolCall], text: str) -> str | None:
+    """Why no call is the one the test asks for, or None when one is."""
+    mine = [_arguments(c) for c in calls if c.name == check.name]
+    if not mine:
+        if calls:
+            return f"called {_names(calls)}, not {check.name}"
+        if check.name in text:
+            return f"wrote about {check.name} but did not call it"
+        return f"did not call {check.name}"
+    first = None
+    for args in mine:
+        args = args if isinstance(args, dict) else {}
+        wrong = [k for k, v in check.arguments.items() if k not in args or not _same(args[k], v)]
+        if not wrong:
+            return None
+        k = wrong[0]
+        got = json.dumps(args[k], ensure_ascii=False) if k in args else "missing"
+        want = json.dumps(check.arguments[k], ensure_ascii=False)
+        first = first or f"called {check.name}, but {k} was {got}, expected {want}"
+    return first
+
+
+def _names(calls: list[ToolCall]) -> str:
+    return ", ".join(dict.fromkeys(c.name for c in calls))
+
+
 def _run_check(check: Check, text: str, answer: Any, trial: Trial) -> tuple[Status, str]:
     match check:
         case JsonObject():
@@ -129,6 +188,19 @@ def _run_check(check: Check, text: str, answer: Any, trial: Trial) -> tuple[Stat
             ok = trial.output_tokens <= check.max
             return ("pass", "") if ok else ("fail", f"{trial.output_tokens} output tokens > "
                                                     f"{check.max}")
+        case ToolCallCheck() | NoToolCall() if trial.tool_calls is None:
+            return "unknown", "the model's tool calls were not recorded"
+        case ToolCallCheck():
+            why = _called(check, trial.tool_calls, text)
+            return ("fail", why) if why else ("pass", "")
+        case NoToolCall():
+            made = [c for c in trial.tool_calls if check.name in (None, c.name)]
+            if not made and trial.finish_reason == "length":
+                return "fail", "ran out of room before finishing its answer"
+            if not made:
+                return "pass", ""
+            return "fail", f"called {_names(made)}" + (
+                ", which it must not" if check.name else " instead of answering")
     raise TypeError(f"unhandled check {check!r}")
 
 
@@ -164,6 +236,8 @@ def _category(case: Case, check: Check, status: Status, text: str, answer: Any,
     """Return (category, extra detail) for the first failing check."""
     if status == "unknown":
         return "unmeasured", ""
+    if isinstance(check, (ToolCallCheck, NoToolCall)):
+        return "wrong_tool_call", ""
     if isinstance(check, (JsonObject, JsonSchemaCheck)):
         if embedded is not None:
             hit = _embedded_matches(case, embedded)
@@ -184,7 +258,8 @@ def as_app_reads(text: str, parsing: Parsing) -> str:
     return parsing.prepend + text
 
 
-def grade(case: Case, trial: Trial, parsing: Parsing = Parsing()) -> Grade:  # noqa: B008
+def grade(case: Case, trial: Trial, parsing: Parsing = Parsing(),  # noqa: B008
+          tools: list[dict] | None = None) -> Grade:
     base = {"case_id": case.id, "deployment_id": trial.deployment_id}
     if trial.status == "error" or trial.output_text is None:
         return Grade(**base, outcome="error", category="infrastructure_failure",
@@ -192,6 +267,17 @@ def grade(case: Case, trial: Trial, parsing: Parsing = Parsing()) -> Grade:  # n
     text, stripped = strip_reasoning(trial.output_text)
     text = as_app_reads(text, parsing)
     answer = _parse(text)
+    misuse = None
+    if tools and trial.tool_calls is not None:
+        misuse = _misuse(trial.tool_calls, tools)
+        if not trial.tool_calls and not text.strip():
+            misuse = "sent back no text and called no tool"
+    if misuse:
+        return Grade(**base, outcome="fail", category="bad_tool_call", detail=misuse,
+                     reasoning_stripped=stripped,
+                     checks=[CheckResult(CALLS, "tool_inputs", "fail", misuse),
+                             *(CheckResult(i, c.type, "not_run")
+                               for i, c in enumerate(case.expect))])
     results: list[CheckResult] = []
     failed: tuple[Check, Status, str] | None = None
     for i, check in enumerate(case.expect):

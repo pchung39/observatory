@@ -48,9 +48,24 @@ class MaxOutputTokens(Strict):
     max: int
 
 
+class ToolCallCheck(Strict):
+    """The reply must call this tool. Only the arguments listed here are compared."""
+
+    type: Literal["tool_call"]
+    name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class NoToolCall(Strict):
+    """The reply must not call this tool, or any tool when no name is given."""
+
+    type: Literal["no_tool_call"]
+    name: str | None = None
+
+
 Check = Annotated[
     JsonObject | JsonSchemaCheck | FieldEquals | FieldIn | ExactText | Contains | Regex
-    | MaxOutputTokens,
+    | MaxOutputTokens | ToolCallCheck | NoToolCall,
     Field(discriminator="type"),
 ]
 

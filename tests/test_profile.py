@@ -83,3 +83,17 @@ def test_findings_ignore_screens_run_on_the_holdout(tmp_path) -> None:
     run_workload(p, "deployment-lookup", run_id="dev-run")
     run_workload(p, "deployment-lookup", split="holdout", run_id="holdout-run")
     assert {f.run_id for f in profile(p, "deployment-lookup").findings} == {"dev-run"}
+
+
+def test_the_limit_of_the_run_to_come_decides_who_is_eligible(project) -> None:
+    """Models that always think were ruled out by a 512-token limit no run would use."""
+    from dataclasses import replace
+
+    from observatory.selection.eligibility import REASONING_MIN_CAP
+    p = profile(project, "deployment-lookup", output_cap=4096)
+    assert p.output_cap == 4096 >= REASONING_MIN_CAP
+    # room to think is not what a typical answer uses, so the cost estimate stays put
+    before = profile(project, "deployment-lookup")
+    assert p.call_cost(1, 1) == before.call_cost(1, 1)
+    assert p.incumbent_cost_per_call == before.incumbent_cost_per_call
+    assert replace(p, output_cap=200).call_cost(0, 1e6) == 100

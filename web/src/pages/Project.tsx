@@ -77,7 +77,7 @@ export default function Project({ demo, scan, onScan, onChoose, onSaved }: Props
       <div className="content">
         <section className="intro">
           <div className="stack"><h1>{scan.calls.length === 0 ? "No AI calls found" : `${scan.calls.length} AI call${scan.calls.length === 1 ? "" : "s"} in ${name}`}</h1>
-            {scan.calls.length > 0 && <p className="lede">{ready} can be tested now.{tools > 0 && ` ${tools} use${tools === 1 ? "s" : ""} tools, which isn't supported yet.`}
+            {scan.calls.length > 0 && <p className="lede">{ready} can be tested now.{tools > 0 && ` ${tools} can't be yet, because ${tools === 1 ? "its" : "their"} tools couldn't be read.`}
               {scan.possible.length > 0 && ` ${scan.possible.length} more ${scan.possible.length === 1 ? "is" : "are"} listed below with the reason ${scan.possible.length === 1 ? "it" : "they"} can't be tested.`}</p>}
             <span className="mono faint">{scan.root} · {scan.files_read} files read, none run</span></div>
           <button className="btn ghost" onClick={() => setChanging((c) => !c)}>{changing ? "Cancel" : "Change project"}</button>
@@ -98,7 +98,7 @@ export default function Project({ demo, scan, onScan, onChoose, onSaved }: Props
                   return (
                     <button key={c.id} className={`li ${i === sel ? "on" : ""}`} role="radio" aria-checked={i === sel} onClick={() => setSel(i)}>
                       <span className="row between" style={{ flexWrap: "nowrap" }}><span className="t">{c.id}</span>
-                        {c.unsupported ? <span className="small muted" style={{ whiteSpace: "nowrap" }}>Uses tools</span> : saved.includes(c.id) ? <span className="small has-tests"><Icon name="check" size={13} />Tests saved</span> : null}</span>
+                        {c.unsupported ? <span className="small muted" style={{ whiteSpace: "nowrap" }}>Can't be tested</span> : saved.includes(c.id) ? <span className="small has-tests"><Icon name="check" size={13} />Tests saved</span> : c.request.tools ? <span className="small muted" style={{ whiteSpace: "nowrap" }}>Uses tools</span> : null}</span>
                       <span className="li-model"><Logo name={modelName(w.model) === w.model.value ? w.model.value : w.provider.value} size={16} /><span>{modelName(w.model)}</span></span>
                       <span className="mono faint">{c.snippet.path}:{c.snippet.focus}</span>
                     </button>
@@ -124,7 +124,7 @@ const clip = (s: string, n = 140) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
 function Detail({ call }: { call: Call }) {
   const [tab, setTab] = useState<"flow" | "code">("flow");
-  const w = call.workload, h = call.harness;
+  const w = call.workload, h = call.harness, tools = call.request.tools ?? [];
   const parse: Fact = h?.on_bad_output && h.on_bad_output.status !== "unknown" ? h.on_bad_output : w.call.validation;
   const flow: [string, Fact][] = [
     ["Input", h?.upstream ?? w.call.inputs], ["Prompt", w.call.prompt], ["Model", w.call.model],
@@ -149,6 +149,8 @@ function Detail({ call }: { call: Call }) {
         <div className="pb stack" style={{ gap: 20 }}>
           {call.unsupported && <div className="callout warn"><Icon name="warn" />
             <span><b>Not supported yet.</b> Observatory can't test this call fairly: {call.unsupported}.</span></div>}
+          {tools.length > 0 && <div className="callout info"><Icon name="info" />
+            <span><b>Tests check the first step.</b> This call can use {tools.length === 1 ? "a tool" : `${tools.length} tools`}: {tools.map((t, i) => <span key={t.function.name}>{i > 0 && ", "}<span className="mono">{t.function.name}</span></span>)}. Observatory checks what the model asks for in its first reply. It never runs your tools.</span></div>}
           <div className="flow" role="list" aria-label="How the call flows through the app">
             {flow.map(([k, f]) => (
               <div key={k} role="listitem" className={`node ${f.status}`}>

@@ -121,8 +121,11 @@ def eligible(resolved: Resolved, prof: Profile, c: Constraints, licenses: Licens
         return None
 
     def tools(m: CatalogModel, e: Endpoint) -> str | None:
-        return "no tool calling; the workload uses tools" if prof.needs_tools and not e.tools \
-            else None
+        if prof.needs_tools and not e.tools:
+            return "no tool calling; the workload uses tools"
+        if prof.needs_one_call and e.one_call is False:
+            return "cannot be limited to one tool call at a time, as your app asks"
+        return None
 
     def context(m: CatalogModel, e: Endpoint) -> str | None:
         ctx = e.context or m.context

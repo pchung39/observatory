@@ -112,7 +112,7 @@ def refund(ticket):
         messages.append({"role": "assistant", "content": resp.content})
     return resp
 ''',
-    "agent/tools.py": "TOOLS = []\n",
+    "agent/tools.py": "TOOLS = []\nTOOLS.append(load('refund'))\n",
     "agent/opaque.py": '''
 import anthropic
 from somewhere import load_prompt
@@ -160,7 +160,7 @@ def test_calls_that_cannot_be_tested_are_listed_not_dropped(repo: Path) -> None:
     assert sum(p["path"] == "agent/guard.py" for p in ws.scan(repo)["possible"]) == 1
 
 
-def test_a_call_with_tools_is_not_supported_yet(repo: Path) -> None:
+def test_a_call_whose_tools_are_built_elsewhere_is_blocked(repo: Path) -> None:
     calls = _calls(repo)
     assert "tools" in calls["refund"]["unsupported"] and calls["classify"]["unsupported"] is None
     with pytest.raises(ws.WorkspaceError, match="tools"):

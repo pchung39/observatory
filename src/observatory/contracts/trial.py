@@ -7,6 +7,15 @@ from pydantic import BaseModel, ConfigDict
 from .deployment import Deployment
 
 
+class ToolCall(BaseModel):
+    """A tool the model asked for. Observatory records it and never runs it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    arguments: str = ""  # exactly what the model wrote, which may not be valid JSON
+
+
 class Trial(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -23,6 +32,7 @@ class Trial(BaseModel):
     error_kind: str | None = None
     http_status: int | None = None
     output_text: str | None = None  # the full answer text; None when the attempt failed
+    tool_calls: list[ToolCall] | None = None  # None: not recorded (older runs, failed attempts)
     finish_reason: str | None = None  # why the answer ended: stop, length (hit max_tokens), ...
     served_model: str | None = None  # what the server says it ran; None if not reported
     served_provider: str | None = None  # e.g. the host OpenRouter routed to

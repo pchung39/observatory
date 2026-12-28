@@ -11,6 +11,7 @@ Everything is written under <project>/.observatory-demo/, never .observatory/.
 """
 
 import hashlib
+import json
 import os
 import re
 import time
@@ -22,6 +23,7 @@ from typing import Any
 import yaml
 
 from observatory.contracts import Deployment, load_project
+from observatory.contracts.tools import tool_inputs
 from observatory.runner.run import make_provider
 
 FOLDER = ".observatory-demo"
@@ -75,6 +77,19 @@ def _json(call: dict) -> bool:
     return "json" in call["workload"]["call"]["response_format"]["value"].lower()
 
 
+def _calls(tools: list[dict], n: int, ref: str) -> dict:
+    """What a demo test asks of the tools: mostly a call, sometimes none, sometimes not that one."""
+    inputs = list(tool_inputs(tools).items())
+    if n % 4 == 0:
+        return {"must": None, "never": [], "none": True}
+    if n % 5 == 0:
+        return {"must": None, "never": [inputs[-1][0]], "none": False}
+    name, schema = inputs[n % len(inputs)]
+    text = [k for k, v in (schema.get("properties") or {}).items() if v.get("type") == "string"]
+    return {"must": {"name": name, "arguments": {text[0]: ref} if text else {}}, "never": [],
+            "none": False}
+
+
 def draft(call: dict, count: int, avoid: list[str]) -> dict:
     """Tests shaped to the call's inputs and answer format, as the drafting model would return."""
     time.sleep(THINK_S)
@@ -92,9 +107,12 @@ def draft(call: dict, count: int, avoid: list[str]) -> dict:
         ref = f"REF-{1000 + int(_h(call['id'], cid) * 9000)}"
         values = {k: (text.format(ref=ref) if i == 0 else f"({k} for {cid})")
                   for i, k in enumerate(inputs)}
+        expect = {"answer": ref} if as_json else {"contains": ref}
+        calls = _calls(real["tools"], n, ref) if real.get("tools") else None
         cases.append({"id": cid, "tags": [tag], "critical": critical, "input": values,
                       "why": f"Demo: checks the {sid.replace('-', ' ')} situation.",
-                      "expect": {"answer": ref} if as_json else {"contains": ref}})
+                      "expect": expect if calls is None or calls["none"] else {}}
+                     | ({"calls": calls} if calls else {}))
     return {"summary": f"Demo tests for {call['id']}: find the one reference that matters.",
             "system": "You read a request and name the reference it is about.",
             "user": "\n".join(f"{k}: {{{k}}}" for k in inputs), "inputs": inputs,
@@ -207,6 +225,9 @@ def candidates(obs: Path, workload_id: str) -> dict:
                 "out": [
                     {"rule": "context", "label": "too small for your inputs", "count": 7,
                      "examples": ["Gemma 3 4B", "Llama 3.2 3B", "Phi-4 mini"]},
+                    {"rule": "tools", "label": "cannot use tools"} | {
+                     "count": 5, "examples": ["DeepSeek R1 Distill", "OLMo 3", "Yi 2"]}
+                    if w.request.tools else
                     {"rule": "structured_outputs", "label": "cannot guarantee JSON",
                      "count": 5, "examples": ["DeepSeek R1 Distill", "OLMo 3", "Yi 2"]},
                     {"rule": "cost_vs_current", "label": "not cheaper than now",
@@ -242,7 +263,7 @@ def write_scripts(obs: Path, workload_id: str | None = None) -> None:
         responses = {}
         for w in p.workloads if workload_id is None else [p.workload(workload_id)]:
             for c in p.cases.get(w.id).cases if p.cases.get(w.id) else []:
-                answer = _answer(d, role, c, w.required.json_output)
+                answer = _answer(d, role, c, w.required.json_output, w.request.tools or [])
                 if "text" in answer:  # the app writes the start itself, so a model does not
                     answer["text"] = answer["text"].removeprefix(w.parsing.prepend)
                 responses[c.id] = answer
@@ -250,7 +271,39 @@ def write_scripts(obs: Path, workload_id: str | None = None) -> None:
             {"version": 1, "responses": responses}, sort_keys=False, width=100))
 
 
-def _answer(d: Deployment, role: str, case: Any, as_json: bool) -> dict:
+def _call(tools: list[dict], name: str, given: dict) -> dict:
+    """A call the tool would accept: the values given, and something for whatever else it needs."""
+    schema = tool_inputs(tools)[name]
+    sample = {"string": "demo", "number": 1, "integer": 1, "boolean": True, "array": [],
+              "object": {}}
+    args = {k: (schema.get("properties", {}).get(k, {}).get("enum") or [
+        sample.get(str(schema.get("properties", {}).get(k, {}).get("type")), "demo")])[0]
+        for k in schema.get("required", [])} | given
+    return {"name": name, "arguments": json.dumps(args)}
+
+
+def _tool_answers(case: Any, tools: list[dict], good: str) -> tuple[dict, dict, dict] | None:
+    """A right reply, a wrong one, and a badly formatted one, for a test about tool calls."""
+    must = next((e for e in case.expect if e.type == "tool_call"), None)
+    never = next((e for e in case.expect if e.type == "no_tool_call"), None)
+    if must is None and never is None:
+        return None
+    names = list(tool_inputs(tools))
+    if must is None:
+        wrong = {"text": "", "tool_calls": [_call(tools, never.name or names[0], {})]}
+        return {"text": good}, wrong, wrong
+    right = _call(tools, must.name, must.arguments)
+    other = next((n for n in names if n != must.name), None)
+    off = {k: f"{v}-OLD" if isinstance(v, str) else v for k, v in must.arguments.items()}
+    wrong = [_call(tools, must.name, off)] if off != must.arguments else \
+        [_call(tools, other, {})] if other else []
+    return ({"text": "", "tool_calls": [right]},
+            {"text": "" if wrong else "Done.", "tool_calls": wrong},
+            {"text": f"<tool_call>{json.dumps(right)}</tool_call>"})
+
+
+def _answer(d: Deployment, role: str, case: Any, as_json: bool,
+            tools: list[dict] | None = None) -> dict:
     ref = next((str(getattr(e, "value", "")) for e in case.expect
                 if e.type in ("contains", "field_equals")), "REF-0000")
     field = next((e.field for e in case.expect if e.type == "field_equals"), "answer")
@@ -268,8 +321,14 @@ def _answer(d: Deployment, role: str, case: Any, as_json: bool) -> dict:
         thought = 150 + int(500 * _h("r", d.id, case.id))
         out |= {"reasoning_tokens": thought, "output_tokens": out["output_tokens"] + thought,
                 "first_reasoning_ms": round(ms * 0.2), "first_content_ms": round(ms * 0.65)}
+    good = f'{{"{field}": "{ref}"}}' if as_json else f"The request is about {ref}."
+    replies = _tool_answers(case, tools, good) if tools else None
+    if replies and roll < right + wrong + fmt:
+        at = 0 if roll < right else 1 if roll < right + wrong else 2
+        reply = replies[at]
+        return out | reply | {"finish_reason": "tool_calls" if reply.get("tool_calls") else "stop"}
     if roll < right:
-        text = f'{{"{field}": "{ref}"}}' if as_json else f"The request is about {ref}."
+        text = good
     elif roll < right + wrong:
         text = f'{{"{field}": "{ref}-OLD"}}' if as_json else "It is about the older reference."
     elif roll < right + wrong + fmt:

@@ -74,7 +74,7 @@ function stars(models: number, fit: number, picked: number) {
 }
 
 const RULES: [string, string[]][] = [
-  ["Can it do the job?", ["Takes your longest input", "Can write answers as long as you allow", "Returns JSON, if you need it", "Can turn thinking off, if your answer limit is short"]],
+  ["Can it do the job?", ["Takes your longest input", "Can write answers as long as you allow", "Returns JSON or calls tools, if you need it", "Can turn thinking off, if your answer limit is short"]],
   ["Can you rely on it?", ["A license that allows commercial use", "Not being retired in the next 30 days", "A host that was up 99% of the last day", "Compressed no further than 8-bit"]],
   ["Is it worth it?", ["A published price", "A typical call costs less than yours does now"]],
 ];
@@ -161,7 +161,7 @@ function YourCall() {
     <Part id="call" title="Every model gets your real call" text="Public benchmarks test someone else's prompt. Observatory reads yours from your code, and sends it to every model, including the one you use now.">
       <div className="mt-call">
         {CALL.map(([code, name, what]) => <div key={name}><pre>{code}</pre><p><b>{name}</b>{what}</p></div>)}
-        <p className="mt-foot">Python is copied exactly. In TypeScript an AI model reconstructs the prompt, and the app tells you so.</p>
+        <p className="mt-foot">Python is copied exactly. In TypeScript an AI model reconstructs the prompt, and the app tells you so. If your call gives the model tools, every model gets the same ones. They are never run, so the tests cover its first step.</p>
       </div>
     </Part>
   );
@@ -226,7 +226,7 @@ function Grader() {
             {a.steps[i] === "skip" ? <i /> : <Icon name={a.steps[i] === "ok" ? "check" : "x"} size={16} />}{c}{a.steps[i] === "skip" && <small>not run</small>}</li>)}</ol>
           <p className={`mt-grade ${a.kind}`}><Mark kind={a.kind} size={26} /><span><b>{OUTCOME[a.kind]}</b>{a.why}</span></p>
         </div>
-        <p className="mt-foot">Tests can also check for exact text, a phrase, a pattern, a set JSON shape or a maximum length.</p>
+        <p className="mt-foot">Tests can also check for exact text, a phrase, a pattern, a set JSON shape or a maximum length. For calls with tools, they check which tool the model asks for and the values you chose. A tool that doesn't exist, or values it can't take, always fail.</p>
       </div>
     </Part>
   );

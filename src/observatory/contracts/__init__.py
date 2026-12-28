@@ -12,11 +12,13 @@ from .case import (
     JsonSchemaCheck,
     KnownWrong,
     MaxOutputTokens,
+    NoToolCall,
     Regex,
+    ToolCallCheck,
 )
 from .deployment import Deployment, DeploymentsFile, Price
 from .project import ContractError, Project, load_project
-from .trial import Run, Trial
+from .trial import Run, ToolCall, Trial
 from .workload import (
     Acceptance,
     Constraints,
@@ -34,5 +36,5 @@ __all__ = [
     "ExactText", "FieldEquals", "FieldIn", "JsonObject", "JsonSchemaCheck", "KnownWrong",
     "Acceptance", "Constraints", "Route", "MaxOutputTokens", "Parsing", "Price", "Project", "Regex",
     "RequestTemplate", "Required", "Run", "Traffic",
-    "Trial", "Workload", "WorkloadsFile", "load_project",
+    "NoToolCall", "ToolCall", "ToolCallCheck", "Trial", "Workload", "WorkloadsFile", "load_project",
 ]
