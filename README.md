@@ -72,9 +72,24 @@ You see the estimated cost before each run starts.
 | --- | --- |
 | **1. Project** | Choose a folder or a GitHub URL. Observatory reads the code without running it and lists every AI call it finds, with the file and line. |
 | **2. Tests** | Mistral 5 Nano drafts 10 tests for the call you pick, or you start blank and write your own. Before a draft, you see exactly what will be sent. It only goes to hosts that OpenRouter lists as not collecting your data. |
-| **3. Models** | It suggests three open models: the strongest, the best value and the cheapest. You can swap in others. |
-| **4. Run** | Every model takes the same tests, including the one you use now. |
+| **3. Models** | It picks up to eight cheaper open models that fit the job, big and small. You can switch any of them off. |
+| **4. Run** | A quick tryout, then a final. All of them take your three most telling tests, next to the model you use now, and the best three take the rest. |
 | **5. Assessment** | Each open model is a match or not ready, with its cost, its speed and every answer to compare. |
+
+### The tryout
+
+Nobody can tell from a price list which model will do your job, so Observatory tries more of them on
+fewer tests. For 10 tests, that is at most 55 calls instead of 90.
+
+- **The three tests** are your critical ones first, then the most different kinds of input.
+- **A model goes out** if it misses a critical test your model got right. The three with the most
+  tests right go on, and the cheaper one wins a tie.
+- **Nothing is sent twice.** The tryout answers count towards the result.
+- **Bad luck happens.** The assessment says why each model went out, and any of them can still take
+  the full test.
+
+You approve the whole run once, after seeing which companies will read your tests and the most it
+could cost. If that is over your limit, the run doesn't start.
 
 ## What counts as a match
 
@@ -184,7 +199,7 @@ cd web && npm run dev     # frontend with live reload; run `uv run observatory` 
 | Folder | What's inside |
 | --- | --- |
 | `src/observatory/discovery` | Finds AI calls and copies their requests, without running your code |
-| `src/observatory/catalog`, `selection` | The model list, and how the three suggestions are picked |
+| `src/observatory/catalog`, `selection` | The model list, who gets to try, and who goes on to the final |
 | `src/observatory/runner` | Sends the calls, times them and saves everything |
 | `src/observatory/grading` | The fixed checks |
 | `src/observatory/web` | The local server, the five steps and the verdict |

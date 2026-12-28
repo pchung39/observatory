@@ -1,9 +1,9 @@
 // "How Observatory picks and grades": the whole method on one page, opened on demand.
 // One support ticket is followed from test to verdict. Every rule here mirrors the code that applies it:
-// selection/eligibility.py and picks.py, grading/grade.py, web/assess.py.
+// selection/eligibility.py, picks.py and tryout.py, grading/grade.py, web/assess.py.
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import type { Candidates } from "./api";
-import { Icon, LogoMark, Mark, OUTCOME, Tile } from "./ui";
+import { Icon, LogoMark, Mark, OUTCOME, Strip, Tile } from "./ui";
 
 type Considered = NonNullable<Candidates["considered"]>;
 
@@ -30,7 +30,7 @@ export default function Method({ open, onClose, considered, start }: { open: boo
       </div>
       <Picks c={considered} />
       <div className="mt-page">
-        <Roles />
+        <Tryout />
         <YourCall />
         <Tests />
         <Grader />
@@ -55,19 +55,20 @@ function Part({ id, title, text, children, wide }: { id?: string; title: string;
 
 const rnd = (i: number) => { const x = Math.sin(i * 91.7 + 4.1) * 43758.5453; return x - Math.floor(x); };
 
-const SPOTS: [string, number, number][] = [["Best value", 0.2, 0.6], ["Strongest", 0.53, 0.3], ["Cheapest", 0.83, 0.62]];
+/** Where the picked stars sit, spread across the sky. */
+const SPOTS: [number, number][] = [[0.08, 0.62], [0.2, 0.25], [0.32, 0.7], [0.45, 0.35], [0.57, 0.75], [0.68, 0.22], [0.8, 0.6], [0.93, 0.35]];
 
 /** A star for every open model: which are picked, which fit, and which are ruled out. Spread evenly at any width. */
 function stars(models: number, fit: number, picked: number) {
   const at = Array.from({ length: models }, (_, i) => [(0.5 + i * 0.7548776662) % 1, (0.5 + i * 0.569840291) % 1]);
   const all = at.map((_, i) => i);
-  const names = new Map(SPOTS.slice(0, picked).map(([name, x, y]) => {
+  const picks = new Set(SPOTS.slice(0, picked).map(([x, y]) => {
     const far = (i: number) => Math.hypot(at[i][0] - x, at[i][1] - y);
-    return [all.reduce((a, b) => (far(b) < far(a) ? b : a)), name];
+    return all.reduce((a, b) => (far(b) < far(a) ? b : a));
   }));
-  const fits = new Set(all.filter((i) => !names.has(i)).sort((a, b) => rnd(a) - rnd(b)).slice(0, Math.max(0, fit - picked)));
+  const fits = new Set(all.filter((i) => !picks.has(i)).sort((a, b) => rnd(a) - rnd(b)).slice(0, Math.max(0, fit - picked)));
   return at.map(([x, y], i) => ({
-    name: names.get(i), kind: names.has(i) ? "pick" : fits.has(i) ? "fit" : "out",
+    kind: picks.has(i) ? "pick" : fits.has(i) ? "fit" : "out",
     spot: { left: `${x * 100}%`, top: `${y * 100}%` },
     look: { "--s": 0.55 + rnd(i + 300) * 0.8, transitionDelay: `${rnd(i + 700) * 500}ms` } as CSSProperties,
   }));
@@ -82,7 +83,7 @@ const RULES: [string, string[]][] = [
 function Picks({ c }: { c?: Considered | null }) {
   const [stage, setStage] = useState(0);
   const touched = useRef(false);
-  const [sky] = useState(() => stars(c?.models ?? 180, c?.fit ?? 64, c?.picked ?? 3));
+  const [sky] = useState(() => stars(c?.models ?? 180, c?.fit ?? 64, c?.picked ?? 8));
   useEffect(() => {
     const timers = [1100, 2600].map((ms, i) => setTimeout(() => { if (!touched.current) setStage(i + 1); }, ms));
     return () => timers.forEach(clearTimeout);
@@ -90,15 +91,15 @@ function Picks({ c }: { c?: Considered | null }) {
   const stages: [string, string][] = [
     [c ? `${c.models} open models` : "Every open model", "Today's catalog, with every host that serves each one."],
     [c ? `${c.fit} fit your job` : "The ones that fit", "At least one host passes every check below."],
-    [c ? `${c.picked} to test` : "Three to test", "Each picked for its own reason."],
+    [c ? `${c.picked} to try out` : "Eight to try out", "Big and small, so you learn how small you can go."],
   ];
   return (
     <header className="night mt-hero" id="mt-picks">
       <div className="mt-wrap">
         <h1>How Observatory picks and grades</h1>
         <p className="mt-lede">Your real call, the same tests for every model, and fixed rules from start to finish. No AI model ever judges another.</p>
-        <div className={`mt-sky at-${stage}`} role="img" aria-label="Every open model as a star. Most are ruled out, some fit the job, and three are picked.">
-          {sky.map((s, i) => <span key={i} style={s.spot}><i className={s.kind} style={s.look} />{s.name && <b>{s.name}</b>}</span>)}
+        <div className={`mt-sky at-${stage}`} role="img" aria-label="Every open model as a star. Most are ruled out, some fit the job, and a few are picked.">
+          {sky.map((s, i) => <span key={i} style={s.spot}><i className={s.kind} style={s.look} /></span>)}
         </div>
         <div className="mt-stages" role="group" aria-label="Narrow the models down">
           {stages.map(([name, what], i) => (
@@ -113,36 +114,31 @@ function Picks({ c }: { c?: Considered | null }) {
   );
 }
 
-/** The three rules as small pictures. Bars are made-up models; the blue one is the pick. */
-const ROLES: { name: string; asks: string; rule: string; then: string; art: ReactNode; alt: string }[] = [
-  { name: "Strongest", asks: "Can any open model do this?", rule: "The highest score on an independent benchmark.", then: "If this one fails too, keep your current model.",
-    alt: "Bars of benchmark scores. The tallest is picked.",
-    art: <>{[46, 58, 40, 70, 92, 63, 52].map((h, i) => <rect key={i} className={h === 92 ? "on" : ""} x={8 + i * 34} y={108 - h} width="22" height={h} rx="4" />)}</> },
-  { name: "Best value", asks: "Do you need the strongest?", rule: "The most benchmark score for each dollar.", then: "Often most of the quality at a fraction of the price.",
-    alt: "Scores above a line, prices below it. The model with a high score and a low price is picked.",
-    art: <>{[[44, 30], [58, 44], [54, 12], [66, 50], [36, 18], [62, 38], [48, 34]].map(([up, down], i) => (
-      <g key={i} className={i === 2 ? "on" : ""}><rect x={8 + i * 34} y={68 - up} width="22" height={up} rx="4" /><rect className="cost" x={8 + i * 34} y={72} width="22" height={down * 0.72} rx="4" /></g>))}
-      </> },
-  { name: "Cheapest", asks: "Is the job easy enough for a small one?", rule: "The lowest price, from 7 billion parameters up.", then: "If it passes, you save the most.",
-    alt: "Bars of prices, low to high. The two cheapest are too small, so the third is picked.",
-    art: <>{[16, 24, 32, 46, 58, 74, 90].map((h, i) => <rect key={i} className={i === 2 ? "on" : i < 2 ? "small" : ""} x={8 + i * 34} y={108 - h} width="22" height={h} rx="4" />)}
-      <text x="8" y="76">too small</text></> },
+/** One made-up run: tests right (1) and wrong (0), the first three being the tryout. */
+const FIELD: [string, string, string][] = [
+  ["Your model", "1111111101", "Takes every test"],
+  ["Model A", "1111111111", "Goes on"], ["Model B", "1111011101", "Goes on"], ["Model C", "1111010010", "Goes on"],
+  ["Model D", "111", "All right too, but costs more"], ["Model E", "110", "Got fewer right"],
+  ["Model F", "011", "Missed a critical test yours got right"], ["Model G", "010", "Missed a critical test yours got right"], ["Model H", "001", "Missed a critical test yours got right"],
 ];
 
-function Roles() {
+function Tryout() {
   return (
-    <Part wide title="Three picks, three questions" text="There is no blended score. Each pick tests a different idea, and all three come from different model families, so one weak family can't sink them all.">
-      <div className="mt-roles">
-        {ROLES.map((r) => (
-          <article key={r.name}>
-            <svg viewBox="0 0 244 112" role="img" aria-label={r.alt}>{r.art}</svg>
-            <span className="mt-tag">{r.name}</span>
-            <h3>{r.asks}</h3>
-            <p>{r.rule} <span>{r.then}</span></p>
-          </article>
+    <Part wide title="A quick tryout, then a final" text="Nobody can tell from a list which model will do your job. So up to eight take three of your tests, and only the best three take the rest. The tryout answers count, so nothing is sent twice.">
+      <div className="mt-field">
+        <div className="mt-try head"><span /><span className="mt-legs"><b>Tryout</b><b>Final</b></span><span /></div>
+        {FIELD.map(([who, got, what], i) => (
+          <div key={who} className={`mt-try ${i > 3 ? "gone" : ""}`}>
+            <b>{who}</b><Strip kinds={[...got].map((x) => (x === "1" ? "pass" : "wrong"))} names={[...got].map((_, n) => `Test ${n + 1}`)} of={10} /><span>{what}</span>
+          </div>
         ))}
       </div>
-      <p className="mt-foot">Each pick is tied to one host, so the price and speed you see are the ones you'd get. A model that can choose whether to think runs with thinking off.</p>
+      <ol className="mt-who">
+        <li><b>Who gets to try</b>Models that did well on your tests before go first. Half the other places go to the best public scores, half to one model of each size.</li>
+        <li><b>Which three tests</b>Your critical tests first, then the most different kinds of input.</li>
+        <li><b>Who goes on</b>A model that misses a critical test yours got right is out. Then it's the most tests right, and the cheaper one on a tie.</li>
+      </ol>
+      <p className="mt-foot">Three tests can put a good model out by bad luck, so you can give any of them the full test afterwards. With three open models or fewer, or three tests or fewer, everyone takes every test. Each model is tied to one host, so the price and speed you see are the ones you'd get. A model that can choose whether to think runs with thinking off.</p>
     </Part>
   );
 }

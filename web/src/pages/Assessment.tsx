@@ -134,7 +134,7 @@ function WentOut({ a, root, onDone }: { a: A; root: string; onDone: () => Promis
               {o.rest_calls > 0 && (
                 <span className="row">
                   <button className="btn ghost" disabled={going !== null} onClick={() => give(o)}>{going === o.id ? <><Spinner />{left ? `${left} to go` : "Grading"}</> : "Give it the full test"}</button>
-                  <span className="muted">{o.rest_calls} more calls{o.rest_usd > 0 ? `, at most ${usd(o.rest_usd)}` : ""}</span>
+                  <span className="muted">{o.rest_calls} more calls{a.models.length === 1 ? ", half of them to your model" : ""}{o.rest_usd > 0 ? `, at most ${usd(o.rest_usd)}` : ""}</span>
                 </span>
               )}
             </div>
