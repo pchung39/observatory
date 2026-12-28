@@ -1,5 +1,5 @@
-import { Fragment, type ReactNode, useEffect, useState } from "react";
-import { api, callText, q, type Assessment as A, type Cell, type ModelResult, secs, times, type TimeSplit, usd } from "../api";
+import { Fragment, type ReactNode, useCallback, useEffect, useState } from "react";
+import { api, callText, q, type Assessment as A, type Cell, type ModelResult, type Out, type RunStatus, secs, times, type TimeSplit, usd } from "../api";
 import Method from "../Method";
 import { Bar, Icon, Logo, Mark, OUTCOME, Spinner, Tile } from "../ui";
 
@@ -18,9 +18,8 @@ export default function Assessment({ root, runId, onGo }: { root: string; runId:
   const [open, setOpen] = useState(-1); // none chosen yet: the first in the list
   const [filter, setFilter] = useState<Filter>("all");
 
-  useEffect(() => {
-    api<A>(`/api/assessment/${runId}?${q({ path: root })}`).then((x) => setA({ ...x, models: ordered(x.models) })).catch((e) => setError(e.message));
-  }, [root, runId]);
+  const load = useCallback(() => api<A>(`/api/assessment/${runId}?${q({ path: root })}`).then((x) => setA({ ...x, models: ordered(x.models) })).catch((e) => setError(e.message)), [root, runId]);
+  useEffect(() => { load(); }, [load]);
 
   if (!a) return (<><Bar crumb={<b>Assessment</b>} /><div className="content">{error ? <p className="problem" role="alert">{error}</p> : <p className="row muted"><Spinner />Grading the answers</p>}</div></>);
 
@@ -66,18 +65,83 @@ export default function Assessment({ root, runId, onGo }: { root: string; runId:
           </div>
         </section>
 
-        <section className="stack" style={{ gap: 14 }}>
-          <div className="sec-h"><h2>Side by side</h2><p>Every model took the same tests. Red marks where it falls behind yours.</p></div>
-          <Compare a={a} cur={cur} critCount={critCount} />
-        </section>
+        {a.models.length > 1 && (
+          <section className="stack" style={{ gap: 14 }}>
+            <div className="sec-h"><h2>Side by side</h2><p>{a.out.length ? "The finalists took every test." : "Every model took the same tests."} Red marks where one falls behind yours.</p></div>
+            <Compare a={a} cur={cur} critCount={critCount} />
+          </section>
+        )}
 
-        <Timing models={a.models} note={a.speed_note} />
+        {a.out.length > 0 && <WentOut a={a} root={root} onDone={load} />}
+
+        {a.models.length > 1 && <Timing models={a.models} note={a.speed_note} />}
 
         <EveryTest a={a} open={open} setOpen={setOpen} filter={filter} setFilter={setFilter} />
 
         <Next a={a} onGo={onGo} jump={jump} />
       </div>
     </>
+  );
+}
+
+/** The models that went no further than the tryout. Three tests can be bad luck, so any of them can take the rest. */
+function WentOut({ a, root, onDone }: { a: A; root: string; onDone: () => Promise<unknown> }) {
+  const [going, setGoing] = useState<string | null>(null);
+  const [left, setLeft] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const give = async (o: Out) => {
+    setGoing(o.id); setLeft(o.rest_calls); setError(null);
+    try {
+      await api(`/api/run/${a.run_id}/full`, { path: root, model: o.id });
+      for (;;) {
+        const s = await api<RunStatus>(`/api/run/${a.run_id}?${q({ path: root })}`);
+        setLeft(Math.max(0, (s.planned ?? 0) - s.finished));
+        if (s.error) throw new Error(s.error);
+        if (s.done) break;
+        await new Promise((r) => setTimeout(r, 700));
+      }
+      await onDone();
+    } catch (e) { setError((e as Error).message); }
+    finally { setGoing(null); }
+  };
+
+  return (
+    <section className="panel outs">
+      <div className="ph"><div className="stack"><h2>Out in the tryout</h2><p>These took {a.tryout.length} tests and went no further. Three tests can be bad luck, so you can give any of them the rest.</p></div></div>
+      {error && <p className="problem" role="alert" style={{ margin: 16 }}>{error}</p>}
+      {a.out.map((o) => {
+        const cells = a.tryout.map((t) => [t, a.grid[o.id]?.[t]] as const);
+        const wrong = cells.filter(([, c]) => c && c.kind !== "pass");
+        return (
+          <details key={o.id}>
+            <summary>
+              <span className="o-name"><Logo name={o.name} size={22} />{o.name}</span>
+              <span className="o-marks" role="img" aria-label={`${o.passed} of ${o.total} right`}>{cells.map(([t, c]) => <Mark key={t} kind={c?.kind ?? "missing"} size={18} />)}</span>
+              <span className="o-why">{o.why}</span>
+              <Icon name="chev" size={16} />
+            </summary>
+            <div className="o-body">
+              {wrong.length > 0 && (
+                <ul>
+                  {wrong.map(([t, c]) => (
+                    <li key={t}><Mark kind={c!.kind} size={18} />
+                      <div><b>{t}</b> <span className="muted">· {t === o.test ? "critical, " : ""}{(OUTCOME[c!.kind] ?? c!.kind).toLowerCase()}</span>
+                        <span className="excerpt">{c!.calls?.length ? c!.calls.map((x) => callText(x.name, x.arguments)).join(", ") : c!.answer || "(no answer)"}</span></div></li>
+                  ))}
+                </ul>
+              )}
+              {o.rest_calls > 0 && (
+                <span className="row">
+                  <button className="btn ghost" disabled={going !== null} onClick={() => give(o)}>{going === o.id ? <><Spinner />{left ? `${left} to go` : "Grading"}</> : "Give it the full test"}</button>
+                  <span className="muted">{o.rest_calls} more calls{o.rest_usd > 0 ? `, at most ${usd(o.rest_usd)}` : ""}</span>
+                </span>
+              )}
+            </div>
+          </details>
+        );
+      })}
+    </section>
   );
 }
 
