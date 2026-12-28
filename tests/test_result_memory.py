@@ -224,3 +224,29 @@ def test_the_profile_and_the_assessment_name_the_same_critical_misses(obs: Path)
     found = {f.deployment_id: f.critical_failures for f in _learned(obs).findings}
     assert found == {d: seen[d] for d in found}
     assert any(found.values())
+
+
+# --- holdout tests never shape the suggestions --------------------------------------------------
+
+def _holdout(cases: list[dict]) -> list[dict]:
+    return [c for c in cases if c["split"] == "holdout"]
+
+
+@pytest.mark.parametrize("change", [
+    lambda cs: _holdout(cs)[0]["input"].update(question="long " * 100_000),
+    lambda cs: [c["expect"].append({"type": "json_object"}) for c in _holdout(cs)],
+    lambda cs: [c["expect"].append({"type": "json_schema", "schema": {"type": "object"}})
+                for c in _holdout(cs)],
+])
+def test_a_holdout_test_changes_nothing_the_picker_sees(
+        obs: Path, change: Callable[[list[dict]], object]) -> None:
+    def plain(cs: list[dict]) -> None:  # so that only a holdout test could ask for JSON
+        for c in cs:
+            c["expect"] = [e for e in c["expect"] if not e["type"].startswith("json")]
+
+    _cases(obs, plain)
+    _workload(obs, lambda w: w.setdefault("required", {}).update(json_output=False))
+    _run(obs)
+    before = _learned(obs)
+    _cases(obs, change)
+    assert _learned(obs) == before

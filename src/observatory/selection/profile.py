@@ -1,4 +1,5 @@
-"""What a workload needs, measured from its confirmed cases and earlier runs.
+"""What a workload needs, measured from its confirmed dev cases and earlier runs. Holdout cases
+are counted but never read: anything learned from them would shape the picks they later check.
 
 Token counts are estimates (characters ÷ 4) and are labelled so wherever they are shown.
 """
@@ -125,7 +126,8 @@ def _findings(project: Project, run: Run) -> dict[str, Finding]:
 def profile(project: Project, workload_id: str, output_cap: int | None = None) -> Profile:
     """`output_cap` is the limit the next run will use. Without it, the last run's stands."""
     w = project.workload(workload_id)
-    cases = [c for c in project.cases[workload_id].cases if c.confirmed]
+    confirmed = [c for c in project.cases[workload_id].cases if c.confirmed]
+    cases = [c for c in confirmed if c.split == "dev"]
     tools = len(json.dumps(w.request.tools)) if w.request.tools else 0
     tokens = [(tools + sum(len(m["content"]) for m in messages_for(w, c, project.repo))) // 4
               for c in cases]
@@ -171,9 +173,8 @@ def profile(project: Project, workload_id: str, output_cap: int | None = None) -
 
     return Profile(
         workload_id=workload_id, task_type=w.task_type,
-        confirmed_cases=len(cases),
-        dev_cases=sum(c.split == "dev" for c in cases),
-        holdout_cases=sum(c.split == "holdout" for c in cases),
+        confirmed_cases=len(confirmed), dev_cases=len(cases),
+        holdout_cases=sum(c.split == "holdout" for c in confirmed),
         input_tokens_p95=_p95(tokens), input_tokens_max=max(tokens, default=0),
         output_cap=output_cap,
         needs_json=w.required.json_output or any(
