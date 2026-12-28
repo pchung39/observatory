@@ -205,6 +205,7 @@ FIELD = [
      ("Fireworks", 0.30, 1.10, 620, 75), ("Moonshot AI", 0.32, 1.20, 540, 95)),
 ]
 SPEEDS = {(did, h[0]): h[3:] for did, *_, a, b in FIELD for h in (a, b) if h}
+USUAL_SPEED = (500, 100)  # for a model or host saved by an older demo and not listed now
 MORE_HOSTS = ("Nscale", "Crusoe", "BaseTen", "AkashML", "Phala", "Chutes", "SambaNova")
 
 
@@ -345,7 +346,7 @@ def _answer(d: Deployment, role: str, case: Any, as_json: bool,
         ms = lo + (hi - lo) * _h("t", d.id, case.id)
         wait, first = ms * 0.2, ms * 0.65
     else:  # about as fast as its host was said to be
-        latency, speed = SPEEDS[d.id, d.host]
+        latency, speed = SPEEDS.get((d.id, d.host), USUAL_SPEED)
         wait = latency * vary
         first = wait + thought / speed * 1000
         ms = first + written / speed * 1000

@@ -181,3 +181,19 @@ def test_the_demo_shows_models_that_think_and_one_told_not_to(repo: Path, offlin
     assert [m["thinking"] for m in models.values()] == ["on", "off", "off", "on"]
     assert models["current"]["time"]["thinking_ms"] > 0
     assert models["deepseek-v4-1-flash"]["time"]["thinking_ms"] == 0
+
+
+def test_a_demo_saved_with_a_model_we_no_longer_list_still_opens(
+        repo: Path, offline: None) -> None:
+    """The demo's models change between versions; a folder saved by an older one must not break."""
+    call = ws.scan(repo)["calls"][0]["id"]
+    draft = ws.draft_tests(repo, call)
+    current = next(m for m in ws.frontier_models() if m["model"].startswith("anthropic/"))
+    ws.save_tests(repo, call, draft, current, 2000)
+    pick = ws.candidates(repo, call)["picks"][0]["deployment"]
+    ws.use_models(repo, [pick | {"id": "llama-3-1-8b", "host": "DeepInfra",
+                                 "model": "meta-llama/llama-3.1-8b-instruct",
+                                 "script": "offline/llama-3-1-8b.yaml"}])
+    ws.save_tests(repo, call, draft, current, 2000)
+    assert (ws.obs_dir(repo) / "offline" / "llama-3-1-8b.yaml").exists()
+    assert ws.candidates(repo, call)["picks"]
