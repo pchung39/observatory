@@ -12,7 +12,10 @@ from observatory.plan import build_plan
 from observatory.report.terminal import CaseResult
 from observatory.runner.run import make_provider, resume_run, run_workload
 from observatory.runner.store import Store
+from observatory.selection.profile import profile
 from observatory.selection.tryout import Decision, decide, telling
+from observatory.web import workspace as ws
+from observatory.web.assess import assess
 
 
 def _case(cid: str, tag: str = "common", critical: bool = False) -> Case:
@@ -237,3 +240,61 @@ def test_a_call_with_no_known_result_in_the_tryout_still_shows_at_the_end(tmp_pa
     store.close()
     resume_run(load_project(obs), "r1")
     assert _saved(obs)[0].status == "uncertain"
+
+
+# --- what it says afterwards --------------------------------------------------------------------
+
+def _assessed(tmp_path: Path, models: dict[str, str] = FIELD) -> tuple[Path, dict]:
+    obs = make_project(tmp_path, models)
+    run_workload(load_project(obs), "w", run_id="r1")
+    return obs, assess(load_project(obs), "r1")
+
+
+def test_the_assessment_compares_finalists_and_lists_the_rest(tmp_path: Path) -> None:
+    _, a = _assessed(tmp_path)
+    assert {m["id"] for m in a["models"]} == {"current", "solid", "fine", "dear"}
+    assert all(m["total"] == 6 for m in a["models"])
+    assert a["best"] == "solid" and a["tryout"] == ["t1", "t2", "t3"]
+    assert [(o["id"], o["passed"], o["total"], o["why"], o["test"]) for o in a["out"]] == [
+        ("slip", 2, 3, "Missed a critical test your model got right", "t1"),
+        ("low", 2, 3, "Got 2 of 3 right; the finalists got more", None)]
+    assert set(a["grid"]["slip"]) == {"t1", "t2", "t3"}  # its answers can still be read
+
+
+def test_nobody_through_is_said_plainly(tmp_path: Path) -> None:
+    _, a = _assessed(tmp_path, {"current": "++++++"} | {f"m{i}": "x+++++" for i in range(4)})
+    assert a["headline"] == "Keep Current." and a["best"] is None and a["health"] is None
+    assert "None of the 4 open models" in a["subline"]
+    assert len(a["out"]) == 4 and len(a["tests"]) == 3 and a["next"]["action"] == "models"
+
+
+def test_without_a_tryout_nothing_is_listed_as_out(tmp_path: Path) -> None:
+    _, a = _assessed(tmp_path, dict(list(FIELD.items())[:4]))
+    assert a["out"] == [] and a["tryout"] == [] and len(a["models"]) == 4
+
+
+def test_going_out_is_remembered_on_the_tests_it_took(tmp_path: Path) -> None:
+    obs, _ = _assessed(tmp_path)
+    found = {f.model: f for f in profile(load_project(obs), "w").findings}
+    assert len(found) == 5
+    slip, low, solid = (found[f"org/{m}"] for m in ("slip", "low", "solid"))
+    assert (slip.cases, slip.passed, slip.current_passed) == (3, 2, 3)
+    assert slip.critical_failures == ["t1"]
+    assert (low.cases, low.passed, low.current_passed) == (3, 2, 3)
+    assert (solid.cases, solid.passed, solid.current_passed) == (6, 6, 6)
+
+
+def test_the_live_page_knows_who_went_out_and_what_is_left(tmp_path: Path) -> None:
+    obs, a = _assessed(tmp_path)
+    s = ws.run_status(obs.parent, "r1")
+    assert s["tryout"] == ["t1", "t2", "t3"] and s["finalists"] == ["solid", "fine", "dear"]
+    assert s["out"] == {o["id"]: o["why"] for o in a["out"]}
+    assert s["planned"] == s["finished"] == 6 * 3 + 4 * 3
+
+
+def test_a_run_that_could_pass_the_limit_does_not_start(tmp_path: Path) -> None:
+    """The page promises not to start one; it used to start and stop part way."""
+    obs = make_project(tmp_path, FIELD)
+    _priced(obs)
+    with pytest.raises(ws.WorkspaceError, match="limit"):
+        ws.start_run(obs.parent, "w", 0.000001)

@@ -117,7 +117,8 @@ def _findings(project: Project, run: Run) -> dict[str, Finding]:
             model=model, deployment_id=dep_id, run_id=run.id, split=run.split,
             cases=len(results), passed=kinds.count("pass"), errors=kinds.count("error"),
             categories=dict(cats), format_only=kinds.count("format"),
-            current_passed=sum(cell_kind(r) == "pass" for r in current.values())
+            # on the same tests: a model that went out in the tryout did not take them all
+            current_passed=sum(cell_kind(r) == "pass" for i, r in current.items() if i in results)
             if current else None,
             critical_failures=list(pair.critical_failures) if pair else [])
     return out

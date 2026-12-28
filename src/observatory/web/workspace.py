@@ -23,7 +23,7 @@ from jsonschema import Draft202012Validator
 
 from observatory.catalog.merge import load_licenses, load_patches, resolve, staleness
 from observatory.catalog.sync import catalog_client, load_snapshot, sync, write_snapshot
-from observatory.contracts import load_project
+from observatory.contracts import Run, load_project
 from observatory.contracts.tools import tool_inputs
 from observatory.discovery import discover
 from observatory.discovery.harness import build
@@ -31,12 +31,14 @@ from observatory.discovery.request import Request, read_request
 from observatory.discovery.scan import frames, generic_wrapper
 from observatory.discovery.scan import scan as raw_scan
 from observatory.plan import build_plan
+from observatory.report.terminal import tryout_of
 from observatory.runner.run import new_run_id, run_plan
 from observatory.runner.store import Store
 from observatory.selection.deploy import OPENROUTER_BASE, OPENROUTER_KEY_ENV, deployment_for
 from observatory.selection.eligibility import eligible
 from observatory.selection.picks import choose
 from observatory.selection.profile import profile as selection_profile
+from observatory.selection.tryout import FINALISTS
 from observatory.web import demo
 
 REPOS = Path.home() / ".observatory" / "repos"
@@ -718,6 +720,9 @@ def start_run(root: Path, workload_id: str, budget_usd: float) -> str:
     p = load_project(obs_dir(root))
     plan = build_plan(p, workload_id, split="dev", budget_usd=budget_usd,
                       max_output_tokens=_cap(p, workload_id))
+    if plan.ceiling_usd > budget_usd:
+        raise WorkspaceError(f"This could cost up to ${plan.ceiling_usd:.2f}, over your "
+                             f"${budget_usd:.2f} limit. Raise the limit or test fewer models.")
     rid = new_run_id()
     _RUNNING[rid] = {"planned": plan.requests, "error": None, "done": False}
 
@@ -737,9 +742,11 @@ def run_status(root: Path, run_id: str) -> dict:
     store = Store(obs_dir(root) / "runs" / "observatory.db")
     try:
         trials = store.trials(run_id)
+        run = next((r for r in store.list_runs() if r.id == run_id), None)  # None: not begun yet
     finally:
         store.close()
     p = load_project(obs_dir(root))
+    out = tryout_of(p, run_id).out if run and run.finalists is not None else {}
     last: dict[tuple[str, str], Any] = {}
     for t in trials:  # retries: the latest attempt for each model and test stands
         if t.status != "sent":
@@ -771,9 +778,21 @@ def run_status(root: Path, run_id: str) -> dict:
                "test": t.case_id, "kind": cells[t.deployment_id][t.case_id], "ms": t.total_ms,
                "excerpt": (t.output_text or _asked_for(t) or t.error or "")[:220]}
               for t in done[-6:]][::-1]
-    return {"run_id": run_id, "planned": state["planned"], "finished": len(done),
+    return {"run_id": run_id, "planned": _planned(run) if run else state["planned"],
+            "tryout": run.tryout if run else [], "finalists": run.finalists if run else None,
+            "out": {d: o.why for d, o in out.items() if d not in (run.finalists or [])},
+            "finished": len(done),
             "cells": cells, "stats": stats, "latest": latest, "names": names,
             "done": state["done"], "error": state["error"]}
+
+
+def _planned(run: Run) -> int:
+    """Calls a run will make: at most, until its tryout is decided."""
+    models, rest = len(run.deployment_ids), len(run.case_ids) - len(run.tryout)
+    if run.tryout:
+        on = FINALISTS if run.finalists is None else len(run.finalists)
+        return (models * len(run.tryout) + (rest * (on + 1) if on else 0)) * run.repeats
+    return models * rest * run.repeats
 
 
 def _asked_for(t: Any) -> str:

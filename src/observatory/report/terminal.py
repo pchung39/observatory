@@ -93,6 +93,11 @@ class RunView:
     tryout: tuple[str, ...] = ()  # the tests every model took first
     finalists: tuple[str, ...] | None = None  # who went on, best first; None: no tryout, or not yet
 
+    def went_out(self, dep_id: str) -> bool:
+        """It took the tryout and no more."""
+        return self.finalists is not None and dep_id not in (
+            *self.finalists, self.project.incumbent.id)
+
     @property
     def grades(self) -> dict[str, list[Grade]]:
         """One verdict per case, by deployment."""
@@ -233,7 +238,10 @@ def _paired(view: RunView, dep_id: str) -> Paired:
     inc = view.project.incumbent.id
     w = view.project.workload(view.workload_id)
     critical_cases = {c.id for c in view.cases.values() if c.critical}
-    return compare(view.grades[inc], view.grades[dep_id], critical_cases=critical_cases,
+    theirs = view.grades[inc]
+    if view.went_out(dep_id):  # compared on the tests both took
+        theirs = [g for g in theirs if g.case_id in view.results[dep_id]]
+    return compare(theirs, view.grades[dep_id], critical_cases=critical_cases,
                    critical_errors=set(w.critical_errors))
 
 

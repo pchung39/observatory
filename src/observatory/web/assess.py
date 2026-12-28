@@ -10,7 +10,15 @@ Fixed rules over graded results, never a model's opinion:
 import statistics
 
 from observatory.contracts import Project, RequestTemplate
-from observatory.report.terminal import RunView, _fail_line, build, cell_kind
+from observatory.report.terminal import (
+    Report,
+    RunView,
+    _fail_line,
+    build,
+    cell_kind,
+    tryout_of,
+)
+from observatory.selection.tryout import Out
 from observatory.web.snippet import call_code, language_of
 from observatory.web.timing import (
     cost_per_right,
@@ -42,7 +50,8 @@ def grade_grid(view: RunView) -> dict[str, dict[str, dict]]:
                 "detail": "passed" if kind == "pass" else detail or _fail_line(view.cases[cid], r),
                 "ms": r.trial.total_ms, "cost": r.trial.cost_usd}
 
-    return {d: {c: cell(d, c) for c in view.run_case_ids} for d in view.trials}
+    return {d: {c: cell(d, c) for c in (view.tryout if view.went_out(d) else view.run_case_ids)}
+            for d in view.trials}
 
 
 def assess(project: Project, run_id: str) -> dict:
@@ -50,10 +59,14 @@ def assess(project: Project, run_id: str) -> dict:
     view, inc = rep.view, rep.incumbent
     w = view.project.workload(view.workload_id)
     per_day = w.traffic.calls_per_day if w.traffic else None
-    cases = [view.cases[c] for c in view.run_case_ids]
     grid = grade_grid(view)
+    out = _out(project, rep)
+    stopped = bool(view.tryout) and not view.finalists  # nobody went on, so nor did the rest
+    cases = [view.cases[c] for c in (view.tryout if stopped else view.run_case_ids)]
     models = []
     for d in view.trials:
+        if view.went_out(d) or stopped and d != inc:
+            continue
         row = rep.rows[d]
         cells = grid[d]
         times = [c["ms"] for c in cells.values() if c.get("ms") is not None]
@@ -91,7 +104,7 @@ def assess(project: Project, run_id: str) -> dict:
             m |= {"verdict": "unclear"}
     best = None if health else _best(candidates)
     first_step = bool(w.request.tools)
-    headline, subline = _headline(best, models, first_step)
+    headline, subline = _headline(best, models, first_step, len(out))
     deps = {d.id: d for d in rep.project.deployments}
     switch = None
     if best is not None and best["verdict"] != "not_yet":
@@ -117,20 +130,41 @@ def assess(project: Project, run_id: str) -> dict:
             "headline": headline, "subline": subline, "offline": rep.offline,
             "health": health, "fidelity": _fidelity(w.request),
             "old_tests": _old_tests(view), "switch": switch,
-            "next": _next(best, models, len(cases), first_step), "first_step": first_step,
+            "tryout": list(view.tryout), "out": out,
+            "next": _next(best, models, len(cases), first_step, bool(out)),
+            "first_step": first_step,
             "speed_note": why_faster(best, next(m for m in models if m["current"]))
             if best is not None else None,
             "calls_per_month": per_day * 30 if per_day else None,
             "raw": str(project.root / "runs" / run_id / "raw")}
 
 
+def _out(project: Project, rep: Report) -> list[dict]:
+    """The models that went out in the tryout, best first, and why each did."""
+    if rep.view.finalists is None:
+        return []
+    reasons = tryout_of(project, rep.view.run_id).out
+    entries = []
+    for d in rep.view.trials:
+        if rep.view.went_out(d):
+            why = reasons.get(d, Out("The finalists did better"))
+            entries.append({"id": d, "name": rep.names[d], "passed": rep.rows[d].passed,
+                            "total": rep.rows[d].cases, "why": why.why, "test": why.test})
+    return sorted(entries, key=lambda e: -e["passed"])
+
+
 def _next(best: dict | None, models: list[dict], n_tests: int,
-          first_step: bool = False) -> dict:
+          first_step: bool = False, tried: bool = False) -> dict:
     """The one most useful thing to do with the verdict. `action` is what the app offers for it:
     copy (the call to paste), grid (open a test) or models."""
     cur = next(m for m in models if m["current"])
     if best is None:
-        if len(models) == 1:
+        if len(models) == 1 and tried and not _health(models):
+            return {"title": "Try other models", "read": [], "action": "models",
+                    "text": "Read why each one went out first. If an expected answer is wrong, fix "
+                            "that test. If not, go back to Models: the ones that fell short of "
+                            f"{cur['name']} won't be suggested again."}
+        if len(models) == 1 and not tried:
             return {"title": "Pick open models to compare", "read": [], "action": "models",
                     "text": f"Only {cur['name']} ran. Add one or more open models and run the "
                             "same tests."}
@@ -199,10 +233,13 @@ def _rank(v: str) -> int:
 
 
 def _headline(best: dict | None, models: list[dict],
-              first_step: bool = False) -> tuple[str, str]:
+              first_step: bool = False, out: int = 0) -> tuple[str, str]:
     """One short verdict sentence, and one line of detail under it."""
     if best is None:
-        if len(models) == 1:
+        if len(models) == 1 and out and not _health(models):
+            return (f"Keep {models[0]['name']}.",
+                    f"None of the {out} open models got through the tryout.")
+        if len(models) == 1 and not out:
             return "Only your current model ran.", "Add open models to compare."
         return "No verdict yet.", _health(models) or ""
     cur = next(m for m in models if m["current"])
