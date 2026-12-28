@@ -23,7 +23,8 @@ def _grades(c: Case) -> tuple[Any, ...]:
 
 def _answers_as(d: Deployment) -> dict[str, Any]:
     """Everything about a model that can change its answers."""
-    return d.model_dump(exclude={"id", "name", "price", "context", "api_key_env"})
+    return d.model_dump(exclude={"id", "name", "price", "context", "api_key_env",
+                                 "public_score"})
 
 
 def why_not(project: Project, run: Run, output_cap: int | None = None) -> str | None:

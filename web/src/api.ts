@@ -83,7 +83,7 @@ export type Cell = { kind: string; answer: string | null; calls?: { name: string
 export type TimeSplit = { waiting_ms: number; thinking_ms: number | null; writing_ms: number; hidden: boolean };
 export type ModelResult = {
   id: string; name: string; current: boolean; passed: number; total: number; errors: number; cutoff: number;
-  cost_per_call: number | null; monthly_cost: number | null; median_ms: number | null;
+  cost_per_call: number | null; monthly_cost: number | null; median_ms: number | null; first_word_ms: number | null;
   broken?: string[]; fixed?: string[]; critical?: string[]; saving?: number | null;
   verdict?: "replace" | "close" | "not_yet" | "unclear"; why?: string; reasons?: string[]; cap?: number | null;
   time?: TimeSplit | null; thinking?: "on" | "off" | null; writing_speed?: number | null; cost_per_right?: number | null;
@@ -96,7 +96,7 @@ export type Assessment = {
   run_id: string; workload: string; description: string; best: string | null; headline: string; subline: string; calls_per_month?: number | null;
   offline: boolean; raw: string; health: string | null; fidelity: string | null; old_tests?: string | null; first_step?: boolean; next: Step; speed_note?: string | null;
   switch: { name: string; model: string; host: string | null; base_url: string | null; key_env: string | null; where: string[]; language: "python" | "typescript"; code: string | null } | null;
-  tryout: string[]; out: Out[];
+  priority: Priority; tryout: string[]; out: Out[];
   models: ModelResult[]; grid: Record<string, Record<string, Cell>>;
   tests: { id: string; tags: string[]; critical: boolean; input: Record<string, string>; expect: Record<string, unknown>[] }[];
 };

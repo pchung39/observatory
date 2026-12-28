@@ -36,8 +36,9 @@ def _workload_hash(w: Workload) -> str:
 
 
 def settings_hash(d: Deployment) -> str:
-    """Everything that can change a result. The display name cannot, so it is left out."""
-    return hashlib.sha256(d.model_dump_json(exclude={"name"}).encode()).hexdigest()
+    """Everything that can change a result. The name and the public score cannot."""
+    return hashlib.sha256(
+        d.model_dump_json(exclude={"name", "public_score"}).encode()).hexdigest()
 
 
 class PlanDeployment(BaseModel):

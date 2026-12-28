@@ -97,7 +97,7 @@ def deployment_for(pick: Pick, prof: Profile, *, schema: dict[str, Any] | None) 
         id=slug(m.name, e.provider), name=m.name, role="candidate", provider="openai_compat",
         model=m.id + (f":{e.variant}" if e.variant else ""), host=e.provider,
         precision=e.precision, context=e.context, base_url=OPENROUTER_BASE,
-        api_key_env=OPENROUTER_KEY_ENV, params=params,
+        api_key_env=OPENROUTER_KEY_ENV, params=params, public_score=pick.score,
         price=Price(input_per_mtok=e.input_per_mtok, output_per_mtok=e.output_per_mtok,
                     source=e.source.url or "openrouter", as_of=e.source.at.date()),
     )

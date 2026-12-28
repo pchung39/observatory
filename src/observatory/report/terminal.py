@@ -194,7 +194,9 @@ def tryout_of(project: Project, run_id: str) -> Decision:
     view = _load(project, run_id)
     w = view.project.workload(view.workload_id)
     return decide([view.cases[c] for c in view.tryout], set(w.critical_errors), view.results,
-                  view.project.incumbent.id)
+                  view.project.incumbent.id, w.priority,
+                  {d.id: d.public_score for d in view.project.deployments
+                   if d.public_score is not None})
 
 
 def _median(values: list[float | None]) -> float | None:

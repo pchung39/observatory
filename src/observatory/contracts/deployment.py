@@ -31,6 +31,7 @@ class Deployment(Strict):
     api_key_env: str | None = None  # the name of an environment variable, never the key
     params: dict = Field(default_factory=dict)  # decoding parameters, merged into the request
     price: Price | None = None
+    public_score: float | None = None  # from the model list when it was picked; changes no answer
     script: str | None = None  # offline only: scripted responses, relative to .observatory/
 
     @property

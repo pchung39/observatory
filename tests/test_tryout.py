@@ -78,6 +78,39 @@ def test_a_tie_lost_on_price_says_so() -> None:
     assert d.out["e"].why == "Got 3 of 3 right, but costs more than the finalists"
 
 
+def _tie(priority: str, scores: dict[str, float] | None = None, marks: str = "+++") -> Decision:
+    """Four equally good models: the dearer, the quicker to start but the slower to finish."""
+    results = {"current": _took("current", "+++")}
+    for i, dep in enumerate("abcd"):
+        row = _took(dep, marks if dep == "d" else "+++", 0.01 * (i + 1))
+        results[dep] = {c: replace(r, trial=r.trial.model_copy(update={
+            "first_content_ms": 900.0 - 100 * i, "total_ms": 1000.0 + 100 * i}))
+            for c, r in row.items()}
+    return decide(CASES, set(), results, "current", priority, scores)
+
+
+def test_what_matters_most_settles_a_tie() -> None:
+    assert _tie("cost").finalists == ["a", "b", "c"]
+    quick = _tie("first_word")
+    assert quick.finalists == ["d", "c", "b"]
+    assert quick.out["a"].why == "Got 3 of 3 right, but its first word came later"
+    done = _tie("full_answer")
+    assert done.finalists == ["a", "b", "c"]
+    assert done.out["d"].why == "Got 3 of 3 right, but took longer to answer"
+    best = _tie("quality", {"a": 10, "b": 20, "c": 30, "d": 40})
+    assert best.finalists == ["d", "c", "b"]
+    assert best.out["a"].why == "Got 3 of 3 right, but has a lower public score"
+    unknown = _tie("quality", {"b": 20, "c": 30, "d": 40})
+    assert unknown.out["a"].why == "Got 3 of 3 right, but has no public score"
+    assert _tie("quality").finalists == ["a", "b", "c"]  # no scores at all: the cheaper
+
+
+def test_speed_never_beats_a_right_answer() -> None:
+    d = _tie("first_word", marks="++x")
+    assert d.finalists == ["c", "b", "a"]
+    assert d.out["d"].why == "Got 2 of 3 right; the finalists got more"
+
+
 def test_a_critical_miss_puts_a_model_out_whatever_its_score() -> None:
     d = _decide(a=("x++", 0.01), b=("+xx", 0.01))
     assert d.finalists == ["b"]
@@ -300,6 +333,17 @@ def test_a_run_that_could_pass_the_limit_does_not_start(tmp_path: Path) -> None:
     _priced(obs)
     with pytest.raises(ws.WorkspaceError, match="limit"):
         ws.start_run(obs.parent, "w", 0.000001)
+
+
+def test_a_run_is_judged_by_the_priority_it_was_started_with(tmp_path: Path) -> None:
+    """Changing it afterwards must not change who went out of a finished run."""
+    obs, a = _assessed(tmp_path)
+    path = obs / "workloads.yaml"
+    data = yaml.safe_load(path.read_text())
+    data["workloads"][0]["priority"] = "first_word"
+    path.write_text(yaml.safe_dump(data))
+    b = assess(load_project(obs), "r1")
+    assert b["priority"] == "cost" and b["out"] == a["out"] and b["best"] == a["best"]
 
 
 def test_what_matters_most_is_not_part_of_what_a_run_sends(tmp_path: Path) -> None:

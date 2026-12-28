@@ -7,9 +7,11 @@ Fixed rules over graded results, never a model's opinion:
   new mistakes to read first), both shown as a match, or not yet
 """
 
+import math
 import statistics
 
 from observatory.contracts import Project, RequestTemplate
+from observatory.contracts.workload import Priority
 from observatory.plan import load_plan, rest_of
 from observatory.report.terminal import (
     Report,
@@ -19,7 +21,7 @@ from observatory.report.terminal import (
     cell_kind,
     tryout_of,
 )
-from observatory.selection.tryout import Out
+from observatory.selection.tryout import Out, measured
 from observatory.web.snippet import call_code, language_of
 from observatory.web.timing import (
     cost_per_right,
@@ -80,7 +82,10 @@ def assess(project: Project, run_id: str) -> dict:
                  "cap": w.request.max_tokens,
                  "cost_per_call": cost, "monthly_cost": cost * per_day * 30
                  if cost is not None and per_day else None,
-                 "median_ms": median, "time": split_time(trials, median),
+                 "median_ms": median, "time": (parts := split_time(trials, median)),
+                 # from the parts shown, so the page and the verdict use the same number
+                 "first_word_ms": median - parts["writing_ms"] if parts and median is not None
+                 else measured(trials, "first_word"),
                  "thinking": thinking(sent_request(project.root, trials), trials),
                  "writing_speed": writing_speed(trials),
                  "cost_per_right": cost_per_right(trials, row.passed)}
@@ -103,9 +108,9 @@ def assess(project: Project, run_id: str) -> dict:
     if health:  # nothing sound to compare with, so no model gets a verdict
         for m in candidates:
             m |= {"verdict": "unclear"}
-    best = None if health else _best(candidates)
+    best = None if health else _best(candidates, w.priority)
     first_step = bool(w.request.tools)
-    headline, subline = _headline(best, models, first_step, len(out))
+    headline, subline = _headline(best, models, first_step, len(out), w.priority)
     deps = {d.id: d for d in rep.project.deployments}
     switch = None
     if best is not None and best["verdict"] != "not_yet":
@@ -131,7 +136,7 @@ def assess(project: Project, run_id: str) -> dict:
             "headline": headline, "subline": subline, "offline": rep.offline,
             "health": health, "fidelity": _fidelity(w.request),
             "old_tests": _old_tests(view), "switch": switch,
-            "tryout": list(view.tryout), "out": out,
+            "tryout": list(view.tryout), "out": out, "priority": w.priority,
             "next": _next(best, models, len(cases), first_step, bool(out)),
             "first_step": first_step,
             "speed_note": why_faster(best, next(m for m in models if m["current"]))
@@ -226,11 +231,38 @@ def _verdict(m: dict) -> dict:
     return {"verdict": verdict, "reasons": reasons, "why": "; ".join(reasons) + "."}
 
 
-def _best(candidates: list[dict]) -> dict | None:
-    """The best verdict, then the biggest saving. When none is ready, the most tests right."""
+def _best(candidates: list[dict], priority: Priority = "cost") -> dict | None:
+    """The best verdict, then what matters most, then the biggest saving. When none is ready, the
+    most tests right."""
     return max(candidates, default=None, key=lambda m: (
         _rank(m["verdict"]), m["passed"] if m["verdict"] == "not_yet" else 0,
-        m.get("saving") or 0))
+        -_matters(m, priority), m.get("saving") or 0))
+
+
+def _matters(m: dict, priority: Priority) -> float:
+    """How a model did on what matters most, as shown on the page. Lower is better."""
+    if priority == "quality":
+        return -m["passed"]
+    value = m.get({"cost": "cost_per_call", "first_word": "first_word_ms",
+                   "full_answer": "median_ms"}[priority])
+    return math.inf if value is None else value
+
+
+FIRST = {"cost": "costs the least", "first_word": "starts answering soonest",
+         "full_answer": "answers fastest", "quality": "got the most right"}
+SLOWER = {"first_word": "its first word comes later", "full_answer": "it takes longer to answer"}
+
+
+def _aside(best: dict, models: list[dict], priority: Priority) -> str:
+    """Why this match and not another, or that it is worse than yours at what matters most."""
+    cur = next(m for m in models if m["current"])
+    mine = _matters(best, priority)
+    if priority in SLOWER and _matters(cur, priority) < mine < math.inf:
+        return f" But {SLOWER[priority]} than yours does now."
+    others = [m for m in models if m is not best and not m["current"] and _rank(m["verdict"])]
+    if others and all(mine < _matters(m, priority) for m in others):
+        return f" Of the {len(others) + 1} matches, it {FIRST[priority]}."
+    return ""
 
 
 def _rank(v: str) -> int:
@@ -238,7 +270,8 @@ def _rank(v: str) -> int:
 
 
 def _headline(best: dict | None, models: list[dict],
-              first_step: bool = False, out: int = 0) -> tuple[str, str]:
+              first_step: bool = False, out: int = 0,
+              priority: Priority = "cost") -> tuple[str, str]:
     """One short verdict sentence, and one line of detail under it."""
     if best is None:
         if len(models) == 1 and out and not _health(models):
@@ -252,12 +285,14 @@ def _headline(best: dict | None, models: list[dict],
     mistakes = _n(broken, "new mistake")
     match = f"{best['name']} is a match{' for the first step' if first_step else ''}."
     if best["verdict"] == "replace":
-        return match, f"It got everything right that {cur['name']} did."
+        return match, (f"It got everything right that {cur['name']} did."
+                       + _aside(best, models, priority))
     if best["verdict"] == "close":
         score = "more tests right than" if best["passed"] > cur["passed"] \
             else "as many tests right as"
         return (match,
-                f"It got {score} {cur['name']}, with {mistakes} to read first.")
+                f"It got {score} {cur['name']}, with {mistakes} to read first."
+                + _aside(best, models, priority))
     if best["critical"]:
         why = f"missed {_n(len(best['critical']), 'critical test')}"
     elif best["errors"]:

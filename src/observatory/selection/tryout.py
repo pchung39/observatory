@@ -3,16 +3,19 @@
 Used by the run, the live page and the assessment alike, so they can never disagree about who went
 out or why. Fixed rules over graded answers:
 - out: missed a critical test the current model got right, or got nothing right
-- through: the most tests right, then the fewest wrong, then the cheapest on these same tests
+- through: the most tests right, then the fewest wrong, then what the user said matters most, as
+  measured on these same tests (for better answers: the public score), then the cheapest
 An answer that never came is not a wrong answer.
 """
 
+import math
 import statistics
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from observatory.contracts import Case
+from observatory.contracts import Case, Trial
+from observatory.contracts.workload import Priority
 
 if TYPE_CHECKING:
     from observatory.report.terminal import CaseResult
@@ -45,13 +48,27 @@ def telling(cases: Sequence[Case]) -> list[str]:
     return picked
 
 
+def measured(trials: Iterable[Trial], priority: Priority) -> float | None:
+    """How a model did on what matters most, over its finished calls: ms for a speed, else dollars.
+    Lower is better. A speed is the median, so one slow call decides nothing."""
+    done = [t for t in trials if t.status == "ok"]
+    if priority in ("first_word", "full_answer"):
+        times = [t.first_content_ms if priority == "first_word" else t.total_ms for t in done]
+        known = [t for t in times if t is not None]
+        return statistics.median(known) if known else None
+    costs = [t.cost_usd for t in done if t.cost_usd is not None]
+    return statistics.fmean(costs) if costs else None
+
+
 def decide(cases: Sequence[Case], critical_errors: set[str],
-           results: Mapping[str, Mapping[str, "CaseResult"]], current: str) -> Decision:
+           results: Mapping[str, Mapping[str, "CaseResult"]], current: str,
+           priority: Priority = "cost", scores: Mapping[str, float] | None = None) -> Decision:
     """Who goes on, from each model's results on the tryout tests."""
+    scores = scores or {}
     n = len(cases)
     mine = results.get(current, {})
     out: dict[str, Out] = {}
-    ranked: list[tuple[int, int, float, str]] = []
+    ranked: list[tuple[int, int, float, float, str]] = []
     for dep, row in results.items():
         if dep == current:
             continue
@@ -68,13 +85,22 @@ def decide(cases: Sequence[Case], critical_errors: set[str],
             out[dep] = Out(f"Got none of the {n} tests right" if wrong
                            else "Its host didn't answer")
         else:
-            ranked.append((-right, len(wrong), statistics.fmean(costs) if costs else 0.0, dep))
+            cost = statistics.fmean(costs) if costs else 0.0
+            matters = (cost if priority == "cost" else -scores.get(dep, -math.inf)
+                       if priority == "quality" else
+                       measured((row[i].trial for i in marks), priority))
+            ranked.append((-right, len(wrong), math.inf if matters is None else matters, cost,
+                           dep))
     ranked.sort()
     finalists = [dep for *_, dep in ranked[:FINALISTS]]
-    for r, w, _, dep in ranked[FINALISTS:]:
-        last_r, last_w, *_ = ranked[FINALISTS - 1]
+    for r, w, m, _, dep in ranked[FINALISTS:]:
+        last_r, last_w, last_m, *_ = ranked[FINALISTS - 1]
         why = ("; the finalists got more" if r > last_r else
                "; the finalists got fewer wrong" if w > last_w else
-               ", but costs more than the finalists")
+               ", but costs more than the finalists" if priority == "cost" or m == last_m else
+               ", but its first word came later" if priority == "first_word" else
+               ", but took longer to answer" if priority == "full_answer" else
+               ", but has a lower public score" if dep in scores else
+               ", but has no public score")
         out[dep] = Out(f"Got {-r} of {n} right{why}")
     return Decision(finalists, out)

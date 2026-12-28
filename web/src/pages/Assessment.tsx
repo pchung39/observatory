@@ -205,6 +205,7 @@ function Swap({ a, best, cur, jump }: { a: A; best: ModelResult; cur: ModelResul
   const rows: { k: string; sub: string; was: string; now: string; d: { text: string; tone: string } | null; bars?: boolean }[] = [
     { k: "Tests right", sub: `of ${best.total}`, was: `${cur.passed}`, now: `${best.passed}`, d: { text: q === 0 ? "same" : `${Math.abs(q)} ${q > 0 ? "more" : "fewer"}`, tone: q > 0 ? "good" : q < 0 ? "bad" : "same" } },
     { k: monthly ? "Cost a month" : "Cost a call", sub: monthly && a.calls_per_month ? `${a.calls_per_month.toLocaleString()} ${a.first_step ? "first steps" : "calls"}` : "", was: money(cur), now: money(best), d: cheaper },
+    ...(a.priority === "first_word" ? [{ k: "First word", sub: "median", was: secs(cur.first_word_ms), now: secs(best.first_word_ms), d: times(best.first_word_ms, cur.first_word_ms, "faster", "the wait") }] : []),
     { k: "Answer time", sub: "median", was: secs(cur.median_ms), now: secs(best.median_ms), d: faster, bars: true },
   ];
   const slowest = Math.max(cur.median_ms ?? 0, best.median_ms ?? 0);
@@ -263,7 +264,7 @@ function Timing({ models, note }: { models: ModelResult[]; note?: string | null 
                       <small>{phases(m.time).map(([c, k, ms]) => <span key={c}>{secs(ms)} {k}</span>)}</small></>
                   ) : <small>{m.median_ms ? `${secs(m.median_ms)}. It thinks inside its answer, so the time can't be split.` : "No finished answers."}</small>}
                 </td>
-                <td data-k="First word">{m.time && m.median_ms ? secs(m.median_ms - m.time.writing_ms) : "—"}</td>
+                <td data-k="First word">{m.time ? secs(m.first_word_ms) : "—"}</td>
                 {speed && <td data-k="Writing speed">{m.writing_speed != null ? <>{Math.round(m.writing_speed)} <small>tokens/s</small></> : "—"}</td>}
                 <td data-k="Cost of 1,000 right">{usd(m.cost_per_right == null ? null : m.cost_per_right * 1000)}</td>
               </tr>
