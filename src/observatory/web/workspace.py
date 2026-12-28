@@ -520,6 +520,15 @@ def save_tests(root: Path, workload_id: str, draft: dict, current: dict,
                 "required": {"json_output": bool(draft.get("json_output")),
                              "tools": bool(tools)},
                 "critical_errors": draft.get("critical", [])}
+    saved = []
+    if (obs / "workloads.yaml").exists():
+        saved = (yaml.safe_load((obs / "workloads.yaml").read_text()) or {}).get("workloads", [])
+    others = [w for w in saved if w.get("id") != workload_id]
+    before = next((w for w in saved if w.get("id") == workload_id), {})
+    # Limits set by hand in the file: the page can't show them, so saving must not erase them.
+    workload |= {k: before[k] for k in ("constraints", "acceptance") if before.get(k)}
+    if (context := (before.get("required") or {}).get("min_context")) is not None:
+        workload["required"]["min_context"] = context
     if calls_per_day:
         workload["traffic"] = {"calls_per_day": calls_per_day}
     if workload["request"]["system"] is None:
@@ -547,10 +556,6 @@ def save_tests(root: Path, workload_id: str, draft: dict, current: dict,
     if demo.on():
         incumbent = demo.incumbent(current)
     deployments = [incumbent] + [d for d in deployments if d["role"] != "incumbent"]
-    others = []
-    if (obs / "workloads.yaml").exists():
-        old = yaml.safe_load((obs / "workloads.yaml").read_text()) or {}
-        others = [w for w in old.get("workloads", []) if w.get("id") != workload_id]
     (obs / "workloads.yaml").write_text(yaml.safe_dump(
         {"version": 1, "workloads": others + [workload]}, sort_keys=False, width=100))
     (obs / "deployments.yaml").write_text(yaml.safe_dump(
@@ -632,7 +637,8 @@ def candidates(root: Path, workload_id: str, refresh: bool = False) -> dict:
     return {"current": {"model": prof.incumbent_model, "cost_per_call":
                         prof.incumbent_cost_per_call, "monthly_cost": prof.monthly_cost},
             "eligible": len(elig.eligible), "excluded": elig.by_rule(), "picks": picks,
-            "shortfall": sel.shortfall, "warnings": warnings + staleness(cat, now),
+            "history": prof.history, "shortfall": sel.shortfall,
+            "warnings": warnings + staleness(cat, now),
             "considered": considered(
                 elig.excluded, [c.model.id for c in elig.eligible],
                 [pk.model.id for pk in sel.picks],

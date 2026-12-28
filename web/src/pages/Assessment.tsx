@@ -45,6 +45,11 @@ export default function Assessment({ root, runId, onGo }: { root: string; runId:
             <div className="stack" style={{ gap: 2 }}><b>Not exactly your app's call</b><span>{a.fidelity}</span></div></div>
         )}
 
+        {a.old_tests && (
+          <div className="callout warn"><Icon name="info" size={18} />
+            <div className="stack" style={{ gap: 2 }}><b>An older run</b><span>{a.old_tests} Run it again for a result that won't change.</span></div></div>
+        )}
+
         {a.first_step && (
           <div className="callout info"><Icon name="info" size={18} />
             <div className="stack" style={{ gap: 2 }}><b>First step only</b><span>These tests check each model's first reply, before any tool has run. What your app does after that wasn't tested.</span></div></div>

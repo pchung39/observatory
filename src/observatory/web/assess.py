@@ -48,7 +48,7 @@ def grade_grid(view: RunView) -> dict[str, dict[str, dict]]:
 def assess(project: Project, run_id: str) -> dict:
     rep = build(project, run_id)
     view, inc = rep.view, rep.incumbent
-    w = project.workload(view.workload_id)
+    w = view.project.workload(view.workload_id)
     per_day = w.traffic.calls_per_day if w.traffic else None
     cases = [view.cases[c] for c in view.run_case_ids]
     grid = grade_grid(view)
@@ -115,7 +115,8 @@ def assess(project: Project, run_id: str) -> dict:
                       for c in cases],
             "models": models, "grid": grid, "best": best["id"] if best else None,
             "headline": headline, "subline": subline, "offline": rep.offline,
-            "health": health, "fidelity": _fidelity(w.request), "switch": switch,
+            "health": health, "fidelity": _fidelity(w.request),
+            "old_tests": _old_tests(view), "switch": switch,
             "next": _next(best, models, len(cases), first_step), "first_step": first_step,
             "speed_note": why_faster(best, next(m for m in models if m["current"]))
             if best is not None else None,
@@ -231,6 +232,16 @@ def _fidelity(r: RequestTemplate) -> str | None:
         return ("The prompt in these tests was reconstructed, not read from your code, so the "
                 f"results may not match your app. Not copied: {left_out or 'the prompt'}.")
     return f"These tests left out something your app sends: {left_out}." if left_out else None
+
+
+def _old_tests(view: RunView) -> str | None:
+    """Say when a run is too old to have kept its own tests, so its grades can still move."""
+    if view.kept_tests:
+        return None
+    n = view.lost_tests
+    gone = f" {_n(n, 'test')} it used {'is' if n == 1 else 'are'} gone, so not shown." if n else ""
+    return ("This run is from before Observatory kept a copy of the tests, so it is graded against "
+            f"today's tests.{gone}")
 
 
 def _health(models: list[dict]) -> str | None:

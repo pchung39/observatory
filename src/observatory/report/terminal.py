@@ -9,7 +9,7 @@ from collections import Counter
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
-from observatory.contracts import Case, Deployment, FieldEquals, Project, Run, Trial
+from observatory.contracts import Case, CaseFile, Deployment, FieldEquals, Project, Run, Trial
 from observatory.decisions.paired import Paired, compare
 from observatory.grading import Grade, grade
 from observatory.plan import PlanError, load_plan, settings_hash
@@ -87,6 +87,8 @@ class RunView:
     results: dict[str, dict[str, CaseResult]]  # by deployment, then case
     uncertain: int  # calls sent with no recorded result
     run_case_ids: list[str]  # the run's cases, in order
+    kept_tests: bool = True  # False: an older run, graded against today's tests
+    lost_tests: int = 0  # tests an older run used that are no longer in the project
 
     @property
     def grades(self) -> dict[str, list[Grade]]:
@@ -110,11 +112,18 @@ def _case_result(pairs: list[tuple[Trial, Grade]]) -> CaseResult:
 
 
 def as_run(project: Project, run: Run) -> Project:
-    """The project with the models this run tested, not the ones it lists today."""
+    """The project with the models, tests and request this run used, not the ones it has today."""
     tested = list(run.deployments) or _from_plan(project, run)
     if not any(d.role == "incumbent" for d in tested):
         tested.insert(0, project.incumbent)
-    return replace(project, deployments=tested)
+    if run.workload is None:
+        return replace(project, deployments=tested)
+    return replace(
+        project, deployments=tested,
+        workloads=[run.workload, *(w for w in project.workloads if w.id != run.workload_id)],
+        # not validated again: a kept test may name a control that this run left out
+        cases=project.cases | {run.workload_id: CaseFile.model_construct(
+            version=1, workload=run.workload_id, cases=run.cases)})
 
 
 def _from_plan(project: Project, run: Run) -> list[Deployment]:
@@ -150,9 +159,12 @@ def _load(project: Project, run_id: str) -> RunView:
     cases = {c.id: c for c in project.cases[run.workload_id].cases}
     workload = project.workload(run.workload_id)
     parsing, tools = workload.parsing, workload.request.tools
+    case_ids = [c for c in run.case_ids if c in cases]
     by_dep: dict[str, list[Trial]] = {d: [] for d in run.deployment_ids}
     uncertain = 0
     for t in latest_attempts(trials).values():  # grade only each key's latest attempt
+        if t.case_id not in cases:
+            continue  # an older run whose test was deleted; counted in lost_tests
         if t.status == "sent":
             uncertain += 1
             continue
@@ -163,10 +175,9 @@ def _load(project: Project, run_id: str) -> RunView:
         for t in sorted(ts, key=lambda t: t.repetition):
             per_case.setdefault(t.case_id, []).append(
                 (t, grade(cases[t.case_id], t, parsing, tools)))
-        results[d] = {cid: _case_result(per_case[cid]) for cid in run.case_ids
-                      if cid in per_case}
+        results[d] = {cid: _case_result(per_case[cid]) for cid in case_ids if cid in per_case}
     return RunView(project, run_id, run.workload_id, cases, by_dep, results, uncertain,
-                   list(run.case_ids))
+                   case_ids, run.workload is not None, len(run.case_ids) - len(case_ids))
 
 
 def _median(values: list[float | None]) -> float | None:

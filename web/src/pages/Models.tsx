@@ -72,12 +72,13 @@ export default function Models({ root, workload, onUsed }: { root: string; workl
 
         {data && (
           <>
+            {data.history && <p className="small muted row" style={{ gap: 8, flexWrap: "nowrap" }}><Icon name="info" size={14} />Your last results for this call aren't used here, because {data.history}.</p>}
             {data.considered && <Considered c={data.considered} onMethod={() => setMethod(true)} />}
             <Method open={method} onClose={() => setMethod(false)} considered={data.considered} />
             <div className="grid3">
               {data.picks.map((p) => <ModelCard key={p.model} p={p} now={now} on={!!on[p.model]} onToggle={(v) => setOn({ ...on, [p.model]: v })} />)}
             </div>
-            {data.shortfall.length > 0 && <p className="small muted row" style={{ gap: 8 }}><Icon name="info" size={14} />{data.shortfall.join(" ")}</p>}
+            {data.shortfall.length > 0 && <p className="small muted row" style={{ gap: 8, flexWrap: "nowrap" }}><Icon name="info" size={14} />{data.shortfall.join(" ")}</p>}
           </>
         )}
       </div>

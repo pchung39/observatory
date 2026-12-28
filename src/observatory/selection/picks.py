@@ -137,14 +137,17 @@ def choose(elig: Eligibility, prof: Profile, *, licenses: LicensesFile) -> Selec
     for model_id, f in findings.items():
         wrong = {k: v for k, v in f.categories.items() if k != "bad_format"}
         knew = (f.passed + f.format_only) / f.cases if f.cases else 0.0
-        if not wrong and f.format_only and knew >= RETEST_KNEW:
+        missed = f.critical_failures
+        if not missed and not wrong and f.format_only and knew >= RETEST_KNEW:
             retests.add(model_id)
             continue
         hits = sorted(critical & set(wrong))
         lost = f.current_passed is not None and f.passed < f.current_passed
-        if hits or lost:
+        if hits or missed or lost:
             summary = ", ".join(f"{n} {k}" for k, n in sorted(wrong.items()))
             why = (f"made {', '.join(hits)} errors" if hits else
+                   f"missed critical test{'s' if len(missed) > 1 else ''} {', '.join(missed)}"
+                   if missed else
                    f"lost to the current model: {f.passed}/{f.cases} vs current model "
                    f"{f.current_passed}/{f.cases}")
             sel.skipped.append(Skipped(model_id, f"already screened in {f.run_id}: {why}"

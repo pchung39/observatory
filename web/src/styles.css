@@ -109,6 +109,7 @@ h3 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 15px; 
 .num { font-family: var(--display); font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
 .stack { display: flex; flex-direction: column; gap: 12px; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.row > svg { flex-shrink: 0; }
 .between { justify-content: space-between; }
 
 /* --- page intro ------------------------------------------------------------------------ */
