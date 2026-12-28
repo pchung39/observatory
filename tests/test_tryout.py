@@ -1,6 +1,7 @@
 """The tryout: with more than three open models, each first takes the three most telling tests, and
 only the best three take the rest."""
 
+import time
 from pathlib import Path
 
 import pytest
@@ -298,3 +299,62 @@ def test_a_run_that_could_pass_the_limit_does_not_start(tmp_path: Path) -> None:
     _priced(obs)
     with pytest.raises(ws.WorkspaceError, match="limit"):
         ws.start_run(obs.parent, "w", 0.000001)
+
+
+# --- giving one that went out the full test -----------------------------------------------------
+
+def _full(obs: Path, model: str) -> dict:
+    ws.full_test(obs.parent, "r1", model)
+    for _ in range(200):
+        if ws.run_status(obs.parent, "r1")["done"]:
+            break
+        time.sleep(0.01)
+    assert ws.run_status(obs.parent, "r1")["error"] is None
+    return assess(load_project(obs), "r1")
+
+
+def test_a_model_that_went_out_can_take_the_rest(tmp_path: Path) -> None:
+    obs, a = _assessed(tmp_path)
+    assert [(o["id"], o["rest_calls"]) for o in a["out"]] == [("slip", 3), ("low", 3)]
+    b = _full(obs, "slip")
+    slip = next(m for m in b["models"] if m["id"] == "slip")
+    assert (slip["passed"], slip["total"]) == (5, 6) and [o["id"] for o in b["out"]] == ["low"]
+    _, took = _saved(obs)
+    assert took["slip"] == TESTS and len(took["current"]) == 6  # nothing is sent twice
+
+
+def test_when_nobody_went_on_the_current_model_takes_the_rest_too(tmp_path: Path) -> None:
+    obs, a = _assessed(tmp_path, {"current": "++++++"} | {f"m{i}": "x+++++" for i in range(4)})
+    assert a["out"][0]["rest_calls"] == 6
+    b = _full(obs, a["out"][0]["id"])
+    assert [m["total"] for m in b["models"]] == [6, 6] and len(b["tests"]) == 6
+
+
+def test_the_full_test_uses_the_runs_own_tests_and_models(tmp_path: Path) -> None:
+    obs, _ = _assessed(tmp_path)
+    for name, key, keep in (("deployments", "deployments", 1), ("cases/w", "cases", 5)):
+        path = obs / f"{name}.yaml"
+        data = yaml.safe_load(path.read_text())
+        data[key] = data[key][:keep]
+        path.write_text(yaml.safe_dump(data))
+    assert next(m for m in _full(obs, "slip")["models"] if m["id"] == "slip")["total"] == 6
+
+
+def test_the_full_test_says_its_cost_and_raises_the_limit_by_just_that(tmp_path: Path) -> None:
+    obs = make_project(tmp_path, FIELD)
+    plan = build_plan(_priced(obs), "w", budget_usd=1)
+    slip = next(d for d in plan.deployments if d.id == "slip")
+    run_workload(load_project(obs), "w", run_id="r1", budget_usd=plan.ceiling_usd,
+                 provider_factory=lambda d, root: make_provider(d.model_copy(update={
+                     "provider": "offline", "script": f"offline/{d.id}.yaml"}), root))
+    out = assess(load_project(obs), "r1")["out"]
+    assert next(o for o in out if o["id"] == "slip")["rest_usd"] == slip.rest_ceiling_usd > 0
+    ws.full_test(obs.parent, "r1", "slip")
+    assert _saved(obs)[0].budget_usd == pytest.approx(plan.ceiling_usd + slip.rest_ceiling_usd)
+
+
+def test_only_a_model_that_went_out_can_be_given_the_rest(tmp_path: Path) -> None:
+    obs, _ = _assessed(tmp_path)
+    for model in ("solid", "current", "nobody"):
+        with pytest.raises(ws.WorkspaceError):
+            ws.full_test(obs.parent, "r1", model)

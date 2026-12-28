@@ -63,6 +63,11 @@ class Run(BaseModel):
     budget_usd: float
 
 
+class Full(BaseModel):
+    path: str
+    model: str
+
+
 @app.post("/api/open")
 def open_project(body: Open) -> dict:
     root = _guard(ws.open_source, body.source)
@@ -136,6 +141,12 @@ def run_estimate(path: str, workload: str, budget_usd: float = 1.0) -> dict:
 @app.post("/api/run")
 def run_start(body: Run) -> dict:
     return {"run_id": _guard(ws.start_run, _root(body.path), body.workload, body.budget_usd)}
+
+
+@app.post("/api/run/{run_id}/full")
+def run_full(run_id: str, body: Full) -> dict:
+    _guard(ws.full_test, _root(body.path), run_id, body.model)
+    return {"run_id": run_id}
 
 
 @app.get("/api/run/{run_id}")

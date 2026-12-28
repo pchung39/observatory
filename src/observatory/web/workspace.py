@@ -13,6 +13,7 @@ import json
 import re
 import subprocess
 import threading
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -30,9 +31,9 @@ from observatory.discovery.harness import build
 from observatory.discovery.request import Request, read_request
 from observatory.discovery.scan import frames, generic_wrapper
 from observatory.discovery.scan import scan as raw_scan
-from observatory.plan import build_plan
-from observatory.report.terminal import tryout_of
-from observatory.runner.run import new_run_id, run_plan
+from observatory.plan import build_plan, load_plan, rest_of
+from observatory.report.terminal import as_run, tryout_of
+from observatory.runner.run import give_the_rest, new_run_id, resume_run, run_plan
 from observatory.runner.store import Store
 from observatory.selection.deploy import OPENROUTER_BASE, OPENROUTER_KEY_ENV, deployment_for
 from observatory.selection.eligibility import eligible
@@ -719,7 +720,9 @@ def estimate(root: Path, workload_id: str, budget_usd: float | None) -> dict:
                       max_output_tokens=_cap(p, workload_id))
     return {"plan": json.loads(plan.model_dump_json()), "requests": plan.requests,
             "typical_usd": plan.typical_usd, "ceiling_usd": plan.ceiling_usd,
-            "destinations": sorted({d.destination for d in plan.deployments})}
+            "destinations": sorted({d.destination for d in plan.deployments}),
+            # behind a router, the companies that really read the tests
+            "hosts": sorted({d.host for d in p.deployments if d.host and d.provider != "offline"})}
 
 
 def start_run(root: Path, workload_id: str, budget_usd: float) -> str:
@@ -732,17 +735,43 @@ def start_run(root: Path, workload_id: str, budget_usd: float) -> str:
         raise WorkspaceError(f"This could cost up to ${plan.ceiling_usd:.2f}, over your "
                              f"${budget_usd:.2f} limit. Raise the limit or test fewer models.")
     rid = new_run_id()
-    _RUNNING[rid] = {"planned": plan.requests, "error": None, "done": False}
+    _in_background(rid, plan.requests, lambda factory: run_plan(
+        p, plan, run_id=rid, provider_factory=factory))
+    return rid
+
+
+def _in_background(rid: str, planned: int, send: Callable[[Any], Any]) -> None:
+    _RUNNING[rid] = {"planned": planned, "error": None, "done": False}
 
     def work() -> None:
         try:
-            run_plan(p, plan, run_id=rid, provider_factory=demo.paced if demo.on() else None)
+            send(demo.paced if demo.on() else None)
         except Exception as e:  # noqa: BLE001 - reported to the app
             _RUNNING[rid]["error"] = str(e)
         _RUNNING[rid]["done"] = True
 
     threading.Thread(target=work, daemon=True).start()
-    return rid
+
+
+def full_test(root: Path, run_id: str, model: str) -> None:
+    """Give a model that went out in the tryout the other tests, in the same run and on the tests
+    and models as that run used them."""
+    p = load_project(obs_dir(root))
+    store = Store(p.root / "runs" / "observatory.db")
+    try:
+        run = store.get_run(run_id)
+    finally:
+        store.close()
+    if not _RUNNING.get(run_id, {"done": True})["done"]:
+        raise WorkspaceError("This run is still going. Try again when it's done.")
+    if run.finalists is None or model not in tryout_of(p, run_id).out or model in run.finalists:
+        raise WorkspaceError("That model didn't go out in this run's tryout.")
+    plan = load_plan(p.root / "plans" / f"{run.plan_id}.yaml")
+    calls, usd = rest_of(plan, model, with_current=not run.finalists)
+    as_it_was = as_run(p, run)
+    give_the_rest(as_it_was, run_id, model, usd)
+    _in_background(run_id, calls, lambda factory: resume_run(
+        as_it_was, run_id, provider_factory=factory))
 
 
 def run_status(root: Path, run_id: str) -> dict:

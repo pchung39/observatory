@@ -344,6 +344,20 @@ def run_plan(project: Project, plan: Plan, *, run_id: str | None = None,
     return run.id
 
 
+def give_the_rest(project: Project, run_id: str, deployment_id: str, extra_usd: float) -> None:
+    """Let a model that went out in the tryout take the other tests too, for at most `extra_usd`
+    more. Resuming the run then sends them."""
+    store = Store(project.root / "runs" / "observatory.db")
+    try:
+        run = store.get_run(run_id)
+        run.finalists = [*(run.finalists or []), deployment_id]
+        if run.budget_usd is not None:
+            run.budget_usd += extra_usd
+        store.update_run(run)
+    finally:
+        store.close()
+
+
 def resume_run(project: Project, run_id: str, *, retry_uncertain: bool = False,
                provider_factory: ProviderFactory | None = None,
                sleep: Callable[[float], None] = time.sleep) -> str:
@@ -358,6 +372,7 @@ def resume_run(project: Project, run_id: str, *, retry_uncertain: bool = False,
         if problems:
             raise PlanError("the project changed since the plan was made:\n  "
                             + "\n  ".join(problems))
+        plan = plan.model_copy(update={"budget_usd": run.budget_usd})  # it may have been raised
         run.status = "running"
         store.update_run(run)
         _execute(project, plan, run, store, provider_factory or make_provider, retry_uncertain,

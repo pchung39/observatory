@@ -10,6 +10,7 @@ Fixed rules over graded results, never a model's opinion:
 import statistics
 
 from observatory.contracts import Project, RequestTemplate
+from observatory.plan import load_plan, rest_of
 from observatory.report.terminal import (
     Report,
     RunView,
@@ -144,12 +145,16 @@ def _out(project: Project, rep: Report) -> list[dict]:
     if rep.view.finalists is None:
         return []
     reasons = tryout_of(project, rep.view.run_id).out
+    path = project.root / "plans" / f"{rep.run.plan_id}.yaml"
+    plan = load_plan(path) if path.exists() else None  # without it, its other tests can't be sent
     entries = []
     for d in rep.view.trials:
         if rep.view.went_out(d):
             why = reasons.get(d, Out("The finalists did better"))
+            calls, usd = rest_of(plan, d, with_current=not rep.view.finalists) if plan else (0, 0)
             entries.append({"id": d, "name": rep.names[d], "passed": rep.rows[d].passed,
-                            "total": rep.rows[d].cases, "why": why.why, "test": why.test})
+                            "total": rep.rows[d].cases, "why": why.why, "test": why.test,
+                            "rest_calls": calls, "rest_usd": usd})
     return sorted(entries, key=lambda e: -e["passed"])
 
 

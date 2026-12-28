@@ -200,6 +200,14 @@ def load_plan(path: Path) -> Plan:
         raise PlanError(f"no plan at {path}") from e
 
 
+def rest_of(plan: Plan, deployment_id: str, *, with_current: bool) -> tuple[int, float]:
+    """The calls, and the most they could cost, for a model that went out in the tryout to take the
+    other tests. The current model needs them too when nobody went on."""
+    takers = [d for d in plan.deployments
+              if d.id == deployment_id or (with_current and d.current)]
+    return sum(d.rest_requests for d in takers), sum(d.rest_ceiling_usd for d in takers)
+
+
 def verify_plan(project: Project, plan: Plan) -> list[str]:
     """Everything that changed since the plan was made. Empty means safe to run."""
     problems: list[str] = []
