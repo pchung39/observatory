@@ -79,6 +79,10 @@ class Run(BaseModel):
     workload: Workload | None = None
     cases: list[Case] = []
     case_hashes: dict[str, str] = {}  # what each test sent, including the text of its files
+    # with a tryout, the tests every model took first, and who went on to the rest: best first,
+    # None until that is decided
+    tryout: list[str] = []
+    finalists: list[str] | None = None
     skipped_unconfirmed: int = 0
     created_at: str
     observatory_version: str

@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict
 from observatory.contracts import ContractError, Deployment, Project, Workload
 from observatory.runner.estimate import estimate
 from observatory.runner.render import case_hash, render
+from observatory.selection.tryout import FINALISTS, TESTS, telling
 
 OFFLINE = "offline: nothing leaves this machine"
 Split = Literal["dev", "holdout", "all"]
@@ -49,6 +50,10 @@ class PlanDeployment(BaseModel):
     typical_usd: float
     ceiling_usd: float
     settings_hash: str
+    current: bool = False
+    rest_requests: int = 0  # with a tryout, the part of the above only a finalist uses
+    rest_typical_usd: float = 0.0
+    rest_ceiling_usd: float = 0.0
 
 
 class Plan(BaseModel):
@@ -69,18 +74,25 @@ class Plan(BaseModel):
     files_sent: list[str]  # file inputs whose contents go into prompts
     warnings: list[str]
     kind: Literal["screen"] = "screen"
+    tryout: list[str] = []  # the tests every model takes first; empty: everyone takes them all
+
+    def _at_most(self, part: str) -> float:
+        """A total for the whole run, if the dearest models are the ones that go on."""
+        rests = sorted((getattr(d, f"rest_{part}") for d in self.deployments if not d.current),
+                       reverse=True)
+        return sum(getattr(d, part) for d in self.deployments) - sum(rests[FINALISTS:])
 
     @property
     def requests(self) -> int:
-        return sum(d.requests for d in self.deployments)
+        return int(self._at_most("requests"))
 
     @property
     def typical_usd(self) -> float:
-        return sum(d.typical_usd for d in self.deployments)
+        return self._at_most("typical_usd")
 
     @property
     def ceiling_usd(self) -> float:
-        return sum(d.ceiling_usd for d in self.deployments)
+        return self._at_most("ceiling_usd")
 
     @property
     def remote(self) -> list[PlanDeployment]:
@@ -126,29 +138,36 @@ def build_plan(project: Project, workload_id: str, *, split: Split = "dev",
     if remote and budget_usd is None:
         raise PlanError("set a budget (--budget-usd) before sending cases to a provider")
 
+    open_models = [d for d in deployments if d.role != "incumbent"]
+    tryout = telling(cases) if (split == "dev" and len(open_models) > FINALISTS
+                                and len(open_models) < len(deployments)
+                                and len(cases) > TESTS) else []
+    if tryout:  # sent, saved and shown in the order they are taken
+        cases.sort(key=lambda c: tryout.index(c.id) if c.id in tryout else TESTS)
     planned: list[PlanDeployment] = []
     for d in deployments:
-        typical = ceiling = 0.0
+        typical = ceiling = rest_typical = rest_ceiling = 0.0
         for c in cases:
             request, _ = render(workload, c, d, project.repo, max_tokens=max_output_tokens)
             e = estimate(request, d)
             typical += (e.typical_usd or 0.0) * repeats
             ceiling += (e.ceiling_usd or 0.0) * repeats
+            if tryout and c.id not in tryout:
+                rest_typical += (e.typical_usd or 0.0) * repeats
+                rest_ceiling += (e.ceiling_usd or 0.0) * repeats
         planned.append(PlanDeployment(
             id=d.id, provider=d.provider, model=d.model, destination=_destination(d),
             requests=len(cases) * repeats, typical_usd=typical, ceiling_usd=ceiling,
-            settings_hash=settings_hash(d)))
+            settings_hash=settings_hash(d), current=d.role == "incumbent",
+            rest_requests=(len(cases) - len(tryout)) * repeats if tryout else 0,
+            rest_typical_usd=rest_typical, rest_ceiling_usd=rest_ceiling))
 
     warnings = []
     seen = sorted({c.group for c in cases if c.split == "holdout"})
     if seen:
         warnings.append(f"this sends holdout cases: group{'s' if len(seen) > 1 else ''} "
                         f"{', '.join(seen)} cannot be used to verify afterwards")
-    total_ceiling = sum(p.ceiling_usd for p in planned)
-    if budget_usd is not None and total_ceiling > budget_usd:
-        warnings.append(f"the budget (${budget_usd:.4f}) is below the worst-case ceiling "
-                        f"(${total_ceiling:.4f}); the run may pause before it finishes")
-    return Plan(
+    plan = Plan(
         id=datetime.now(UTC).strftime("p-%Y%m%d-%H%M%S-") + secrets.token_hex(2),
         created_at=datetime.now(UTC).isoformat(timespec="seconds"),
         workload=workload_id, split=split, repeats=repeats,
@@ -157,8 +176,12 @@ def build_plan(project: Project, workload_id: str, *, split: Split = "dev",
         case_hashes={c.id: case_hash(workload, c, project.repo) for c in cases},
         workload_hash=_hash(workload), deployments=planned, kind=kind,
         files_sent=sorted({f for c in cases for f in c.files.values()}),
-        warnings=warnings,
+        warnings=warnings, tryout=tryout,
     )
+    if budget_usd is not None and plan.ceiling_usd > budget_usd:
+        warnings.append(f"the budget (${budget_usd:.4f}) is below the worst-case ceiling "
+                        f"(${plan.ceiling_usd:.4f}); the run may pause before it finishes")
+    return plan.model_copy(update={"warnings": warnings})
 
 
 def write_plan(project: Project, plan: Plan) -> Path:

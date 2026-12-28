@@ -15,6 +15,7 @@ from observatory.grading import Grade, grade
 from observatory.plan import PlanError, load_plan, settings_hash
 from observatory.runner.run import latest_attempts
 from observatory.runner.store import Store
+from observatory.selection.tryout import Decision, decide
 
 INCOMPLETE_ERROR_SHARE = 0.10  # more errored attempts than this: too few results to judge
 
@@ -89,6 +90,8 @@ class RunView:
     run_case_ids: list[str]  # the run's cases, in order
     kept_tests: bool = True  # False: an older run, graded against today's tests
     lost_tests: int = 0  # tests an older run used that are no longer in the project
+    tryout: tuple[str, ...] = ()  # the tests every model took first
+    finalists: tuple[str, ...] | None = None  # who went on, best first; None: no tryout, or not yet
 
     @property
     def grades(self) -> dict[str, list[Grade]]:
@@ -177,7 +180,16 @@ def _load(project: Project, run_id: str) -> RunView:
                 (t, grade(cases[t.case_id], t, parsing, tools)))
         results[d] = {cid: _case_result(per_case[cid]) for cid in case_ids if cid in per_case}
     return RunView(project, run_id, run.workload_id, cases, by_dep, results, uncertain,
-                   case_ids, run.workload is not None, len(run.case_ids) - len(case_ids))
+                   case_ids, run.workload is not None, len(run.case_ids) - len(case_ids),
+                   tuple(run.tryout), None if run.finalists is None else tuple(run.finalists))
+
+
+def tryout_of(project: Project, run_id: str) -> Decision:
+    """Who goes on from a run's tryout, and why the others do not, from its graded answers."""
+    view = _load(project, run_id)
+    w = view.project.workload(view.workload_id)
+    return decide([view.cases[c] for c in view.tryout], set(w.critical_errors), view.results,
+                  view.project.incumbent.id)
 
 
 def _median(values: list[float | None]) -> float | None:

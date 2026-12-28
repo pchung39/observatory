@@ -1,9 +1,17 @@
 """The tryout: with more than three open models, each first takes the three most telling tests, and
 only the best three take the rest."""
 
-from observatory.contracts import Case, Trial
+from pathlib import Path
+
+import pytest
+import yaml
+
+from observatory.contracts import Case, Project, Run, Trial, load_project
 from observatory.grading import Grade
+from observatory.plan import build_plan
 from observatory.report.terminal import CaseResult
+from observatory.runner.run import make_provider, resume_run, run_workload
+from observatory.runner.store import Store
 from observatory.selection.tryout import Decision, decide, telling
 
 
@@ -84,3 +92,148 @@ def test_no_answer_is_never_counted_as_a_wrong_answer() -> None:
 def test_a_model_with_nothing_right_never_goes_through() -> None:
     d = _decide("x++", a=("xxx", 0.01))
     assert d.finalists == [] and d.out["a"].why == "Got none of the 3 tests right"
+
+
+# --- the run ------------------------------------------------------------------------------------
+
+TESTS = ["t1", "t2", "t3", "t4", "t5", "t6"]  # t1 is critical, so it is always in the tryout
+
+
+def make_project(root: Path, models: dict[str, str], tests: list[str] = TESTS,
+                 traffic: int | None = 1000) -> Path:
+    """An offline project. `models` maps a name to a mark a test: + right, x wrong, - no answer.
+    The first is the current model; each later one costs more than the one before it."""
+    obs = root / "app" / ".observatory"
+    (obs / "cases").mkdir(parents=True)
+    (obs / "offline").mkdir()
+    cases = [_case(t, critical=t == "t1").model_dump(mode="json") for t in tests]
+    work = {"id": "w", "description": "d", "task_type": "extraction", "request": {"user": "{q}"},
+            "traffic": {"calls_per_day": traffic}}
+    deps = []
+    for i, (name, marks) in enumerate(models.items()):
+        deps.append({"id": name, "name": name.title(), "model": f"org/{name}",
+                     "role": "candidate" if i else "incumbent",
+                     "provider": "offline", "script": f"offline/{name}.yaml",
+                     "price": {"input_per_mtok": i or 50, "output_per_mtok": i or 50,
+                               "source": "s", "as_of": "2026-12-01"}})
+        said = {"+": lambda t: {"text": f"right-{t}"}, "x": lambda t: {"text": "no"},
+                "-": lambda t: {"error": "invalid_request"}}
+        (obs / "offline" / f"{name}.yaml").write_text(yaml.safe_dump({"version": 1, "responses": {
+            t: said[m](t) | {"input_tokens": 100, "output_tokens": 10}
+            if m != "-" else said[m](t) for t, m in zip(tests, marks, strict=True)}}))
+    for name, data in (("workloads", {"workloads": [work]}), ("deployments", {"deployments": deps}),
+                       ("cases/w", {"workload": "w", "cases": cases})):
+        (obs / f"{name}.yaml").write_text(yaml.safe_dump({"version": 1} | data, sort_keys=False))
+    return obs
+
+
+FIELD = {"current": "++++++", "slip": "x+++++", "low": "++xxxx", "solid": "++++++",
+         "fine": "+++++x", "dear": "++++++"}
+
+
+def _saved(obs: Path, run_id: str = "r1") -> tuple[Run, dict[str, list[str]]]:
+    store = Store(obs / "runs" / "observatory.db")
+    try:
+        run, took = store.get_run(run_id), {}
+        for t in store.trials(run_id):
+            took.setdefault(t.deployment_id, []).append(t.case_id)
+    finally:
+        store.close()
+    return run, took
+
+
+def test_only_finalists_and_the_current_model_take_every_test(tmp_path: Path) -> None:
+    obs = make_project(tmp_path, FIELD)
+    run_workload(load_project(obs), "w", run_id="r1")
+    run, took = _saved(obs)
+    assert run.tryout == ["t1", "t2", "t3"] and run.status == "done"
+    assert run.finalists == ["solid", "fine", "dear"]  # equal on the tryout, so cheapest first
+    assert took["slip"] == took["low"] == ["t1", "t2", "t3"]
+    for d in ("current", "solid", "fine", "dear"):  # each test once: tryout answers count
+        assert took[d] == TESTS
+
+
+def test_three_models_or_fewer_skip_the_tryout(tmp_path: Path) -> None:
+    few = dict(list(FIELD.items())[:4])
+    obs = make_project(tmp_path, few)
+    run_workload(load_project(obs), "w", run_id="r1")
+    run, took = _saved(obs)
+    assert run.tryout == [] and run.finalists is None
+    assert all(t == TESTS for t in took.values())
+
+
+def test_so_few_tests_that_a_tryout_saves_nothing_skip_it(tmp_path: Path) -> None:
+    obs = make_project(tmp_path, {k: v[:3] for k, v in FIELD.items()}, TESTS[:3])
+    assert build_plan(load_project(obs), "w").tryout == []
+
+
+def test_nobody_through_stops_the_run_early(tmp_path: Path) -> None:
+    obs = make_project(tmp_path, {"current": "++++++"} | {f"m{i}": "x+++++" for i in range(4)})
+    run_workload(load_project(obs), "w", run_id="r1")
+    run, took = _saved(obs)
+    assert run.finalists == [] and run.status == "done"
+    assert all(t == ["t1", "t2", "t3"] for t in took.values())
+
+
+def _priced(obs: Path) -> Project:
+    """The same project as if its models were remote, so the plan prices every call."""
+    path = obs / "deployments.yaml"
+    data = yaml.safe_load(path.read_text())
+    for d in data["deployments"]:
+        d |= {"provider": "openai_compat", "base_url": "https://example.test/v1",
+              "api_key_env": "NO_SUCH_KEY"}
+        d.pop("script")
+    path.write_text(yaml.safe_dump(data))
+    return load_project(obs)
+
+
+def test_the_plan_covers_the_three_dearest_finalists_and_no_more(tmp_path: Path) -> None:
+    plan = build_plan(_priced(make_project(tmp_path, FIELD)), "w", budget_usd=1)
+    assert plan.requests == 6 + 5 * 3 + 3 * 3
+    by = {d.id: d for d in plan.deployments}
+    dearest = ["solid", "fine", "dear"]
+    for kind in ("typical_usd", "ceiling_usd"):
+        whole = sum(getattr(d, kind) for d in plan.deployments)
+        spared = sum(getattr(by[d], f"rest_{kind}") for d in by
+                     if d not in dearest and d != "current")
+        assert getattr(plan, kind) == pytest.approx(whole - spared)
+        assert 0 < spared < whole
+
+
+def test_a_run_stopped_in_the_tryout_picks_up_where_it_was(tmp_path: Path) -> None:
+    obs = make_project(tmp_path, FIELD)
+    calls = 0
+
+    class Stops:
+        def __init__(self, inner: object) -> None:
+            self.inner = inner
+
+        def __getattr__(self, name: str) -> object:
+            return getattr(self.inner, name)
+
+        def stream(self, request: object) -> object:
+            nonlocal calls
+            calls += 1
+            if calls == 8:
+                raise KeyboardInterrupt
+            return self.inner.stream(request)
+
+    with pytest.raises(KeyboardInterrupt):
+        run_workload(load_project(obs), "w", run_id="r1",
+                     provider_factory=lambda d, root: Stops(make_provider(d, root)))
+    assert _saved(obs)[0].finalists is None
+    resume_run(load_project(obs), "r1")
+    run, took = _saved(obs)
+    assert run.status == "done" and run.finalists == ["solid", "fine", "dear"]
+    assert sum(map(len, took.values())) == 6 * 4 + 3 * 2 + 1  # one call was sent twice
+
+
+def test_a_call_with_no_known_result_in_the_tryout_still_shows_at_the_end(tmp_path: Path) -> None:
+    obs = make_project(tmp_path, FIELD)
+    run_workload(load_project(obs), "w", run_id="r1")
+    store = Store(obs / "runs" / "observatory.db")
+    lost = next(t for t in store.trials("r1") if t.deployment_id == "low")
+    store.finish_trial(lost.model_copy(update={"status": "sent"}))  # as if the app had died there
+    store.close()
+    resume_run(load_project(obs), "r1")
+    assert _saved(obs)[0].status == "uncertain"
