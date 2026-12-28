@@ -35,8 +35,8 @@ from observatory.discovery.request import Request, read_request
 from observatory.discovery.scan import frames, generic_wrapper
 from observatory.discovery.scan import scan as raw_scan
 from observatory.plan import build_plan, load_plan, rest_of
-from observatory.report.terminal import as_run, tryout_of
-from observatory.runner.run import give_the_rest, new_run_id, resume_run, run_plan
+from observatory.report.terminal import as_run, tryout_of, why_out
+from observatory.runner.run import go_on, new_run_id, resume_run, run_plan
 from observatory.runner.store import Store
 from observatory.selection.deploy import OPENROUTER_BASE, OPENROUTER_KEY_ENV, deployment_for
 from observatory.selection.eligibility import eligible
@@ -735,6 +735,7 @@ def use_models(root: Path, chosen: list[dict], workload_id: str | None = None,
 # 5. run and assess ----------------------------------------------------------------------------
 
 _RUNNING: dict[str, dict[str, Any]] = {}
+_ONE_FINAL = threading.Lock()  # so a double click cannot start the same final twice
 
 
 def _cap(p: Any, workload_id: str) -> int:
@@ -764,8 +765,58 @@ def start_run(root: Path, workload_id: str, budget_usd: float) -> str:
                              f"${budget_usd:.2f} limit. Raise the limit or test fewer models.")
     rid = new_run_id()
     _in_background(rid, plan.requests, lambda factory: run_plan(
-        p, plan, run_id=rid, provider_factory=factory))
+        p, plan, run_id=rid, provider_factory=factory, wait=True))
     return rid
+
+
+def open_run(root: Path, workload_id: str) -> dict:
+    """The latest run of a call, if it is still going or waiting for its finalists."""
+    db = obs_dir(root) / "runs" / "observatory.db"
+    if db.exists():
+        store = Store(db)
+        try:
+            runs = [r for r in store.list_runs() if r.workload_id == workload_id]
+        finally:
+            store.close()
+        run = max(runs, key=lambda r: (r.created_at, r.id), default=None)
+        if run and (run.status == "waiting" or not _RUNNING.get(run.id, {"done": True})["done"]):
+            return {"run_id": run.id, "waiting": run.status == "waiting"}
+    return {"run_id": None, "waiting": False}
+
+
+def start_final(root: Path, run_id: str, models: list[str],
+                limit_usd: float | None = None) -> None:
+    """Send the other tests to the models the user approved, and to the current one. With none,
+    the run ends at its tryout. `limit_usd` is a new limit the user agreed to for the whole run."""
+    p = load_project(obs_dir(root))
+    with _ONE_FINAL:
+        run, spent = _run_and_spent(p, run_id)
+        if run.status != "waiting" or not _RUNNING.get(run_id, {"done": True})["done"]:
+            raise WorkspaceError("This run isn't waiting for a final.")
+        rules = tryout_of(p, run_id)
+        ranked = [*rules.finalists, *rules.out]  # best first
+        if strangers := set(models) - set(ranked):
+            raise WorkspaceError(f"Not in this run's tryout: {', '.join(sorted(strangers))}.")
+        plan = load_plan(p.root / "plans" / f"{run.plan_id}.yaml")
+        takers = [d for d in plan.deployments if d.id in models or (models and d.current)]
+        most = spent + sum(d.rest_ceiling_usd for d in takers)
+        limit = run.budget_usd if limit_usd is None else limit_usd
+        if limit is not None and most > limit:
+            raise WorkspaceError(f"This final could bring the run to ${most:.2f}, over your "
+                                 f"${limit:.2f} limit. Raise the limit or leave a model out.")
+        as_it_was = as_run(p, run)
+        go_on(as_it_was, run_id, [d for d in ranked if d in models], limit)
+        if models:
+            _in_background(run_id, sum(d.rest_requests for d in takers),
+                           lambda factory: resume_run(as_it_was, run_id, provider_factory=factory))
+
+
+def _run_and_spent(p: Any, run_id: str) -> tuple[Run, float]:
+    store = Store(p.root / "runs" / "observatory.db")
+    try:
+        return store.get_run(run_id), store.spent(run_id)
+    finally:
+        store.close()
 
 
 def _in_background(rid: str, planned: int, send: Callable[[Any], Any]) -> None:
@@ -785,25 +836,23 @@ def full_test(root: Path, run_id: str, model: str) -> None:
     """Give a model that went out in the tryout the other tests, in the same run and on the tests
     and models as that run used them."""
     p = load_project(obs_dir(root))
-    store = Store(p.root / "runs" / "observatory.db")
-    try:
-        run = store.get_run(run_id)
-    finally:
-        store.close()
+    run, _ = _run_and_spent(p, run_id)
     if not _RUNNING.get(run_id, {"done": True})["done"]:
         raise WorkspaceError("This run is still going. Try again when it's done.")
-    if run.finalists is None or model not in tryout_of(p, run_id).out or model in run.finalists:
+    if run.finalists is None or model not in why_out(p, run_id):
         raise WorkspaceError("That model didn't go out in this run's tryout.")
     plan = load_plan(p.root / "plans" / f"{run.plan_id}.yaml")
     calls, usd = rest_of(plan, model, with_current=not run.finalists)
     as_it_was = as_run(p, run)
-    give_the_rest(as_it_was, run_id, model, usd)
+    go_on(as_it_was, run_id, [*run.finalists, model],
+          None if run.budget_usd is None else run.budget_usd + usd)
     _in_background(run_id, calls, lambda factory: resume_run(
         as_it_was, run_id, provider_factory=factory))
 
 
 def run_status(root: Path, run_id: str) -> dict:
-    state = _RUNNING.get(run_id, {"planned": None, "error": None, "done": True})
+    # copied before the run is read: if it ends in between, this answer is only a little old
+    state = dict(_RUNNING.get(run_id, {"planned": None, "error": None, "done": True}))
     store = Store(obs_dir(root) / "runs" / "observatory.db")
     try:
         trials = store.trials(run_id)
@@ -811,7 +860,9 @@ def run_status(root: Path, run_id: str) -> dict:
     finally:
         store.close()
     p = load_project(obs_dir(root))
-    out = tryout_of(p, run_id).out if run and run.finalists is not None else {}
+    waiting = bool(run) and run.status == "waiting" and state["done"]
+    out = why_out(p, run_id) if run and (run.finalists is not None or waiting) else {}
+    lineup = _lineup(p, run) if waiting else None
     last: dict[tuple[str, str], Any] = {}
     for t in trials:  # retries: the latest attempt for each model and test stands
         if t.status != "sent":
@@ -845,10 +896,29 @@ def run_status(root: Path, run_id: str) -> dict:
               for t in done[-6:]][::-1]
     return {"run_id": run_id, "planned": _planned(run) if run else state["planned"],
             "tryout": run.tryout if run else [], "finalists": run.finalists if run else None,
-            "out": {d: o.why for d, o in out.items() if d not in (run.finalists or [])},
+            "out": {d: o.why for d, o in out.items()}, "waiting": waiting, "lineup": lineup,
             "finished": len(done),
+            # from what was saved, so it is right after a pause or a restart too
+            "seconds": sum(t.total_ms or 0 for t in trials) / 1000
+            * (demo.PACE if demo.on() else 1),
             "cells": cells, "stats": stats, "latest": latest, "names": names,
-            "done": state["done"], "error": state["error"]}
+            "done": state["done"] and not waiting, "error": state["error"]}
+
+
+def _lineup(p: Any, run: Run) -> dict:
+    """What the user needs to choose the finalists: who got through, what each model answered, and
+    what sending each the other tests would take."""
+    from observatory.report.terminal import load_view
+    from observatory.web.assess import grade_grid
+    view = load_view(p, run.id)
+    grid = grade_grid(view)
+    plan = load_plan(p.root / "plans" / f"{run.plan_id}.yaml")
+    return {"through": tryout_of(p, run.id).finalists,
+            "critical": [c for c in run.tryout if view.cases[c].critical],
+            "answers": {d: {c: row[c] for c in run.tryout if c in row} for d, row in grid.items()},
+            "each": {d.id: {"calls": d.rest_requests, "typical_usd": d.rest_typical_usd,
+                            "max_usd": d.rest_ceiling_usd} for d in plan.deployments},
+            "spent_usd": _run_and_spent(p, run.id)[1], "limit_usd": run.budget_usd}
 
 
 def _planned(run: Run) -> int:

@@ -66,6 +66,12 @@ class Run(BaseModel):
     budget_usd: float
 
 
+class Final(BaseModel):
+    path: str
+    models: list[str]
+    limit_usd: float | None = None  # a new limit for the whole run, when the user agreed to one
+
+
 class Full(BaseModel):
     path: str
     model: str
@@ -146,6 +152,17 @@ def run_estimate(path: str, workload: str, budget_usd: float = 1.0) -> dict:
 @app.post("/api/run")
 def run_start(body: Run) -> dict:
     return {"run_id": _guard(ws.start_run, _root(body.path), body.workload, body.budget_usd)}
+
+
+@app.get("/api/run")
+def run_open(path: str, workload: str) -> dict:
+    return _guard(ws.open_run, _root(path), workload)
+
+
+@app.post("/api/run/{run_id}/final")
+def run_final(run_id: str, body: Final) -> dict:
+    _guard(ws.start_final, _root(body.path), run_id, body.models, body.limit_usd)
+    return {"run_id": run_id}
 
 
 @app.post("/api/run/{run_id}/full")

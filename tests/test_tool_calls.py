@@ -455,7 +455,9 @@ def demo_run(repo: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
     run = ws.start_run(repo, "research", 1.0)
     for _ in range(200):
         status = ws.run_status(repo, run)
-        if status["done"]:
+        if status["waiting"]:
+            ws.start_final(repo, run, status["lineup"]["through"])
+        elif status["done"]:
             break
         time.sleep(0.05)
     from observatory.contracts import load_project

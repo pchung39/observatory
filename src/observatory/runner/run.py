@@ -199,9 +199,10 @@ def _paths(raw: Path, case_id: str, rep: int, attempt: int,
 
 def _execute(project: Project, plan: Plan, run: Run, store: Store,
              factory: ProviderFactory, retry_uncertain: bool,
-             sleep: Callable[[float], None]) -> None:
+             sleep: Callable[[float], None], wait: bool = False) -> None:
     """Every model takes every test. With a tryout, they all take those tests first, and only the
-    finalists and the current model take the rest."""
+    finalists and the current model take the rest. With `wait`, a person picks the finalists: the
+    run stops after the tryout until `go_on`."""
     unknown: list[bool] = []  # a stage that left calls with no known result
 
     def send(takers: list[PlanDeployment], case_ids: list[str]) -> bool:
@@ -211,6 +212,9 @@ def _execute(project: Project, plan: Plan, run: Run, store: Store,
         return left is not None
 
     if not send(plan.deployments, plan.tryout or plan.case_ids) or not plan.tryout:
+        return
+    if run.finalists is None and wait:
+        run.status = "waiting"
         return
     if run.finalists is None:
         from observatory.report.terminal import tryout_of  # it imports this module
@@ -311,7 +315,7 @@ def _send(project: Project, plan: Plan, takers: list[PlanDeployment], case_ids: 
 
 def run_plan(project: Project, plan: Plan, *, run_id: str | None = None,
              provider_factory: ProviderFactory | None = None,
-             sleep: Callable[[float], None] = time.sleep) -> str:
+             sleep: Callable[[float], None] = time.sleep, wait: bool = False) -> str:
     """Run exactly what the plan froze. Refuses if anything changed since it was made."""
     problems = verify_plan(project, plan)
     if problems:
@@ -337,22 +341,22 @@ def run_plan(project: Project, plan: Plan, *, run_id: str | None = None,
     store = Store(project.root / "runs" / "observatory.db")
     try:
         store.add_run(run)
-        _execute(project, plan, run, store, provider_factory or make_provider, False, sleep)
+        _execute(project, plan, run, store, provider_factory or make_provider, False, sleep,
+                 wait)
         store.update_run(run)
     finally:
         store.close()
     return run.id
 
 
-def give_the_rest(project: Project, run_id: str, deployment_id: str, extra_usd: float) -> None:
-    """Let a model that went out in the tryout take the other tests too, for at most `extra_usd`
-    more. Resuming the run then sends them."""
+def go_on(project: Project, run_id: str, finalists: list[str], budget_usd: float | None) -> None:
+    """Set who takes the tests after the tryout, best first, and the most the whole run may cost.
+    Resuming the run then sends them. With nobody, the run is over."""
     store = Store(project.root / "runs" / "observatory.db")
     try:
         run = store.get_run(run_id)
-        run.finalists = [*(run.finalists or []), deployment_id]
-        if run.budget_usd is not None:
-            run.budget_usd += extra_usd
+        run.finalists, run.budget_usd = finalists, budget_usd
+        run.status = "running" if finalists else "done"
         store.update_run(run)
     finally:
         store.close()

@@ -393,3 +393,15 @@ def test_missing_speeds_are_explained(repo: Path, monkeypatch: pytest.MonkeyPatc
     assert "OPENROUTER_API_KEY" in ws.candidates(repo, "deployment-lookup")["speeds"]
     monkeypatch.setenv("OPENROUTER_API_KEY", "made-up")
     assert "Refresh" in ws.candidates(repo, "deployment-lookup")["speeds"]
+
+
+def test_the_app_can_find_a_waiting_run_and_start_its_final(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, asked = TestClient(app), []
+    monkeypatch.setattr(ws, "open_run", lambda root, w: {"run_id": "r1", "waiting": w == "x"})
+    monkeypatch.setattr(ws, "start_final", lambda root, *a: asked.append(a))
+    got = client.get("/api/run", params={"path": str(repo), "workload": "x"})
+    assert got.json() == {"run_id": "r1", "waiting": True}
+    body = {"path": str(repo), "models": ["a", "b"], "limit_usd": 2.5}
+    assert client.post("/api/run/r1/final", json=body).json() == {"run_id": "r1"}
+    assert asked == [("r1", ["a", "b"], 2.5)]

@@ -15,7 +15,7 @@ from observatory.grading import Grade, grade
 from observatory.plan import PlanError, load_plan, settings_hash
 from observatory.runner.run import latest_attempts
 from observatory.runner.store import Store
-from observatory.selection.tryout import Decision, decide
+from observatory.selection.tryout import Decision, Out, decide
 
 INCOMPLETE_ERROR_SHARE = 0.10  # more errored attempts than this: too few results to judge
 
@@ -197,6 +197,18 @@ def tryout_of(project: Project, run_id: str) -> Decision:
                   view.project.incumbent.id, w.priority,
                   {d.id: d.public_score for d in view.project.deployments
                    if d.public_score is not None})
+
+
+LEFT_OUT = Out("You left it out of the final")
+
+
+def why_out(project: Project, run_id: str) -> dict[str, Out]:
+    """Every open model that took the tryout and no more, and why: by the rules, or because the
+    user left it out. While a run waits for its finalists, only the rules have spoken."""
+    view, by_rule = _load(project, run_id), tryout_of(project, run_id)
+    on = by_rule.finalists if view.finalists is None else view.finalists
+    return {d: by_rule.out.get(d, LEFT_OUT) for d in view.trials
+            if d not in on and d != view.project.incumbent.id}
 
 
 def _median(values: list[float | None]) -> float | None:

@@ -12,7 +12,7 @@ from observatory.contracts import Case, Project, Run, Trial, load_project
 from observatory.grading import Grade
 from observatory.plan import build_plan
 from observatory.report.terminal import CaseResult
-from observatory.runner.run import make_provider, resume_run, run_workload
+from observatory.runner.run import make_provider, resume_run, run_plan, run_workload
 from observatory.runner.store import Store
 from observatory.selection.profile import profile
 from observatory.selection.tryout import Decision, decide, telling
@@ -356,13 +356,19 @@ def test_what_matters_most_is_not_part_of_what_a_run_sends(tmp_path: Path) -> No
 
 # --- giving one that went out the full test -----------------------------------------------------
 
-def _full(obs: Path, model: str) -> dict:
-    ws.full_test(obs.parent, "r1", model)
+def _finished(obs: Path, run_id: str = "r1") -> dict:
     for _ in range(200):
-        if ws.run_status(obs.parent, "r1")["done"]:
+        if ws.run_status(obs.parent, run_id)["done"]:
             break
         time.sleep(0.01)
-    assert ws.run_status(obs.parent, "r1")["error"] is None
+    s = ws.run_status(obs.parent, run_id)
+    assert s["done"] and s["error"] is None
+    return s
+
+
+def _full(obs: Path, model: str) -> dict:
+    ws.full_test(obs.parent, "r1", model)
+    _finished(obs)
     return assess(load_project(obs), "r1")
 
 
@@ -411,3 +417,171 @@ def test_only_a_model_that_went_out_can_be_given_the_rest(tmp_path: Path) -> Non
     for model in ("solid", "current", "nobody"):
         with pytest.raises(ws.WorkspaceError):
             ws.full_test(obs.parent, "r1", model)
+
+
+# --- choosing who goes on -----------------------------------------------------------------------
+
+def _waiting(tmp_path: Path, models: dict[str, str] = FIELD) -> Path:
+    obs = make_project(tmp_path, models)
+    p = load_project(obs)
+    run_plan(p, build_plan(p, "w"), run_id="r1", wait=True)
+    return obs
+
+
+def test_the_run_waits_after_the_tryout_and_sends_nothing_more(tmp_path: Path) -> None:
+    obs = _waiting(tmp_path)
+    run, took = _saved(obs)
+    assert run.status == "waiting" and run.finalists is None
+    assert all(t == ["t1", "t2", "t3"] for t in took.values()) and len(took) == 6
+    s = ws.run_status(obs.parent, "r1")
+    assert s["waiting"] and not s["done"]
+    line = s["lineup"]
+    assert line["through"] == ["solid", "fine", "dear"]  # the order the rules put them in
+    assert s["out"] == {"slip": "Missed a critical test your model got right",
+                        "low": "Got 2 of 3 right; the finalists got more"}
+    assert {d: e["calls"] for d, e in line["each"].items()} == dict.fromkeys(FIELD, 3)
+    assert line["critical"] == ["t1"]
+    slip = line["answers"]["slip"]["t1"]  # why it went out can be read, beside the current model
+    assert (slip["kind"], slip["answer"]) == ("wrong", "no") and "right-t1" in slip["detail"]
+    assert line["answers"]["current"]["t1"]["answer"] == "right-t1"
+
+
+def test_without_a_tryout_a_run_never_waits(tmp_path: Path) -> None:
+    obs = _waiting(tmp_path, dict(list(FIELD.items())[:4]))
+    run, took = _saved(obs)
+    assert run.status == "done" and all(t == TESTS for t in took.values())
+
+
+def test_the_final_runs_with_the_models_you_approve(tmp_path: Path) -> None:
+    obs = _waiting(tmp_path)
+    ws.start_final(obs.parent, "r1", ["slip", "dear", "solid"])
+    s = _finished(obs)
+    run, took = _saved(obs)
+    assert run.status == "done" and run.finalists == ["solid", "dear", "slip"]  # best first
+    assert took["slip"] == took["solid"] == took["dear"] == took["current"] == TESTS
+    assert took["fine"] == took["low"] == ["t1", "t2", "t3"]
+    assert s["finished"] == s["planned"] == 6 * 3 + 4 * 3 and s["lineup"] is None
+    assert s["out"]["fine"] == "You left it out of the final"
+
+
+def test_the_assessment_says_when_you_changed_who_went_on(tmp_path: Path) -> None:
+    """A choice of yours must never read as something the rules decided."""
+    obs = _waiting(tmp_path)
+    ws.start_final(obs.parent, "r1", ["solid", "slip"])
+    _finished(obs)
+    a = assess(load_project(obs), "r1")
+    assert a["brought_back"] == [
+        {"id": "slip", "name": "Slip", "why": "Missed a critical test your model got right"}]
+    assert {o["id"]: o["why"] for o in a["out"]}["fine"] == "You left it out of the final"
+    assert next(m for m in a["models"] if m["id"] == "slip")["verdict"] == "not_yet"
+    _full(obs, "fine")  # one you left out can still take the rest
+    assert "fine" in {m["id"] for m in assess(load_project(obs), "r1")["models"]}
+
+
+def test_the_rules_own_choice_is_not_called_yours(tmp_path: Path) -> None:
+    obs = _waiting(tmp_path)
+    ws.start_final(obs.parent, "r1", ["dear", "fine", "solid"])
+    _finished(obs)
+    a = assess(load_project(obs), "r1")
+    assert a["brought_back"] == [] and [o["id"] for o in a["out"]] == ["slip", "low"]
+
+
+def test_you_can_stop_after_the_tryout(tmp_path: Path) -> None:
+    obs = _waiting(tmp_path)
+    ws.start_final(obs.parent, "r1", [])
+    s = _finished(obs)
+    assert s["finished"] == s["planned"] == 6 * 3
+    a = assess(load_project(obs), "r1")
+    assert a["headline"] == "No verdict yet." and "stopped after the tryout" in a["subline"]
+    assert "None of the" not in a["subline"]  # three of them did get through
+
+
+def test_when_nobody_gets_through_you_can_still_bring_one_back(tmp_path: Path) -> None:
+    obs = _waiting(tmp_path, {"current": "++++++"} | {f"m{i}": "x+++++" for i in range(4)})
+    assert ws.run_status(obs.parent, "r1")["lineup"]["through"] == []
+    ws.start_final(obs.parent, "r1", ["m2"])
+    _finished(obs)
+    _, took = _saved(obs)
+    assert took["m2"] == took["current"] == TESTS and len(took["m1"]) == 3
+
+
+def test_a_final_is_only_for_a_waiting_run_and_its_own_models(tmp_path: Path) -> None:
+    obs = _waiting(tmp_path)
+    for models in (["nobody"], ["current"]):
+        with pytest.raises(ws.WorkspaceError):
+            ws.start_final(obs.parent, "r1", models)
+    ws.start_final(obs.parent, "r1", ["solid"])
+    with pytest.raises(ws.WorkspaceError, match="waiting"):  # a second click sends nothing twice
+        ws.start_final(obs.parent, "r1", ["solid"])
+    _finished(obs)
+
+
+def test_a_bigger_final_never_passes_the_limit_unasked(tmp_path: Path) -> None:
+    obs = make_project(tmp_path, FIELD)
+    p = _priced(obs)
+    plan = build_plan(p, "w", budget_usd=1)
+    plan = build_plan(p, "w", budget_usd=plan.ceiling_usd)
+    run_plan(p, plan, run_id="r1", wait=True, provider_factory=lambda d, root: make_provider(
+        d.model_copy(update={"provider": "offline", "script": f"offline/{d.id}.yaml"}), root))
+    line = ws.run_status(obs.parent, "r1")["lineup"]
+    assert line["limit_usd"] == pytest.approx(plan.ceiling_usd)
+    everyone = [d for d in FIELD if d != "current"]
+    most = line["spent_usd"] + sum(line["each"][d]["max_usd"] for d in FIELD)
+    # answers in the tryout were short, so squeeze the limit to what would be passed
+    store = Store(obs / "runs" / "observatory.db")
+    run = store.get_run("r1")
+    run.budget_usd = most * 0.9
+    store.update_run(run)
+    store.close()
+    for limit in (None, most * 0.95):
+        with pytest.raises(ws.WorkspaceError, match="limit"):
+            ws.start_final(obs.parent, "r1", everyone, limit)
+    assert _saved(obs)[0].status == "waiting"  # refused, so still yours to decide
+    ws.start_final(obs.parent, "r1", everyone, most * 1.01)
+    assert _saved(obs)[0].budget_usd == pytest.approx(most * 1.01)
+
+
+def test_a_waiting_run_can_be_found_again(tmp_path: Path) -> None:
+    obs = _waiting(tmp_path)
+    assert ws.open_run(obs.parent, "w") == {"run_id": "r1", "waiting": True}
+    ws.start_final(obs.parent, "r1", ["solid"])
+    _finished(obs)
+    assert ws.open_run(obs.parent, "w") == {"run_id": None, "waiting": False}
+    assert ws.open_run(obs.parent, "other")["run_id"] is None
+
+
+def test_changing_the_tests_while_it_waits_does_not_change_the_run(tmp_path: Path) -> None:
+    obs = _waiting(tmp_path)
+    path = obs / "cases" / "w.yaml"
+    data = yaml.safe_load(path.read_text())
+    data["cases"] = data["cases"][:4]
+    path.write_text(yaml.safe_dump(data))
+    ws.start_final(obs.parent, "r1", ["solid"])
+    _finished(obs)
+    assert _saved(obs)[1]["solid"] == TESTS
+
+
+def test_what_a_tryout_showed_counts_even_if_you_never_ran_the_final(tmp_path: Path) -> None:
+    found = {f.model for f in profile(load_project(_waiting(tmp_path)), "w").findings}
+    assert {"org/slip", "org/solid"} <= found
+
+
+def test_a_tryout_that_ends_while_the_page_asks_is_never_called_done(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    obs = _waiting(tmp_path)
+    store = Store(obs / "runs" / "observatory.db")
+    ended = store.get_run("r1")
+    store.update_run(ended.model_copy(update={"status": "running"}))
+    store.close()
+    state = {"planned": 18, "error": None, "done": False}
+    monkeypatch.setitem(ws._RUNNING, "r1", state)
+    read = Store.trials
+
+    def ends_now(self: Store, run_id: str) -> list[Trial]:
+        out = read(self, run_id)
+        state["done"] = True
+        return out
+
+    monkeypatch.setattr(Store, "trials", ends_now)
+    s = ws.run_status(obs.parent, "r1")
+    assert not s["done"] and not s["waiting"]  # ask again and it will know

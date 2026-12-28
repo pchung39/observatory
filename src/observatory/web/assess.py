@@ -20,8 +20,9 @@ from observatory.report.terminal import (
     build,
     cell_kind,
     tryout_of,
+    why_out,
 )
-from observatory.selection.tryout import Out, measured
+from observatory.selection.tryout import Decision, measured
 from observatory.web.snippet import call_code, language_of
 from observatory.web.timing import (
     cost_per_right,
@@ -110,7 +111,9 @@ def assess(project: Project, run_id: str) -> dict:
             m |= {"verdict": "unclear"}
     best = None if health else _best(candidates, w.priority)
     first_step = bool(w.request.tools)
-    headline, subline = _headline(best, models, first_step, len(out), w.priority)
+    by_rule = tryout_of(project, run_id) if view.finalists is not None else Decision([])
+    ended = view.finalists == () and bool(by_rule.finalists)  # by the user: some had got through
+    headline, subline = _headline(best, models, first_step, len(out), w.priority, ended)
     deps = {d.id: d for d in rep.project.deployments}
     switch = None
     if best is not None and best["verdict"] != "not_yet":
@@ -137,7 +140,10 @@ def assess(project: Project, run_id: str) -> dict:
             "health": health, "fidelity": _fidelity(w.request),
             "old_tests": _old_tests(view), "switch": switch,
             "tryout": list(view.tryout), "out": out, "priority": w.priority,
-            "next": _next(best, models, len(cases), first_step, bool(out)),
+            # chosen by the user, not by the rules, so the page has to say so
+            "brought_back": [{"id": d, "name": rep.names[d], "why": by_rule.out[d].why}
+                             for d in view.finalists or () if d in by_rule.out],
+            "next": _next(best, models, len(cases), first_step, bool(out), ended),
             "first_step": first_step,
             "speed_note": why_faster(best, next(m for m in models if m["current"]))
             if best is not None else None,
@@ -149,13 +155,13 @@ def _out(project: Project, rep: Report) -> list[dict]:
     """The models that went out in the tryout, best first, and why each did."""
     if rep.view.finalists is None:
         return []
-    reasons = tryout_of(project, rep.view.run_id).out
+    reasons = why_out(project, rep.view.run_id)
     path = project.root / "plans" / f"{rep.run.plan_id}.yaml"
     plan = load_plan(path) if path.exists() else None  # without it, its other tests can't be sent
     entries = []
     for d in rep.view.trials:
         if rep.view.went_out(d):
-            why = reasons.get(d, Out("The finalists did better"))
+            why = reasons[d]
             calls, usd = rest_of(plan, d, with_current=not rep.view.finalists) if plan else (0, 0)
             entries.append({"id": d, "name": rep.names[d], "passed": rep.rows[d].passed,
                             "total": rep.rows[d].cases, "why": why.why, "test": why.test,
@@ -164,11 +170,15 @@ def _out(project: Project, rep: Report) -> list[dict]:
 
 
 def _next(best: dict | None, models: list[dict], n_tests: int,
-          first_step: bool = False, tried: bool = False) -> dict:
+          first_step: bool = False, tried: bool = False, ended: bool = False) -> dict:
     """The one most useful thing to do with the verdict. `action` is what the app offers for it:
     copy (the call to paste), grid (open a test) or models."""
     cur = next(m for m in models if m["current"])
     if best is None:
+        if ended and not _health(models):
+            return {"title": "Finish the test", "read": [], "action": "models",
+                    "text": "Give a model the full test from the list above, or go back to Models "
+                            "and pick others."}
         if len(models) == 1 and tried and not _health(models):
             return {"title": "Try other models", "read": [], "action": "models",
                     "text": "Read why each one went out first. If an expected answer is wrong, fix "
@@ -271,9 +281,12 @@ def _rank(v: str) -> int:
 
 def _headline(best: dict | None, models: list[dict],
               first_step: bool = False, out: int = 0,
-              priority: Priority = "cost") -> tuple[str, str]:
+              priority: Priority = "cost", ended: bool = False) -> tuple[str, str]:
     """One short verdict sentence, and one line of detail under it."""
     if best is None:
+        if ended and not _health(models):
+            return ("No verdict yet.",
+                    "You stopped after the tryout, so no open model took every test.")
         if len(models) == 1 and out and not _health(models):
             return (f"Keep {models[0]['name']}.",
                     f"None of the {out} open models got through the tryout.")

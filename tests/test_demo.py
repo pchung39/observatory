@@ -41,6 +41,18 @@ def offline(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(subprocess, "run", refuse)
 
 
+def _go_on(repo: Path, rid: str) -> dict:
+    """See a run through, approving the models the tryout suggests."""
+    for _ in range(600):
+        s = ws.run_status(repo, rid)
+        if s["waiting"]:
+            ws.start_final(repo, rid, s["lineup"]["through"])
+        elif s["done"]:
+            break
+        time.sleep(0.02)
+    return ws.run_status(repo, rid)
+
+
 def test_the_whole_flow_runs_in_demo_mode_without_the_network(repo: Path, offline: None) -> None:
     call = ws.scan(repo)["calls"][0]["id"]
     draft = ws.draft_tests(repo, call)
@@ -73,11 +85,7 @@ def test_the_whole_flow_runs_in_demo_mode_without_the_network(repo: Path, offlin
 
     assert ws.estimate(repo, call, 1.0)["requests"] == 9 * 3 + 4 * 12
     rid = ws.start_run(repo, call, 1.0)
-    for _ in range(400):
-        if ws.run_status(repo, rid)["done"]:
-            break
-        time.sleep(0.02)
-    status = ws.run_status(repo, rid)
+    status = _go_on(repo, rid)
     assert status["done"] and status["error"] is None
     assert status["finished"] == status["planned"] and len(status["finalists"]) == 3
     assert len(status["out"]) == 5
@@ -164,8 +172,7 @@ def test_demo_answers_fit_a_call_that_starts_the_answer_itself(
     ws.save_tests(repo, call, draft, ws.frontier_models()[0], 100)
     ws.use_models(repo, [p["deployment"] for p in ws.candidates(repo, call)["picks"]])
     rid = ws.start_run(repo, call, 5)
-    while not ws.run_status(repo, rid)["done"]:
-        time.sleep(0.02)
+    _go_on(repo, rid)
     a = assess(load_project(ws.obs_dir(repo)), rid)
     assert next(m for m in a["models"] if m["current"])["passed"] > 5
 
@@ -175,8 +182,7 @@ def test_the_demo_shows_models_that_think_and_one_told_not_to(repo: Path, offlin
     ws.save_tests(repo, call, ws.draft_tests(repo, call), ws.frontier_models()[0], 1000)
     ws.use_models(repo, [p["deployment"] for p in ws.candidates(repo, call)["picks"]])
     rid = ws.start_run(repo, call, 5)
-    while not ws.run_status(repo, rid)["done"]:
-        time.sleep(0.02)
+    _go_on(repo, rid)
     models = {m["id"]: m for m in assess(load_project(ws.obs_dir(repo)), rid)["models"]}
     assert [m["thinking"] for m in models.values()] == ["on", "off", "off", "on"]
     assert models["current"]["time"]["thinking_ms"] > 0
