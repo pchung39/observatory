@@ -26,7 +26,7 @@ export default function App() {
 
   const steps = [
     { label: "Project", sub: scan ? `${scan.calls.length} AI call${scan.calls.length === 1 ? "" : "s"} found` : "Find the AI calls" },
-    { label: "Tests", sub: workload ?? "Draft and approve" },
+    { label: "Tests", sub: workload ?? "Draft or write them" },
     { label: "Models", sub: "Pick open models" },
     { label: "Run", sub: "Every test, every model" },
     { label: "Assessment", sub: runId ? "Verdict ready" : "What you can switch" },
@@ -39,7 +39,7 @@ export default function App() {
         {step === 0 && <Project demo={demo} scan={scan} onScan={(s) => { setScan(s); setCall(null); setReached(0); }}
           onChoose={(c) => { setCall(c); setWorkload(c.id); go(1); }}
           onSaved={(w) => { setWorkload(w); go(2); }} />}
-        {step === 1 && call && <Tests root={root} call={call} onSaved={(w) => { setWorkload(w); go(2); }} />}
+        {step === 1 && call && <Tests root={root} call={call} demo={demo} onSaved={(w) => { setWorkload(w); go(2); }} />}
         {step === 2 && workload && <Models root={root} workload={workload} onUsed={() => go(3)} />}
         {step === 3 && workload && <Run root={root} workload={workload} onDone={(id) => { setRunId(id); go(4); }} />}
         {step === 4 && runId && <Assessment root={root} runId={runId} onGo={setStep} />}

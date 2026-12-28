@@ -90,7 +90,7 @@ Everything Observatory writes lives under `.observatory/` in the developer's rep
 | --- | --- |
 | **Workload** | Source references, prompt renderer, input/output schemas, task type, required features (tools, schema output, context), traffic assumptions, critical errors |
 | **Deployment** | Model and revision when known, an optional display name for reports, provider, precision, context setting, decoding parameters, price with source and date. Unverified hosting details are recorded as unknown. |
-| **Case** | Stable ID, input, confirmed answer, origin (fixture, production, generated), group key, split (dev or holdout), tags, critical flag |
+| **Case** | Stable ID, input, confirmed answer, origin (fixture, production, generated, written), group key, split (dev or holdout), tags, critical flag |
 | **Trial** | Case, deployment, intervention, rendered-input hash, status, attempt number, timings, token usage, cost, raw response path, grade |
 | **Decision** | Frozen constraints, shortlisted and excluded deployments with reasons, evidence IDs, confidence bounds, cost assumptions, disposition, next action |
 
@@ -103,7 +103,7 @@ cases:
   - id: prod-basic
     group: service-checkout          # related cases share a group and a split
     split: dev                       # dev | holdout
-    origin: fixture                  # fixture | production | generated
+    origin: fixture                  # fixture | production | generated | written
     critical: true
     input: {question: "What is the production deployment ID for checkout?", logs: logs/checkout.txt}
     expect:

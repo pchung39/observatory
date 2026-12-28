@@ -38,8 +38,10 @@ export type DraftCase = { id: string; tags: string[]; why?: string; input: Recor
 export type Draft = {
   summary: string; system: string; user: string; inputs: string[]; json_output: boolean; critical: string[]; cases: DraftCase[];
   request: AppRequest;
+  /** "own" when the user started blank, so nothing is ever sent to draft more. */
+  origin?: "own";
 };
-export type Preview = { model: string; destination: string; files: string[]; characters: number; messages: { role: string; content: string }[] };
+export type Preview = { model: string; destination: string; settings: Record<string, unknown>; files: string[]; characters: number; messages: { role: string; content: string }[] };
 export type Frontier = { model: string; name: string; provider: string; input_per_mtok: number; output_per_mtok: number; context: number | null };
 
 export type Pick = {

@@ -72,7 +72,7 @@ export default function Project({ demo, scan, onScan, onChoose, onSaved }: Props
     <>
       <Bar crumb={<><span>Project</span><Icon name="chev" size={12} />{call ? <b>{call.id}</b> : <b>{name}</b>}</>}>
         {call && !call.unsupported && saved.includes(call.id) && <button className="btn ghost" onClick={() => onSaved(call.id)}>Use saved tests</button>}
-        {call && <button className="btn accent" disabled={!!call.unsupported} title={call.unsupported ? "Not supported yet" : undefined} onClick={() => onChoose(call)}><Icon name="spark" />Draft tests</button>}
+        {call && <button className="btn accent" disabled={!!call.unsupported} title={call.unsupported ? "Not supported yet" : undefined} onClick={() => onChoose(call)}><Icon name="spark" />Write tests</button>}
       </Bar>
       <div className="content">
         <section className="intro">

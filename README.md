@@ -31,7 +31,7 @@ Observatory answers that for one AI call at a time:
 
 - **Your real call.** It copies the prompt, settings and limits from your code, and reads the answer
   the way your app does.
-- **Your tests.** An AI model drafts them. You edit and approve them before anything runs.
+- **Your tests.** Write your own, or let an AI model draft them. You approve them before anything runs.
 - **Fixed rules.** A program grades every answer. No model judges another.
 - **Nothing hidden.** Failed calls are kept and shown, and every raw request and response is saved.
 
@@ -71,7 +71,7 @@ You see the estimated cost before each run starts.
 | Step | What happens |
 | --- | --- |
 | **1. Project** | Choose a folder or a GitHub URL. Observatory reads the code without running it and lists every AI call it finds, with the file and line. |
-| **2. Tests** | An AI model drafts 10 tests for the call you pick. You check exactly what will be sent first, then edit and approve the tests. |
+| **2. Tests** | Mistral 5 Nano drafts 10 tests for the call you pick, or you start blank and write your own. Before a draft, you see exactly what will be sent. It only goes to hosts that OpenRouter lists as not collecting your data. |
 | **3. Models** | It suggests three open models: the strongest, the best value and the cheapest. You can swap in others. |
 | **4. Run** | Every model takes the same tests, including the one you use now. |
 | **5. Assessment** | Each open model is a match or not ready, with its cost, its speed and every answer to compare. |
@@ -104,7 +104,7 @@ If your current model fails most of the tests, there is no verdict: the tests ne
 | | Finds the calls | Copies the prompt and settings |
 | --- | :---: | :---: |
 | **Python** | Yes | Yes |
-| **TypeScript and JavaScript** | Yes | Not yet: the drafting model reconstructs the prompt, and the app says so |
+| **TypeScript and JavaScript** | Yes | Not yet: the drafting model reconstructs the prompt and the app says so, or you paste it in |
 
 It recognises the OpenAI, Anthropic, Google Gemini, Mistral, Cohere, Groq, Together and Ollama
 libraries, plus LiteLLM in Python and the Vercel AI SDK in TypeScript.

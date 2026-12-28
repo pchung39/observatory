@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, type Call, type Draft, type DraftCase, type Frontier, type Keys, type Lab, type Preview } from "../api";
 import ModelPicker from "../ModelPicker";
 import { Bar, Icon, Logo, Spinner } from "../ui";
@@ -6,9 +6,9 @@ import { Bar, Icon, Logo, Spinner } from "../ui";
 /** Labs and OpenRouter spell versions differently: claude-sonnet-4-5 and claude-sonnet-4.5. */
 const dash = (s: string) => s.toLowerCase().replace(/\./g, "-");
 
-type Props = { root: string; call: Call; onSaved: (workload: string) => void };
+type Props = { root: string; call: Call; demo: boolean; onSaved: (workload: string) => void };
 
-export default function Tests({ root, call, onSaved }: Props) {
+export default function Tests({ root, call, demo, onSaved }: Props) {
   const id = call.id;
   const [preview, setPreview] = useState<Preview | null>(null);
   const [showSent, setShowSent] = useState(false);
@@ -23,6 +23,9 @@ export default function Tests({ root, call, onSaved }: Props) {
   const [labs, setLabs] = useState<Lab[]>([]);
   const [nativeEdit, setNativeEdit] = useState<string | null>(null);
   const [drafting, setDrafting] = useState(false);
+  const [way, setWay] = useState<"ai" | "own">("ai");
+  const [blank, setBlank] = useState<Draft | null>(null);  // the untouched blank start, to know if anything was typed
+  const [leaving, setLeaving] = useState(false);
   const hints = useMemo(() => call.workload.call.model.value.toLowerCase().split(" or ").map((h) => dash(h.trim())), [call]);
 
   useEffect(() => {
@@ -42,6 +45,15 @@ export default function Tests({ root, call, onSaved }: Props) {
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };
+
+  const start = async () => {
+    setBusy(true); setError(null);
+    try { const d = await api<Draft>("/api/tests/blank", { path: root, call: id }); setBlank(d); setDraft(d); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  };
+
+  const restart = () => { setDraft(null); setBlank(null); setLeaving(false); setError(null); };
 
   const more = async (count: number) => {
     if (!draft) return;
@@ -74,7 +86,7 @@ export default function Tests({ root, call, onSaved }: Props) {
     setBusy(true); setError(null);
     try {
       const sources = [`${call.snippet.path}:${call.snippet.focus}`];
-      await api("/api/tests/save", { path: root, workload: id, draft: { ...draft, sources }, calls_per_day: perDay,
+      await api("/api/tests/save", { path: root, workload: id, draft: { ...draft, cases: ready, sources }, calls_per_day: perDay,
         current: { model: cur.model, name: cur.name, input_per_mtok: cur.input_per_mtok, output_per_mtok: cur.output_per_mtok,
           direct: direct && lab ? { provider: lab.id, model: native } : null } });
       onSaved(id);
@@ -82,49 +94,99 @@ export default function Tests({ root, call, onSaved }: Props) {
     finally { setBusy(false); }
   };
 
-  const missing = draft ? draft.cases.filter((c) => !hasAnswer(c, draft.json_output)).length : 0;
+  // Every test sends the same inputs, so one named in the message after a test was written is filled in empty.
+  const names = draft ? [...new Set([...draft.inputs, ...(draft.request.copied ? [] : placeholders(draft.user))])] : [];
+  const ready = draft ? draft.cases.map((c) => ({ ...c, input: Object.fromEntries(names.map((n) => [n, c.input[n] ?? ""])) })) : [];
+  const undone = ready.map((c) => [c, unfinished(c)] as const).filter(([, why]) => why);
+  const noKey = !!keys && !keys.OPENROUTER_API_KEY;
   const blocked = !draft ? null : !current ? "Choose your current model first"
     : direct && !native ? "Enter the model name your app sends"
     : keys && !keys[direct ? keyEnv : "OPENROUTER_API_KEY"] ? `Set ${direct ? keyEnv : "OPENROUTER_API_KEY"} first`
-    : draft.cases.length === 0 ? "Add a test first" : missing ? `${missing} test${missing === 1 ? " has" : "s have"} no right answer` : null;
+    : !draft.user.trim() ? "Write your app's message first"
+    : draft.cases.length === 0 ? "Add a test first"
+    : undone.length === 1 ? `${undone[0][0].id} has ${undone[0][1]}` : undone.length ? `${undone.length} tests aren't finished` : null;
+
+  // A blank start opens on the tests, since there is nothing else to check first.
+  const tests = draft && (
+    <>
+      <PromptCard draft={draft} setDraft={setDraft} />
+      <TestEditor draft={draft} setDraft={setDraft} onMore={more} drafting={drafting} />
+    </>
+  );
 
   return (
     <>
       <Bar crumb={<><span>Tests</span><Icon name="chev" size={12} /><b>{id}</b></>}>
         {draft && blocked && <span className="small muted">{blocked}</span>}
-        {draft && <button className="btn accent" onClick={save} disabled={busy || !!blocked} title={blocked ?? undefined}>Approve {draft.cases.length} tests<Icon name="arrow" /></button>}
+        {draft && <button className="btn accent" onClick={save} disabled={busy || !!blocked} title={blocked ?? undefined}>Approve {draft.cases.length} test{draft.cases.length === 1 ? "" : "s"}<Icon name="arrow" /></button>}
       </Bar>
       <div className="content">
         <section className="intro"><div className="stack">
-          <h1>{draft ? "Check your tests" : `Write tests for ${id}`}</h1>
-          <p className="lede">{draft ? "Every model gets these. Fix any wrong answers, add the cases you worry about, then approve."
-            : `An AI model reads the code around ${id} and writes 10 tests for you to check.`}</p>
-        </div></section>
+          <h1>{!draft ? "How do you want to write your tests?" : draft.origin === "own" ? "Write your tests" : "Check your tests"}</h1>
+          <p className="lede">{!draft ? <>Each test is an example input for <b>{id}</b> and the right answer to it.</>
+            : draft.origin === "own" ? "Give each test an input and the right answer. Every model gets all of them."
+            : "Every model gets these. Fix any wrong answers, add the cases you worry about, then approve."}</p>
+        </div>
+          {draft && (leaving
+            ? <div className="row small" role="alert" style={{ gap: 8 }}><span>This discards your tests.</span>
+                <button className="btn ghost" onClick={() => setLeaving(false)}>Keep them</button><button className="btn danger" onClick={restart}>Discard</button></div>
+            : <button className="btn ghost" disabled={busy || drafting} onClick={() => (draft === blank ? restart() : setLeaving(true))}><Icon name="refresh" size={14} />Start over</button>)}
+        </section>
         {error && <p className="problem" role="alert">{error}</p>}
 
-        {!draft && preview && (
-          <section className="panel">
-            <div className="ph"><div className="stack"><h2>What will be sent</h2><p>Nothing leaves this machine until you press the button.</p></div></div>
-            <div className="pb stack" style={{ gap: 16 }}>
-              <dl className="dl">
-                <dt>Sent to</dt><dd>{preview.destination} · {preview.model}</dd>
-                <dt>Key</dt><dd className="mono">OPENROUTER_API_KEY</dd>
-                <dt>Files</dt><dd className="mono">{preview.files.join(", ")}</dd>
-                <dt>Size</dt><dd>{preview.characters.toLocaleString()} characters, about {Math.ceil(preview.characters / 4).toLocaleString()} tokens</dd>
-              </dl>
-              {showSent && preview.messages.map((m) => (
-                <div key={m.role} className="stack" style={{ gap: 6 }}><span className="small muted">{m.role}</span><pre className="answer">{m.content}</pre></div>
-              ))}
+        {!draft && (
+          <>
+            <div className="routes ways" role="radiogroup" aria-label="How to write your tests">
+              <Route on={way === "ai"} onPick={() => !busy && setWay("ai")} mark={<Logo name="Mistral" size={34} />} title="Draft them with AI" tag="Recommended"
+                text="Mistral 5 Nano reads the code around your call and drafts 10 tests for you to check. Usually under 1 cent."
+                env="OPENROUTER_API_KEY" ok={!noKey} />
+              <Route on={way === "own"} onPick={() => !busy && setWay("own")} mark={<span className="way-pen"><Icon name="pen" size={18} /></span>} title="Write your own"
+                text="Start with a blank test and fill in examples you already know the answer to. Nothing is sent." />
             </div>
-            <div className="pf">
-              <button className="btn quiet" onClick={() => setShowSent((s) => !s)}>{showSent ? "Hide" : "Show"} exactly what is sent</button>
-              <button className="btn accent" onClick={run} disabled={busy}>{busy ? <><Spinner />Drafting, about a minute</> : <><Icon name="spark" />Send and draft tests</>}</button>
-            </div>
-          </section>
+
+            {way === "own" ? (
+              <section className="panel" key="own">
+                <div className="ph"><div className="stack"><h2>What you fill in</h2><p>Add as many tests as you like. About 10 is a good start.</p></div></div>
+                <div className="pb"><dl className="dl">
+                  <dt>Input</dt><dd>A real example of what your app sends</dd>
+                  <dt>Right answer</dt><dd>Text the answer must contain, or the JSON fields it must have</dd>
+                  <dt>Critical</dt><dd>Turn this on for mistakes you can't afford. One miss rules a model out.</dd>
+                </dl></div>
+                <div className="pf"><span className="small muted">Everything stays on this machine at this step.</span>
+                  <button className="btn accent" onClick={start} disabled={busy}>{busy ? <><Spinner />Opening</> : <>Start with a blank test<Icon name="arrow" /></>}</button></div>
+              </section>
+            ) : preview && (
+              <section className="panel" key="ai">
+                <div className="ph"><div className="stack"><h2>What will be sent</h2><p>Nothing leaves this machine until you press the button.</p></div></div>
+                <div className="pb stack" style={{ gap: 16 }}>
+                  <dl className="dl">
+                    <dt>Sent to</dt><dd>{demo ? "Nowhere. In demo mode the tests are made up." : <>OpenRouter, for <span className="mono">{preview.model}</span></>}</dd>
+                    <dt>Files</dt><dd className="mono">{preview.files.join(", ")}</dd>
+                    <dt>Size</dt><dd>{preview.characters.toLocaleString()} characters, about {Math.ceil(preview.characters / 4).toLocaleString()} tokens</dd>
+                    <dt>Privacy</dt><dd>Only hosts that OpenRouter lists as not collecting your data</dd>
+                  </dl>
+                  {showSent && (
+                    <>
+                      <div className="stack" style={{ gap: 6 }}><span className="small muted">settings</span><pre className="answer">{JSON.stringify(preview.settings, null, 2)}</pre></div>
+                      {preview.messages.map((m) => (
+                        <div key={m.role} className="stack" style={{ gap: 6 }}><span className="small muted">{m.role}</span><pre className="answer">{m.content}</pre></div>
+                      ))}
+                    </>
+                  )}
+                  {noKey && <p className="small muted">To draft with AI, run <span className="mono">export OPENROUTER_API_KEY=…</span> in the terminal that starts Observatory, then restart it.</p>}
+                </div>
+                <div className="pf">
+                  <button className="btn quiet" onClick={() => setShowSent((s) => !s)}>{showSent ? "Hide" : "Show"} exactly what is sent</button>
+                  <button className="btn accent" onClick={run} disabled={busy || noKey}>{busy ? <><Spinner />Drafting, this can take a few minutes</> : <><Icon name="spark" />Send and draft tests</>}</button>
+                </div>
+              </section>
+            )}
+          </>
         )}
 
         {draft && (
           <>
+            {draft.origin === "own" && tests}
             <section className="panel">
               <div className="ph">
                 <div className="stack"><h2>Your current model</h2><p>The one to beat: it takes every test too. Your code names <span className="mono">{call.workload.call.model.value}</span>.</p></div>
@@ -136,12 +198,12 @@ export default function Tests({ root, call, onSaved }: Props) {
                 <div className="pb route-sec">
                   <span className="te-h">How to call it</span>
                   <div className="routes" role="radiogroup" aria-label="How to call your current model">
-                    <Route on={direct} disabled={!lab} onPick={() => setRoute("direct")} logo={picked.provider}
+                    <Route on={direct} disabled={!lab} onPick={() => setRoute("direct")} mark={<Logo name={picked.provider} size={34} />}
                       title={lab ? `${lab.name} API` : `${picked.provider} API`} tag={lab ? "Recommended" : undefined}
                       text={lab ? "Straight to the lab, as your app calls it, so speed and behaviour match."
                         : `${picked.provider} has no API of its own that Observatory can call. Use OpenRouter.`}
                       env={lab?.key_env} ok={!!lab && !!keys?.[lab.key_env]} />
-                    <Route on={!direct} onPick={() => setRoute("openrouter")} logo="OpenRouter" title="OpenRouter"
+                    <Route on={!direct} onPick={() => setRoute("openrouter")} mark={<Logo name="OpenRouter" size={34} />} title="OpenRouter"
                       text="One key for every model. Speed can differ from your app." env="OPENROUTER_API_KEY" ok={!!keys?.OPENROUTER_API_KEY} />
                   </div>
                   {direct && lab && (
@@ -158,8 +220,7 @@ export default function Tests({ root, call, onSaved }: Props) {
               )}
             </section>
 
-            <PromptCard draft={draft} setDraft={setDraft} />
-            <TestEditor draft={draft} setDraft={setDraft} onMore={more} drafting={drafting} />
+            {draft.origin !== "own" && tests}
             <p className="small muted">Approved tests are saved in <span className="mono">.observatory/</span> in your project.</p>
           </>
         )}
@@ -180,12 +241,12 @@ function PromptCard({ draft, setDraft }: { draft: Draft; setDraft: (d: Draft) =>
   return (
     <section className="panel">
       <div className="ph">
-        <div className="stack"><h2>{r.copied ? "Your app's prompt" : "Reconstructed prompt"}</h2>
-          <p>{r.copied ? <>Read from <span className="mono">{r.files.join(", ")}</span>. Every model gets exactly this.</> : "Check it against your app, and correct it here."}</p></div>
+        <div className="stack"><h2>{r.copied || draft.origin === "own" ? "Your app's prompt" : "Reconstructed prompt"}</h2>
+          <p>{r.copied ? <>Read from <span className="mono">{r.files.join(", ")}</span>. Every model gets exactly this.</> : draft.origin === "own" ? "Observatory couldn't read all of it from your code. Paste it here." : "Check it against your app, and correct it here."}</p></div>
         {r.copied && <button className="btn ghost" onClick={() => setOpen((o) => !o)} aria-expanded={open}>{open ? "Hide" : "Show"}</button>}
       </div>
       <div className="pb stack" style={{ gap: 14 }}>
-        {!r.copied && <div className="callout warn"><Icon name="warn" /><span><b>This is a guess, not your app's prompt.</b> Observatory couldn't read all of it from the code, so an AI model filled it in.</span></div>}
+        {!r.copied && draft.origin !== "own" && <div className="callout warn"><Icon name="warn" /><span><b>This is a guess, not your app's prompt.</b> Observatory couldn't read all of it from the code, so an AI model filled it in.</span></div>}
         {r.not_copied.length > 0 && <div className="callout warn"><Icon name="info" /><span><b>Not copied:</b> {r.not_copied.join("; ")}.</span></div>}
         <div className="row small" style={{ gap: 6 }}><span className="muted">Settings</span>
           {settings.length ? settings.map((s) => <span key={s} className="badge outline">{s}</span>) : <span className="muted">none found, so each model uses its defaults</span>}</div>
@@ -206,7 +267,8 @@ function PromptCard({ draft, setDraft }: { draft: Draft; setDraft: (d: Draft) =>
           <div className="msgs">
             {(["system", "user"] as const).map((role) => (
               <label key={role} className="msg"><span className="te-h">{role === "system" ? "Instructions" : "Message"}</span>
-                <textarea className="field mono" rows={8} value={draft[role]} onChange={(e) => setDraft({ ...draft, [role]: e.target.value })} /></label>
+                <textarea className="field mono" rows={8} value={draft[role]} placeholder={role === "user" ? "The message your app sends. Put each input in {braces}, like {ticket}." : "Leave empty if your app sends none."}
+                  onChange={(e) => setDraft({ ...draft, [role]: e.target.value, ...(role === "user" ? { inputs: placeholders(e.target.value) } : {}) })} /></label>
             ))}
           </div>
         ))}
@@ -219,9 +281,16 @@ function PromptCard({ draft, setDraft }: { draft: Draft; setDraft: (d: Draft) =>
 
 const CRITICAL = "\u0000critical";
 
-function hasAnswer(c: DraftCase, json: boolean): boolean {
-  if ("contains" in c.expect) return String(c.expect.contains ?? "").trim() !== "";
-  return json || Object.keys(c.expect).length > 0;
+/** The {names} in a message, which are the inputs each test fills in. Doubled braces are literal. */
+const placeholders = (t: string) => [...new Set([...t.replace(/\{\{|\}\}/g, "").matchAll(/\{(\w+)\}/g)].map((m) => m[1]))];
+
+/** What a test still needs before it can be approved, in the same words the server uses. */
+function unfinished(c: DraftCase): string | null {
+  const given = Object.values(c.input);
+  if (given.length && !given.some((v) => v.trim())) return "no input";
+  const keys = Object.keys(c.expect);
+  if (!keys.length || keys.some((k) => !k.trim()) || ("contains" in c.expect && !String(c.expect.contains ?? "").trim())) return "no right answer";
+  return null;
 }
 
 function answerLine(c: DraftCase): string {
@@ -252,7 +321,9 @@ function TestEditor({ draft, setDraft, onMore, drafting }: { draft: Draft; setDr
     if (!c) setSel(Math.max(0, Math.min(i, next.length - 1)));
   };
   const add = () => {
-    const c: DraftCase = { id: `test-${cases.length + 1}`, tags: filter && filter !== CRITICAL ? [filter] : [], why: "", critical: filter === CRITICAL,
+    let n = cases.length + 1;
+    while (cases.some((x) => x.id === `test-${n}`)) n++;
+    const c: DraftCase = { id: `test-${n}`, tags: filter && filter !== CRITICAL ? [filter] : [], why: "", critical: filter === CRITICAL,
       input: Object.fromEntries(draft.inputs.map((k) => [k, ""])), expect: draft.json_output ? {} : { contains: "" } };
     setDraft({ ...draft, cases: [...cases, c] }); setSel(cases.length);
   };
@@ -261,10 +332,10 @@ function TestEditor({ draft, setDraft, onMore, drafting }: { draft: Draft; setDr
   return (
     <section className="panel">
       <div className="ph">
-        <div className="stack"><h2>{cases.length} tests</h2><p>Answers are checked by fixed rules, never by a model.</p></div>
+        <div className="stack"><h2>{cases.length} test{cases.length === 1 ? "" : "s"}</h2><p>Answers are checked by fixed rules, never by a model.</p></div>
         <div className="row" style={{ gap: 8 }}>
           <button className="btn ghost" onClick={add}><Icon name="plus" size={14} />Write one</button>
-          <button className="btn ghost" onClick={() => onMore(5)} disabled={drafting}>{drafting ? <><Spinner />Drafting 5 more</> : <><Icon name="spark" size={14} />Draft 5 more</>}</button>
+          {draft.origin !== "own" && <button className="btn ghost" onClick={() => onMore(5)} disabled={drafting}>{drafting ? <><Spinner />Drafting 5 more</> : <><Icon name="spark" size={14} />Draft 5 more</>}</button>}
         </div>
       </div>
       <div className="filters" role="group" aria-label="Filter tests">
@@ -275,20 +346,20 @@ function TestEditor({ draft, setDraft, onMore, drafting }: { draft: Draft; setDr
       <div className="te">
         <div className="te-list" role="listbox" aria-label="Tests">
           {visible.map(([c, i], n) => {
-            const ok = hasAnswer(c, draft.json_output);
+            const todo = unfinished(c), ok = !todo;
             return (
               <button key={i} role="option" aria-selected={cur?.[1] === i} className={`trow ${cur?.[1] === i ? "on" : ""}`} onClick={() => setSel(i)}>
                 <span className="tn num">{String(n + 1).padStart(2, "0")}</span>
                 <span className="stack" style={{ gap: 3, minWidth: 0 }}>
                   <span className="row" style={{ gap: 6, flexWrap: "nowrap" }}><b className="tid">{c.id}</b>{c.critical && <span className="cdot" title="Critical" />}</span>
-                  <span className={`tans mono ${ok ? "" : "bad"}`}>{ok ? `→ ${answerLine(c)}` : "! no right answer yet"}</span>
+                  <span className={`tans mono ${ok ? "" : "bad"}`}>{ok ? `→ ${answerLine(c)}` : `! ${todo} yet`}</span>
                 </span>
               </button>
             );
           })}
           {visible.length === 0 && <p className="small muted" style={{ padding: 16 }}>No tests here.</p>}
         </div>
-        {cur ? <CaseEditor key={cur[1]} c={cur[0]} json={draft.json_output} inputs={draft.inputs} pos={`${at + 1} of ${visible.length}`}
+        {cur ? <CaseEditor key={cur[1]} c={cur[0]} inputs={draft.inputs} pos={`${at + 1} of ${visible.length}`}
           onPrev={at > 0 ? () => step(-1) : undefined} onNext={at < visible.length - 1 ? () => step(1) : undefined}
           onChange={(c) => update(cur[1], c)} /> : <div className="te-edit muted">Add a test to start.</div>}
       </div>
@@ -296,10 +367,10 @@ function TestEditor({ draft, setDraft, onMore, drafting }: { draft: Draft; setDr
   );
 }
 
-function CaseEditor({ c, json, inputs, pos, onPrev, onNext, onChange }: {
-  c: DraftCase; json: boolean; inputs: string[]; pos: string; onPrev?: () => void; onNext?: () => void; onChange: (c: DraftCase | null) => void;
+function CaseEditor({ c, inputs, pos, onPrev, onNext, onChange }: {
+  c: DraftCase; inputs: string[]; pos: string; onPrev?: () => void; onNext?: () => void; onChange: (c: DraftCase | null) => void;
 }) {
-  const keys = [...new Set([...inputs, ...Object.keys(c.input)])];
+  const keys = inputs.length ? inputs : Object.keys(c.input);
   return (
     <div className="te-edit fade">
       <div className="row between" style={{ flexWrap: "nowrap" }}>
@@ -322,6 +393,7 @@ function CaseEditor({ c, json, inputs, pos, onPrev, onNext, onChange }: {
 
       <div className="te-sec">
         <span className="te-h">Input</span>
+        {keys.length === 0 && <span className="small muted">Your message has no {"{inputs}"} yet, so every test would send the same thing.</span>}
         {keys.map((k) => (
           <label key={k} className="kv">
             <span className="mono">{`{${k}}`}</span>
@@ -333,7 +405,7 @@ function CaseEditor({ c, json, inputs, pos, onPrev, onNext, onChange }: {
 
       <div className="te-sec">
         <span className="te-h">Right answer</span>
-        <AnswerEditor expect={c.expect} json={json} onChange={(expect) => onChange({ ...c, expect })} />
+        <AnswerEditor expect={c.expect} onChange={(expect) => onChange({ ...c, expect })} />
       </div>
 
       <div className="te-sec">
@@ -360,7 +432,7 @@ function TagInput({ tags, onChange }: { tags: string[]; onChange: (t: string[]) 
 const show = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
 const read = (s: string): unknown => { try { const x = JSON.parse(s); return typeof x === "string" ? s : x; } catch { return s; } };
 
-function AnswerEditor({ expect, json, onChange }: { expect: Record<string, unknown>; json: boolean; onChange: (e: Record<string, unknown>) => void }) {
+function AnswerEditor({ expect, onChange }: { expect: Record<string, unknown>; onChange: (e: Record<string, unknown>) => void }) {
   const mode = "contains" in expect ? "contains" : "fields";
   const rows = Object.entries(expect);
   const set = (i: number, k: string, v: unknown) => onChange(Object.fromEntries(rows.map((r, j) => (j === i ? [k, v] : r))));
@@ -383,21 +455,21 @@ function AnswerEditor({ expect, json, onChange }: { expect: Record<string, unkno
               <button className="btn quiet icon" aria-label={`Remove ${k}`} onClick={() => onChange(Object.fromEntries(rows.filter((_, j) => j !== i)))}><Icon name="x" size={13} /></button>
             </div>
           ))}
-          <button className="btn quiet" style={{ alignSelf: "flex-start" }} onClick={() => onChange({ ...expect, [`field${rows.length ? rows.length + 1 : ""}`]: "" })}>
+          <button className="btn quiet" style={{ alignSelf: "flex-start" }} onClick={() => onChange({ ...expect, "": "" })} disabled={"" in expect}>
             <Icon name="plus" size={13} />Add a field</button>
-          {json && rows.length === 0 && <span className="small muted">With no fields, any valid JSON answer passes.</span>}
+          {rows.length === 0 && <span className="small muted">Add the fields a right answer must have.</span>}
         </div>
       )}
     </div>
   );
 }
 
-function Route({ on, onPick, logo, title, tag, text, env, ok, disabled }: {
-  on: boolean; onPick: () => void; logo: string; title: string; tag?: string; text: string; env?: string; ok: boolean; disabled?: boolean;
+function Route({ on, onPick, mark, title, tag, text, env, ok, disabled }: {
+  on: boolean; onPick: () => void; mark: ReactNode; title: string; tag?: string; text: string; env?: string; ok?: boolean; disabled?: boolean;
 }) {
   return (
     <button role="radio" aria-checked={on} className={`route ${on ? "on" : ""}`} onClick={onPick} disabled={disabled}>
-      <Logo name={logo} size={34} />
+      {mark}
       <span className="stack" style={{ gap: 4, minWidth: 0 }}>
         <span className="row" style={{ gap: 8 }}><b>{title}</b>{tag && <span className="badge accent">{tag}</span>}</span>
         <span className="small muted">{text}</span>
