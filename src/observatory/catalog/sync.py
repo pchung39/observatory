@@ -25,6 +25,7 @@ from observatory.catalog.sources import (
 from observatory.contracts.catalog import Catalog, CatalogModel, Endpoint
 
 USER_AGENT = "observatory-catalog-sync"
+OPENROUTER_HOST = httpx.URL(MODELS_URL).host
 RETRYABLE = {429, 500, 502, 503, 504}
 BACKOFF_S = (1.0, 4.0)
 # Health numbers change on every sync; a diff of them is noise.
@@ -42,11 +43,16 @@ class SyncResult:
     warnings: list[str] = field(default_factory=list)
 
 
-def _get(client: httpx.Client, url: str, sleep: Callable[[float], None]) -> Any:
-    """GET JSON, retrying transient failures. Raises httpx.HTTPStatusError when it gives up."""
+def _get(client: httpx.Client, url: str, sleep: Callable[[float], None],
+         key: str | None = None) -> Any:
+    """GET JSON, retrying transient failures. Raises httpx.HTTPStatusError when it gives up.
+    The key is OpenRouter's, so no other site is ever sent it."""
+    headers = {"user-agent": USER_AGENT}
+    if key and httpx.URL(url).host == OPENROUTER_HOST:
+        headers["authorization"] = f"Bearer {key}"
     for attempt in range(len(BACKOFF_S) + 1):
         try:
-            r = client.get(url, headers={"user-agent": USER_AGENT})
+            r = client.get(url, headers=headers)
         except httpx.TransportError:
             if attempt == len(BACKOFF_S):
                 raise
@@ -67,12 +73,20 @@ def _why(e: Exception) -> str:
 
 
 def sync(client: httpx.Client, *, at: datetime,
-         sleep: Callable[[float], None] = time.sleep) -> SyncResult:
+         sleep: Callable[[float], None] = time.sleep, key: str | None = None) -> SyncResult:
+    """With an OpenRouter key, each host also comes with its speed over the last 30 minutes."""
+    warnings: list[str] = []
     try:
-        listing = _get(client, MODELS_URL, sleep)
+        try:
+            listing = _get(client, MODELS_URL, sleep, key)
+        except httpx.HTTPStatusError as e:
+            if not key or e.response.status_code not in (401, 403):
+                raise
+            warnings.append("OpenRouter didn't accept your key, so host speeds are unknown")
+            key = None  # the list itself is public
+            listing = _get(client, MODELS_URL, sleep)
     except (httpx.HTTPError, ValueError) as e:
         raise RuntimeError(f"could not fetch the model list: {_why(e)}") from e
-    warnings: list[str] = []
     models: list[CatalogModel] = []
     endpoints: list[Endpoint] = []
     for parsed in parse_models(listing, at=at):
@@ -87,7 +101,7 @@ def sync(client: httpx.Client, *, at: datetime,
         models.append(model)
         for variant in parsed.variants:
             try:
-                data = _get(client, endpoints_url(model.id, variant), sleep)
+                data = _get(client, endpoints_url(model.id, variant), sleep, key)
                 endpoints += parse_endpoints(data, model_id=model.id, variant=variant, at=at)
             except (httpx.HTTPError, ValueError) as e:
                 route = model.id + (f":{variant}" if variant else "")

@@ -10,6 +10,7 @@
 
 import ast
 import json
+import os
 import re
 import subprocess
 import threading
@@ -288,7 +289,6 @@ def labs() -> list[dict]:
 
 def keys() -> dict[str, bool]:
     """Which API keys are set in the shell that started Observatory. Never their values."""
-    import os
     if demo.on():
         return dict.fromkeys(KEY_ENVS, True)  # nothing is called, so no key is needed
     return {k: bool(os.environ.get(k)) for k in KEY_ENVS}
@@ -336,7 +336,6 @@ def draft_request(root: Path, call_id: str, count: int = DRAFT_COUNT,
 
 
 def _key() -> str:
-    import os
     key = os.environ.get(OPENROUTER_KEY_ENV)
     if not key:
         raise WorkspaceError(f"set {OPENROUTER_KEY_ENV} in the shell that starts Observatory")
@@ -615,7 +614,7 @@ def candidates(root: Path, workload_id: str, refresh: bool = False) -> dict:
     warnings: list[str] = []
     if cat is None:
         with catalog_client() as client:
-            result = sync(client, at=now)
+            result = sync(client, at=now, key=os.environ.get(OPENROUTER_KEY_ENV))
         cat, warnings = result.catalog, result.warnings
         write_snapshot(cat, snap)
     p = load_project(obs)

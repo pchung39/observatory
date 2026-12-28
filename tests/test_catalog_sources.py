@@ -53,6 +53,7 @@ def test_endpoints_parse_prices_features_and_health() -> None:
     assert (fast.input_per_mtok, fast.output_per_mtok) == (0.02, 0.05)
     assert fast.structured_outputs and fast.response_format and not fast.tools
     assert fast.status_ok and fast.uptime_1d == 99.7 and fast.latency_ms == 310
+    assert fast.throughput_tps == 140.5  # the median: half of requests did better
     assert precise.tools and not precise.structured_outputs
     assert precise.status_ok is False and precise.latency_ms is None
     assert flex.service_tier == "flex"
