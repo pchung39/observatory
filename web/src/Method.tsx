@@ -124,7 +124,7 @@ const FIELD: [string, string, string][] = [
 
 function Tryout() {
   return (
-    <Part wide title="A quick tryout, then a final" text="Nobody can tell from a list which model will do your job. So up to eight take three of your tests, and only the best three take the rest. The tryout answers count, so nothing is sent twice.">
+    <Part wide title="A quick tryout, then a final" text="Nobody can tell from a list which model will do your job. So up to eight take three of your tests, and the run waits. You see who made the cut and why, then approve who takes the rest. The tryout answers count, so nothing is sent twice.">
       <div className="mt-field">
         <div className="mt-try head"><span /><span className="mt-legs"><b>Tryout</b><b>Final</b></span><span /></div>
         {FIELD.map(([who, got, what], i) => (
@@ -136,7 +136,7 @@ function Tryout() {
       <ol className="mt-who">
         <li><b>Who gets to try</b>Models that did well on your tests before go first. Half the other places go to what matters most to you. The rest are a mix of sizes.</li>
         <li><b>Which three tests</b>Your critical tests first, then the most different kinds of input.</li>
-        <li><b>Who goes on</b>A model that misses a critical test yours got right is out. Then it's the most tests right. On a tie, what matters most to you decides.</li>
+        <li><b>Who goes on</b>We suggest three, and you decide. A model that misses a critical test yours got right is out. Then it's the most tests right. On a tie, what matters most to you decides.</li>
       </ol>
       <div className="mt-matters">
         <h3>What matters most is your choice. Right answers always come first.</h3>
@@ -148,7 +148,7 @@ function Tryout() {
         </dl>
         <p className="mt-foot">Published prices, speeds and scores only decide who gets to try, and speeds come from OpenRouter. After that, cost and speed are what we measure on your own tests.</p>
       </div>
-      <p className="mt-foot">Three tests can put a good model out by bad luck, so you can give any of them the full test afterwards. With three open models or fewer, or three tests or fewer, everyone takes every test. Each model is tied to one host, the cheapest or the fastest, so the price and speed you see are the ones you'd get. A model that can choose whether to think runs with thinking off.</p>
+      <p className="mt-foot">Three tests can put a good model out by bad luck, so you can bring any of them back, before the final or after it. The assessment says when a model is there because you chose it. With three open models or fewer, or three tests or fewer, everyone takes every test. Each model is tied to one host, the cheapest or the fastest, so the price and speed you see are the ones you'd get. A model that can choose whether to think runs with thinking off.</p>
     </Part>
   );
 }

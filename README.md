@@ -73,7 +73,7 @@ You see the estimated cost before each run starts.
 | **1. Project** | Choose a folder or a GitHub URL. Observatory reads the code without running it and lists every AI call it finds, with the file and line. |
 | **2. Tests** | Mistral 5 Nano drafts 10 tests for the call you pick, or you start blank and write your own. Before a draft, you see exactly what will be sent. It only goes to hosts that OpenRouter lists as not collecting your data. |
 | **3. Models** | It picks up to eight cheaper open models that fit the job, big and small. You can switch any of them off. |
-| **4. Run** | A quick tryout, then a final. All of them take your three most telling tests, next to the model you use now, and the best three take the rest. |
+| **4. Run** | A quick tryout, then a final. All of them take your three most telling tests, next to the model you use now, and the run waits. You see who made the cut and why, then approve who takes the rest. |
 | **5. Assessment** | Each open model is a match or not ready, with its cost, its speed and every answer to compare. |
 
 ### What matters most to you
@@ -94,19 +94,23 @@ a key, so press **Refresh** on the Models page after setting yours.
 ### The tryout
 
 Nobody can tell from a price list which model will do your job, so Observatory tries more of them on
-fewer tests. For 10 tests, that is at most 55 calls instead of 90.
+fewer tests. With the three it suggests, 10 tests take 55 calls instead of 90.
 
 - **Who gets to try:** models that did well on your tests before. Half the other places go to what
   matters most to you, and the rest are a mix of sizes.
 - **The three tests** are your critical ones first, then the most different kinds of input.
-- **A model goes out** if it misses a critical test your model got right. The three with the most
-  tests right go on. On a tie, what matters most to you decides.
+- **Who it suggests:** a model is out if it misses a critical test your model got right. Of the
+  rest, the three with the most tests right. On a tie, what matters most to you decides.
+- **You approve the final.** The run waits after the tryout. You can read each model's answers next
+  to your model's, bring one back, leave one out, or stop. Nothing more is sent until you decide, and
+  you can close the page and come back to it.
 - **Nothing is sent twice.** The tryout answers count towards the result.
 - **Bad luck happens.** The assessment says why each model went out, and any of them can still take
-  the full test.
+  the full test. It also says when a model was in the final because you chose it.
 
-You approve the whole run once, after seeing which companies will read your tests and the most it
-could cost. If that is over your limit, the run doesn't start.
+Before the run starts, you see which companies will read your tests and the most it could cost. If
+that is over your limit, the run doesn't start. If you bring back enough models to pass the limit, you
+have to raise it yourself.
 
 ## What counts as a match
 

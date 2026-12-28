@@ -9,7 +9,7 @@ const HOW = [
   ["Find", "Every AI call in your code, read without running it."],
   ["Test", "Ten tests for the call you choose. You approve them."],
   ["Pick", "Up to eight cheaper open models, big and small."],
-  ["Run", "A quick tryout, then the best three take every test."],
+  ["Run", "A quick tryout. You approve who takes every test."],
   ["Decide", "What you can switch, and what should stay."],
 ];
 
