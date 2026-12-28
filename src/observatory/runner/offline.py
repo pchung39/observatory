@@ -14,6 +14,8 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from observatory.contracts.trial import ToolCall
+
 from .events import ChatRequest, Event
 
 ErrorKind = Literal["timeout", "rate_limit", "server_error"]
@@ -25,6 +27,7 @@ class OfflineResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     text: str | None = None
+    tool_calls: list[ToolCall] = []  # with text, which may be empty
     error: ErrorKind | None = None
     finish_reason: str | None = None  # e.g. "length": the answer hit max_tokens
     input_tokens: int | None = None
@@ -72,7 +75,8 @@ class OfflineProvider:
 
     def stream(self, request: ChatRequest) -> Iterator[Event]:
         self._raw_request = {"model": request.model, "messages": request.messages,
-                             "max_tokens": request.max_tokens, **request.extra}
+                             "max_tokens": request.max_tokens, **request.extra,
+                             **({"tools": request.tools} if request.tools else {})}
         case_id = request.metadata.get("case_id")
         start = perf_counter_ns()
 
@@ -100,11 +104,13 @@ class OfflineProvider:
             return
         if r.first_reasoning_ms is not None:
             yield Event("first_reasoning", at(r.first_reasoning_ms))
-        if r.text:  # an empty answer never starts
+        if r.text or r.tool_calls:  # an empty answer never starts
             yield Event("first_content", at(r.first_content_ms))
         if r.input_tokens is not None or r.output_tokens is not None:
             usage = {"input_tokens": r.input_tokens, "output_tokens": r.output_tokens}
             if r.reasoning_tokens is not None:
                 usage["reasoning_tokens"] = r.reasoning_tokens
             yield Event("usage", at(r.total_ms), usage)
+        for call in r.tool_calls:
+            yield Event("tool_call", at(r.total_ms), {"id": None, **call.model_dump()})
         yield Event("done", at(r.total_ms), {"text": r.text, "finish_reason": r.finish_reason})

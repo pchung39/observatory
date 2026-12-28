@@ -3,6 +3,7 @@
 Token counts are estimates (characters ÷ 4) and are labelled so wherever they are shown.
 """
 
+import json
 import math
 import statistics
 from collections import Counter
@@ -97,7 +98,8 @@ def profile(project: Project, workload_id: str, output_cap: int | None = None) -
     """`output_cap` is the limit the next run will use. Without it, the last run's stands."""
     w = project.workload(workload_id)
     cases = [c for c in project.cases[workload_id].cases if c.confirmed]
-    tokens = [sum(len(m["content"]) for m in messages_for(w, c, project.repo)) // 4
+    tools = len(json.dumps(w.request.tools)) if w.request.tools else 0
+    tokens = [(tools + sum(len(m["content"]) for m in messages_for(w, c, project.repo))) // 4
               for c in cases]
     inc = project.incumbent
     deployments = {d.id: d for d in project.deployments}

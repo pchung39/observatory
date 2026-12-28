@@ -18,6 +18,7 @@ class RequestTemplate(Strict):
     prefill: str | None = None  # the start of the answer, which the app writes itself
     response_format: dict | None = None  # a JSON schema for native enforcement
     settings: dict = Field(default_factory=dict)  # the app's own, e.g. temperature
+    tools: list[dict] | None = None  # what the model may call, in OpenAI's chat format
     max_tokens: int | None = None  # the app's own limit on the answer
     # was the prompt read exactly from the app's code? None: written by hand
     copied: bool | None = None

@@ -55,9 +55,10 @@ def render(workload: Workload, case: Case, deployment: Deployment, repo: Path,
     if deployment.provider == "anthropic":
         settings.pop("response_format", None)  # an OpenAI-style setting that API refuses
     request = ChatRequest(model=deployment.model, messages=messages, max_tokens=max_tokens,
+                          tools=workload.request.tools,
                           extra=settings | deployment.params | (params or {}),
                           metadata={"case_id": case.id}
                           | ({"intervention": intervention} if intervention != "none" else {}))
     body = {"model": request.model, "messages": messages, "max_tokens": request.max_tokens,
-            **request.extra}
+            **request.extra, **({"tools": request.tools} if request.tools else {})}
     return request, _sha256(body)
