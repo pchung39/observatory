@@ -15,10 +15,12 @@ export default function App() {
   const [call, setCall] = useState<Call | null>(null);
   const [workload, setWorkload] = useState<string | null>(null);
   const [runId, setRunId] = useState<string | null>(link.get("run"));
+  const [live, setLive] = useState<string | null>(null); // the run the Run page shows, so leaving the page doesn't lose it
   const [demo, setDemo] = useState(false);
   useEffect(() => { api<{ demo: boolean }>("/api/mode").then((m) => setDemo(m.demo)).catch(() => undefined); }, []);
 
   const go = (n: number) => { setStep(n); setReached((r) => Math.max(r, n)); window.scrollTo(0, 0); };
+  const work = (w: string) => { setWorkload(w); setLive(null); };
   const root = scan?.root ?? link.get("path") ?? "";
   const project = root ? root.split("/").filter(Boolean).pop() ?? root : null;
 
@@ -37,11 +39,11 @@ export default function App() {
       {!start && <Sidebar demo={demo} steps={steps} step={step} reached={reached} project={project} onStep={setStep} onHome={() => setStep(0)} />}
       <div className="main fade" key={step}>
         {step === 0 && <Project demo={demo} scan={scan} onScan={(s) => { setScan(s); setCall(null); setReached(0); }}
-          onChoose={(c) => { setCall(c); setWorkload(c.id); go(1); }}
-          onSaved={(w) => { setWorkload(w); go(2); }} />}
-        {step === 1 && call && <Tests root={root} call={call} demo={demo} onSaved={(w) => { setWorkload(w); go(2); }} />}
-        {step === 2 && workload && <Models root={root} workload={workload} onUsed={() => go(3)} />}
-        {step === 3 && workload && <Run root={root} workload={workload} onDone={(id) => { setRunId(id); go(4); }} />}
+          onChoose={(c) => { setCall(c); work(c.id); go(1); }}
+          onSaved={(w) => { work(w); go(2); }} />}
+        {step === 1 && call && <Tests root={root} call={call} demo={demo} onSaved={(w) => { work(w); go(2); }} />}
+        {step === 2 && workload && <Models root={root} workload={workload} onUsed={() => { setLive(null); go(3); }} onOpen={(id) => { setLive(id); go(3); }} />}
+        {step === 3 && workload && <Run root={root} workload={workload} runId={live} onStarted={setLive} onDone={(id) => { setLive(null); setRunId(id); go(4); }} />}
         {step === 4 && runId && <Assessment root={root} runId={runId} onGo={setStep} />}
       </div>
     </div>

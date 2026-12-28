@@ -67,7 +67,8 @@ export default function Assessment({ root, runId, onGo }: { root: string; runId:
 
         {a.models.length > 1 && (
           <section className="stack" style={{ gap: 14 }}>
-            <div className="sec-h"><h2>Side by side</h2><p>{a.out.length ? "The finalists took every test." : "Every model took the same tests."} Red marks where one falls behind yours.</p></div>
+            <div className="sec-h"><h2>Side by side</h2><p>{a.out.length ? "The finalists took every test." : "Every model took the same tests."} Red marks where one falls behind yours.</p>
+              {a.brought_back.map((b) => <p key={b.id}><b>{b.name}</b> is here because you chose it. The tryout had put it out: {b.why.charAt(0).toLowerCase() + b.why.slice(1)}.</p>)}</div>
             <Compare a={a} cur={cur} critCount={critCount} />
           </section>
         )}

@@ -47,12 +47,15 @@ const ways = (priority: Priority): { way: Pick["way"]; title: string; text: Reac
 
 const WORDS = ["None", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"];
 
-export default function Models({ root, workload, onUsed }: { root: string; workload: string; onUsed: () => void }) {
+export default function Models({ root, workload, onUsed, onOpen }: { root: string; workload: string; onUsed: () => void; onOpen: (run: string) => void }) {
   const [method, setMethod] = useState(false);
   const [data, setData] = useState<Candidates | null>(null);
   const [on, setOn] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
+
+  const [earlier, setEarlier] = useState<{ run_id: string | null; waiting: boolean } | null>(null);
+  useEffect(() => { api<{ run_id: string | null; waiting: boolean }>(`/api/run?${q({ path: root, workload })}`).then(setEarlier).catch(() => undefined); }, [root, workload]);
 
   const asked = useRef(0); // only the latest answer counts, however fast someone clicks
   const [want, setWant] = useState<Priority | null>(null); // null: the one saved with the call
@@ -87,10 +90,15 @@ export default function Models({ root, workload, onUsed }: { root: string; workl
         <section className="intro"><div className="stack">
           <h1>Open models to try</h1>
           <p className="lede">{!data || !chosen ? "Small and large ones, all cheaper than your model today."
-            : tryout ? `${WORDS[chosen] ?? chosen} take a quick tryout: your ${data.tryout.length} most telling tests. The best ${FINALISTS} go on to the rest.`
+            : tryout ? `${WORDS[chosen] ?? chosen} take a quick tryout: your ${data.tryout.length} most telling tests. Then you choose who goes on to the rest.`
               : chosen === 1 ? "It takes every test, next to your model." : `All ${WORDS[chosen].toLowerCase()} take every test, next to your model.`}</p>
         </div></section>
         {error && <p className="problem" role="alert">{error}</p>}
+        {earlier?.run_id && (
+          <div className="callout info earlier"><Icon name="info" size={18} />
+            <span><b>{earlier.waiting ? "Your last tryout is done." : "A run for this call is still going."}</b> {earlier.waiting ? "Choose who goes on to the final, or pick models here to start again." : ""}</span>
+            <button className="btn ghost" onClick={() => onOpen(earlier.run_id!)}>{earlier.waiting ? "Choose the finalists" : "Open it"}<Icon name="arrow" size={14} /></button></div>
+        )}
         {busy && !data && <p className="row muted"><Spinner />Checking today's open models</p>}
 
         {data && (

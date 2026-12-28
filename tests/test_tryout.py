@@ -440,7 +440,7 @@ def test_the_run_waits_after_the_tryout_and_sends_nothing_more(tmp_path: Path) -
     assert s["out"] == {"slip": "Missed a critical test your model got right",
                         "low": "Got 2 of 3 right; the finalists got more"}
     assert {d: e["calls"] for d, e in line["each"].items()} == dict.fromkeys(FIELD, 3)
-    assert line["critical"] == ["t1"]
+    assert line["critical"] == ["t1"] and s["models"] == list(FIELD) and s["tests"] == TESTS
     slip = line["answers"]["slip"]["t1"]  # why it went out can be read, beside the current model
     assert (slip["kind"], slip["answer"]) == ("wrong", "no") and "right-t1" in slip["detail"]
     assert line["answers"]["current"]["t1"]["answer"] == "right-t1"

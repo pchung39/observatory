@@ -73,9 +73,14 @@ export type Candidates = {
 export const FINALISTS = 3; // the same number the run uses: selection/tryout.py
 export type Estimate = { requests: number; typical_usd: number; ceiling_usd: number; destinations: string[]; hosts: string[] };
 export type RunStatus = { run_id: string; tryout: string[]; finalists: string[] | null; out: Record<string, string>; planned: number | null; finished: number; done: boolean; error: string | null;
+  /** The tryout is over and the user has to say who goes on. `seconds` is time spent on calls, not on waiting. */
+  waiting: boolean; lineup: Lineup | null; seconds: number; models: string[]; tests: string[];
   cells: Record<string, Record<string, string>>; names: Record<string, string>;
   stats: Record<string, { answered: number; passed: number; errors: number; cutoff: number; cost: number; median_ms: number | null }>;
   latest: { model: string; name: string; test: string; kind: string; ms: number | null; excerpt: string }[] };
+/** What it takes to choose the finalists. `through` is who the rules suggest, best first; `each` is what the other tests would take. */
+export type Lineup = { through: string[]; critical: string[]; answers: Record<string, Record<string, Cell>>;
+  each: Record<string, { calls: number; typical_usd: number; max_usd: number }>; spent_usd: number; limit_usd: number | null };
 export type Keys = Record<string, boolean>;
 
 export type Cell = { kind: string; answer: string | null; calls?: { name: string; arguments: string }[]; detail: string; ms?: number | null; cost?: number | null };
@@ -97,6 +102,8 @@ export type Assessment = {
   offline: boolean; raw: string; health: string | null; fidelity: string | null; old_tests?: string | null; first_step?: boolean; next: Step; speed_note?: string | null;
   switch: { name: string; model: string; host: string | null; base_url: string | null; key_env: string | null; where: string[]; language: "python" | "typescript"; code: string | null } | null;
   priority: Priority; tryout: string[]; out: Out[];
+  /** Finalists the user chose although the rules had put them out, and why the rules had. */
+  brought_back: { id: string; name: string; why: string }[];
   models: ModelResult[]; grid: Record<string, Record<string, Cell>>;
   tests: { id: string; tags: string[]; critical: boolean; input: Record<string, string>; expect: Record<string, unknown>[] }[];
 };

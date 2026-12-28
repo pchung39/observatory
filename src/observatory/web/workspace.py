@@ -902,6 +902,7 @@ def run_status(root: Path, run_id: str) -> dict:
             "seconds": sum(t.total_ms or 0 for t in trials) / 1000
             * (demo.PACE if demo.on() else 1),
             "cells": cells, "stats": stats, "latest": latest, "names": names,
+            "models": run.deployment_ids if run else [], "tests": run.case_ids if run else [],
             "done": state["done"] and not waiting, "error": state["error"]}
 
 
