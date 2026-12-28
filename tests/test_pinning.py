@@ -15,8 +15,15 @@ SCHEMA = {"type": "object", "required": ["deployment_id"],
           "properties": {"deployment_id": {"type": ["string", "null"]}}}
 
 
-def pick(role: str = "strongest"):
-    return next(p for p in select().picks if p.role == role)
+def pick():
+    return next(p for p in select().picks if p.model.id == "big/titan-400b")
+
+
+def test_the_public_score_is_kept_but_changes_no_result() -> None:
+    from observatory.plan import settings_hash
+    d = deployment_for(pick(), PROFILE, schema=None)
+    assert d.public_score == 40
+    assert settings_hash(d) == settings_hash(d.model_copy(update={"public_score": None}))
 
 
 def test_a_pick_becomes_a_pinned_openrouter_deployment() -> None:

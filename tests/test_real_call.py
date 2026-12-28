@@ -424,6 +424,43 @@ def test_the_closest_model_is_the_one_that_got_most_right_not_the_cheapest() -> 
     assert best["name"] == "good"
 
 
+def _match(name: str, cost: float, first: float, total: float, passed: int = 9) -> dict:
+    return _scored(name, passed, verdict="replace", broken=[], critical=[], saving=1 - cost,
+                   cost_per_call=cost, first_word_ms=first, median_ms=total)
+
+
+def test_among_matches_what_matters_most_picks_the_winner_and_says_so() -> None:
+    cur = _match("Yours", 1.0, 900, 3000) | {"current": True}
+    opens = [_match("Cheap", 0.1, 800, 2500), _match("Quick", 0.5, 200, 2000),
+             _match("Swift", 0.4, 500, 1000), _match("Right", 0.6, 700, 2900, passed=10)]
+    for priority, name, line in (
+            ("cost", "Cheap", "Of the 4 matches, it costs the least."),
+            ("first_word", "Quick", "Of the 4 matches, it starts answering soonest."),
+            ("full_answer", "Swift", "Of the 4 matches, it answers fastest."),
+            ("quality", "Right", "Of the 4 matches, it got the most right.")):
+        best = assess_mod._best(opens, priority)
+        _, sub = assess_mod._headline(best, [cur, *opens], priority=priority)
+        assert best["name"] == name and sub.endswith(line) and len(sub) <= 140
+
+
+def test_a_match_that_is_slower_than_yours_says_so_when_speed_matters() -> None:
+    cur = _match("Yours", 1.0, 300, 900) | {"current": True}
+    slow = _match("Open", 0.1, 800, 2500)
+    for priority, line in (("first_word", "But its first word comes later than yours does now."),
+                           ("full_answer", "But it takes longer to answer than yours does now.")):
+        assert assess_mod._headline(slow, [cur, slow], priority=priority)[1].endswith(line)
+    assert "But" not in assess_mod._headline(slow, [cur, slow], priority="cost")[1]
+
+
+def test_no_claim_to_be_first_that_another_match_could_dispute() -> None:
+    """A model with no new mistakes comes before a cheaper one that made some."""
+    cur = _match("Yours", 1.0, 300, 900) | {"current": True}
+    clean = _match("Clean", 0.5, 800, 2500)
+    cheap = _match("Cheap", 0.1, 800, 2500) | {"verdict": "close", "broken": ["a"]}
+    assert assess_mod._best([clean, cheap], "cost") is clean
+    assert "Of the" not in assess_mod._headline(clean, [cur, clean, cheap], priority="cost")[1]
+
+
 def test_no_verdict_when_your_own_model_fails_most_tests() -> None:
     models = [_scored("Yours", 2, current=True), _scored("Open", 2, verdict="replace")]
     head, sub = assess_mod._headline(None, models)

@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from observatory.contracts import ContractError, load_project
+from observatory.contracts.workload import Priority
 from observatory.plan import PlanError
 
 from . import demo
@@ -55,12 +56,25 @@ class Save(BaseModel):
 class Use(BaseModel):
     path: str
     deployments: list[dict]
+    workload: str | None = None
+    priority: Priority | None = None
 
 
 class Run(BaseModel):
     path: str
     workload: str
     budget_usd: float
+
+
+class Final(BaseModel):
+    path: str
+    models: list[str]
+    limit_usd: float | None = None  # a new limit for the whole run, when the user agreed to one
+
+
+class Full(BaseModel):
+    path: str
+    model: str
 
 
 @app.post("/api/open")
@@ -119,13 +133,15 @@ def tests_save(body: Save) -> dict:
 
 
 @app.get("/api/models")
-def models(path: str, workload: str, refresh: bool = False) -> dict:
-    return _guard(ws.candidates, _root(path), workload, refresh)
+def models(path: str, workload: str, refresh: bool = False,
+           priority: Priority | None = None) -> dict:
+    return _guard(ws.candidates, _root(path), workload, refresh, priority)
 
 
 @app.post("/api/models/use")
 def models_use(body: Use) -> dict:
-    return _guard(ws.use_models, _root(body.path), body.deployments)
+    return _guard(ws.use_models, _root(body.path), body.deployments, body.workload,
+                  body.priority)
 
 
 @app.get("/api/run/estimate")
@@ -136,6 +152,23 @@ def run_estimate(path: str, workload: str, budget_usd: float = 1.0) -> dict:
 @app.post("/api/run")
 def run_start(body: Run) -> dict:
     return {"run_id": _guard(ws.start_run, _root(body.path), body.workload, body.budget_usd)}
+
+
+@app.get("/api/run")
+def run_open(path: str, workload: str) -> dict:
+    return _guard(ws.open_run, _root(path), workload)
+
+
+@app.post("/api/run/{run_id}/final")
+def run_final(run_id: str, body: Final) -> dict:
+    _guard(ws.start_final, _root(body.path), run_id, body.models, body.limit_usd)
+    return {"run_id": run_id}
+
+
+@app.post("/api/run/{run_id}/full")
+def run_full(run_id: str, body: Full) -> dict:
+    _guard(ws.full_test, _root(body.path), run_id, body.model)
+    return {"run_id": run_id}
 
 
 @app.get("/api/run/{run_id}")

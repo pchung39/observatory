@@ -85,6 +85,11 @@ class Route(Strict):
     when: dict[str, list[str]] = Field(min_length=1)  # input name → values that match
 
 
+# What the user wants from a switch, once the answers are right: a lower bill, a shorter wait for
+# the first word, a shorter wait for the whole answer, or the best answers.
+Priority = Literal["cost", "first_word", "full_answer", "quality"]
+
+
 class Workload(Strict):
     id: str
     description: str
@@ -98,6 +103,7 @@ class Workload(Strict):
     constraints: Constraints = Constraints()
     acceptance: Acceptance | None = None  # verify refuses to run without it
     hybrid: list[Route] = Field(default_factory=list)
+    priority: Priority = "cost"  # decides who gets to try, and ties; never sent to a model
 
 
 class WorkloadsFile(Strict):

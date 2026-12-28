@@ -51,22 +51,36 @@ export type Preview = { model: string; destination: string; settings: Record<str
 export type Frontier = { model: string; name: string; provider: string; input_per_mtok: number; output_per_mtok: number; context: number | null };
 
 export type Pick = {
-  role: string; model: string; name: string; host: string; precision: string | null; context: number | null;
+  model: string; name: string; host: string; precision: string | null; context: number | null;
   input_per_mtok: number; output_per_mtok: number; monthly_cost: number | null; monthly_savings: number | null;
-  hypothesis: string; reasons: string[]; risks: string[]; evidence: { tier: string; label: string; value: string }[];
+  /** The rule that gave it its place, and the fact behind it. The rest is true of it, but didn't decide. */
+  way: "yours" | "priority" | "size"; why: string; fact: string | null; score: number | null; size_b: number | null; hosts: number;
+  risks: string[];
   deployment: Record<string, unknown>;
 };
+/** What the user wants from a switch, once the answers are right. */
+export type Priority = "cost" | "first_word" | "full_answer" | "quality";
 export type Candidates = {
+  /** `speeds`: why the hosts' speeds are unknown, or null when they are known. */
+  priority: Priority; speeds: string | null;
   current: { model: string; cost_per_call: number | null; monthly_cost: number | null };
   eligible: number; excluded: Record<string, number>; picks: Pick[]; shortfall: string[]; warnings: string[]; history?: string | null;
-  considered?: { models: number; fit: number; picked: number; runners_up: string[]; out: { rule: string; label: string; count: number; examples: string[] }[] };
+  /** The tests everyone takes first, or none when there are too few tests to need a tryout. */
+  tryout: { id: string; critical: boolean }[];
+  considered?: { models: number; fit: number; picked: number; runners_up: string[]; tested: { name: string; why: string }[]; out: { rule: string; label: string; count: number; examples: string[] }[] };
 };
 
-export type Estimate = { requests: number; typical_usd: number; ceiling_usd: number; destinations: string[] };
-export type RunStatus = { run_id: string; planned: number | null; finished: number; done: boolean; error: string | null;
+export const FINALISTS = 3; // the same number the run uses: selection/tryout.py
+export type Estimate = { requests: number; typical_usd: number; ceiling_usd: number; destinations: string[]; hosts: string[] };
+export type RunStatus = { run_id: string; tryout: string[]; finalists: string[] | null; out: Record<string, string>; planned: number | null; finished: number; done: boolean; error: string | null;
+  /** The tryout is over and the user has to say who goes on. `seconds` is time spent on calls, not on waiting. */
+  waiting: boolean; lineup: Lineup | null; seconds: number; models: string[]; tests: string[];
   cells: Record<string, Record<string, string>>; names: Record<string, string>;
   stats: Record<string, { answered: number; passed: number; errors: number; cutoff: number; cost: number; median_ms: number | null }>;
   latest: { model: string; name: string; test: string; kind: string; ms: number | null; excerpt: string }[] };
+/** What it takes to choose the finalists. `through` is who the rules suggest, best first; `each` is what the other tests would take. */
+export type Lineup = { through: string[]; critical: string[]; answers: Record<string, Record<string, Cell>>;
+  each: Record<string, { calls: number; typical_usd: number; max_usd: number }>; spent_usd: number; limit_usd: number | null };
 export type Keys = Record<string, boolean>;
 
 export type Cell = { kind: string; answer: string | null; calls?: { name: string; arguments: string }[]; detail: string; ms?: number | null; cost?: number | null };
@@ -74,17 +88,22 @@ export type Cell = { kind: string; answer: string | null; calls?: { name: string
 export type TimeSplit = { waiting_ms: number; thinking_ms: number | null; writing_ms: number; hidden: boolean };
 export type ModelResult = {
   id: string; name: string; current: boolean; passed: number; total: number; errors: number; cutoff: number;
-  cost_per_call: number | null; monthly_cost: number | null; median_ms: number | null;
+  cost_per_call: number | null; monthly_cost: number | null; median_ms: number | null; first_word_ms: number | null;
   broken?: string[]; fixed?: string[]; critical?: string[]; saving?: number | null;
   verdict?: "replace" | "close" | "not_yet" | "unclear"; why?: string; reasons?: string[]; cap?: number | null;
   time?: TimeSplit | null; thinking?: "on" | "off" | null; writing_speed?: number | null; cost_per_right?: number | null;
 };
+/** A model that took the tryout and went no further. `rest_*` is what giving it the other tests would take. */
+export type Out = { id: string; name: string; passed: number; total: number; why: string; test: string | null; rest_calls: number; rest_usd: number };
 export type Lab = { id: string; name: string; base_url: string; key_env: string };
 export type Step = { title: string; text: string; read: string[]; action: "copy" | "models" | "grid" };
 export type Assessment = {
   run_id: string; workload: string; description: string; best: string | null; headline: string; subline: string; calls_per_month?: number | null;
   offline: boolean; raw: string; health: string | null; fidelity: string | null; old_tests?: string | null; first_step?: boolean; next: Step; speed_note?: string | null;
   switch: { name: string; model: string; host: string | null; base_url: string | null; key_env: string | null; where: string[]; language: "python" | "typescript"; code: string | null } | null;
+  priority: Priority; tryout: string[]; out: Out[];
+  /** Finalists the user chose although the rules had put them out, and why the rules had. */
+  brought_back: { id: string; name: string; why: string }[];
   models: ModelResult[]; grid: Record<string, Record<string, Cell>>;
   tests: { id: string; tags: string[]; critical: boolean; input: Record<string, string>; expect: Record<string, unknown>[] }[];
 };

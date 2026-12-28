@@ -72,9 +72,45 @@ You see the estimated cost before each run starts.
 | --- | --- |
 | **1. Project** | Choose a folder or a GitHub URL. Observatory reads the code without running it and lists every AI call it finds, with the file and line. |
 | **2. Tests** | Mistral 5 Nano drafts 10 tests for the call you pick, or you start blank and write your own. Before a draft, you see exactly what will be sent. It only goes to hosts that OpenRouter lists as not collecting your data. |
-| **3. Models** | It suggests three open models: the strongest, the best value and the cheapest. You can swap in others. |
-| **4. Run** | Every model takes the same tests, including the one you use now. |
+| **3. Models** | It picks up to eight cheaper open models that fit the job, big and small. You can switch any of them off. |
+| **4. Run** | A quick tryout, then a final. All of them take your three most telling tests, next to the model you use now, and the run waits. You see who made the cut and why, then approve who takes the rest. |
 | **5. Assessment** | Each open model is a match or not ready, with its cost, its speed and every answer to compare. |
+
+### What matters most to you
+
+You choose one, and right answers still come first:
+
+| Choice | Good for | How models are compared |
+| --- | --- | --- |
+| **Lower cost** | Calls you make a lot | The price of a typical call |
+| **Faster first word** | Chat, or anything a person watches | The wait before the first word (TTFT) |
+| **Faster full answer** | Agents, JSON | That wait, plus the time to write your usual answer |
+| **Better answers** | Hard or risky calls | The Intelligence Index, benchmarked by [Artificial Analysis](https://artificialanalysis.ai) |
+
+Published prices, speeds and scores only decide who gets to try. After that, cost and speed are what
+Observatory measures on your own tests. The speeds come from OpenRouter, which only shows them with
+a key, so press **Refresh** on the Models page after setting yours.
+
+### The tryout
+
+Nobody can tell from a price list which model will do your job, so Observatory tries more of them on
+fewer tests. With the three it suggests, 10 tests take 55 calls instead of 90.
+
+- **Who gets to try:** models that did well on your tests before. Half the other places go to what
+  matters most to you, and the rest are a mix of sizes.
+- **The three tests** are your critical ones first, then the most different kinds of input.
+- **Who it suggests:** a model is out if it misses a critical test your model got right. Of the
+  rest, the three with the most tests right. On a tie, what matters most to you decides.
+- **You approve the final.** The run waits after the tryout. You can read each model's answers next
+  to your model's, bring one back, leave one out, or stop. Nothing more is sent until you decide, and
+  you can close the page and come back to it.
+- **Nothing is sent twice.** The tryout answers count towards the result.
+- **Bad luck happens.** The assessment says why each model went out, and any of them can still take
+  the full test. It also says when a model was in the final because you chose it.
+
+Before the run starts, you see which companies will read your tests and the most it could cost. If
+that is over your limit, the run doesn't start. If you bring back enough models to pass the limit, you
+have to raise it yourself.
 
 ## What counts as a match
 
@@ -184,7 +220,7 @@ cd web && npm run dev     # frontend with live reload; run `uv run observatory` 
 | Folder | What's inside |
 | --- | --- |
 | `src/observatory/discovery` | Finds AI calls and copies their requests, without running your code |
-| `src/observatory/catalog`, `selection` | The model list, and how the three suggestions are picked |
+| `src/observatory/catalog`, `selection` | The model list, who gets to try, and who goes on to the final |
 | `src/observatory/runner` | Sends the calls, times them and saves everything |
 | `src/observatory/grading` | The fixed checks |
 | `src/observatory/web` | The local server, the five steps and the verdict |

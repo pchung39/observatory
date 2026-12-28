@@ -1,1 +1,1 @@
-"""Choosing candidates: profile the workload, filter endpoints, pick three."""
+"""Choosing candidates: profile the workload, filter endpoints, pick the ones to try out."""

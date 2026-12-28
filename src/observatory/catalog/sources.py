@@ -53,6 +53,11 @@ def _number(value: Any) -> float | None:
     return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
 
 
+def _median(value: Any) -> float | None:
+    """OpenRouter gives speeds as percentiles, and only to signed-in requests."""
+    return _number(value.get("p50")) if isinstance(value, dict) else _number(value)
+
+
 @dataclass(frozen=True)
 class ParsedModel:
     model: CatalogModel
@@ -119,8 +124,8 @@ def parse_endpoints(payload: dict, *, model_id: str, variant: str | None,
             tools="tools" in params, one_call="parallel_tool_calls" in params,
             status_ok=None if status is None else status == 0,
             uptime_1d=_number(e.get("uptime_last_1d")),
-            latency_ms=_number(e.get("latency_last_30m")),
-            throughput_tps=_number(e.get("throughput_last_30m")),
+            latency_ms=_median(e.get("latency_last_30m")),
+            throughput_tps=_median(e.get("throughput_last_30m")),
             source=_fetched(url, at),
         ))
     return out

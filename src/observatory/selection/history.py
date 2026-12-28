@@ -23,13 +23,14 @@ def _grades(c: Case) -> tuple[Any, ...]:
 
 def _answers_as(d: Deployment) -> dict[str, Any]:
     """Everything about a model that can change its answers."""
-    return d.model_dump(exclude={"id", "name", "price", "context", "api_key_env"})
+    return d.model_dump(exclude={"id", "name", "price", "context", "api_key_env",
+                                 "public_score"})
 
 
 def why_not(project: Project, run: Run, output_cap: int | None = None) -> str | None:
     """Why a run no longer counts, as the end of "Your last results aren't used because ...".
     None when it still does."""
-    if run.status != "done":
+    if run.status not in ("done", "waiting"):  # a waiting run has finished its tryout
         return "that run didn't finish"
     if run.workload is None:
         return "that run is from before Observatory kept a copy of its tests"

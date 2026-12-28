@@ -114,3 +114,35 @@ def test_snapshot_round_trips(tmp_path: Path) -> None:
 def test_renamed_hugging_face_repos_are_followed() -> None:
     from observatory.catalog.sync import catalog_client
     assert catalog_client().follow_redirects is True
+
+
+def test_the_key_goes_to_openrouter_and_nowhere_else() -> None:
+    """Speeds are only shown to signed-in requests. The same sync also asks Hugging Face."""
+    seen: dict[str, set] = {}
+    data = json.loads((FIX / "or_models.json").read_text())
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.setdefault(request.url.host, set()).add(request.headers.get("authorization"))
+        return httpx.Response(200, json=data if request.url.path == "/api/v1/models"
+                              else {"data": {"endpoints": []}})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    sync(client, at=AT, sleep=lambda s: None, key="made-up")
+    assert seen.pop("openrouter.ai") == {"Bearer made-up"}
+    assert seen and all(v == {None} for v in seen.values())
+    sync(client, at=AT, sleep=lambda s: None)
+    assert seen["openrouter.ai"] == {None}
+
+
+def test_a_refused_key_still_gives_a_list() -> None:
+    data = json.loads((FIX / "or_models.json").read_text())
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "authorization" in request.headers:
+            return httpx.Response(401)
+        return httpx.Response(200, json=data if request.url.path == "/api/v1/models"
+                              else {"data": {"endpoints": []}})
+
+    result = sync(httpx.Client(transport=httpx.MockTransport(handler)), at=AT,
+                  sleep=lambda s: None, key="made-up")
+    assert result.catalog.models and "didn't accept your key" in result.warnings[0]

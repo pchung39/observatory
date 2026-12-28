@@ -67,8 +67,12 @@ class Profile:
     def call_cost(self, input_per_mtok: float, output_per_mtok: float) -> float:
         """What one typical call would cost at these prices."""
         tokens_in = self.input_tokens_mean or self.input_tokens_p95
-        tokens_out = self.output_tokens_typical or min(self.output_cap // 2, TYPICAL_OUTPUT)
-        return (tokens_in * input_per_mtok + tokens_out * output_per_mtok) / 1e6
+        return (tokens_in * input_per_mtok + self.typical_output * output_per_mtok) / 1e6
+
+    @property
+    def typical_output(self) -> int:
+        """Tokens in a usual answer: measured when known, else a guess."""
+        return self.output_tokens_typical or min(self.output_cap // 2, TYPICAL_OUTPUT)
 
     @property
     def context_needed(self) -> int:
@@ -117,7 +121,8 @@ def _findings(project: Project, run: Run) -> dict[str, Finding]:
             model=model, deployment_id=dep_id, run_id=run.id, split=run.split,
             cases=len(results), passed=kinds.count("pass"), errors=kinds.count("error"),
             categories=dict(cats), format_only=kinds.count("format"),
-            current_passed=sum(cell_kind(r) == "pass" for r in current.values())
+            # on the same tests: a model that went out in the tryout did not take them all
+            current_passed=sum(cell_kind(r) == "pass" for i, r in current.items() if i in results)
             if current else None,
             critical_failures=list(pair.critical_failures) if pair else [])
     return out

@@ -10,9 +10,11 @@
 
 import ast
 import json
+import os
 import re
 import subprocess
 import threading
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -23,20 +25,24 @@ from jsonschema import Draft202012Validator
 
 from observatory.catalog.merge import load_licenses, load_patches, resolve, staleness
 from observatory.catalog.sync import catalog_client, load_snapshot, sync, write_snapshot
-from observatory.contracts import load_project
+from observatory.contracts import Run, load_project
+from observatory.contracts.catalog import Catalog
 from observatory.contracts.tools import tool_inputs
+from observatory.contracts.workload import Priority
 from observatory.discovery import discover
 from observatory.discovery.harness import build
 from observatory.discovery.request import Request, read_request
 from observatory.discovery.scan import frames, generic_wrapper
 from observatory.discovery.scan import scan as raw_scan
-from observatory.plan import build_plan
-from observatory.runner.run import new_run_id, run_plan
+from observatory.plan import build_plan, load_plan, rest_of
+from observatory.report.terminal import as_run, tryout_of, why_out
+from observatory.runner.run import go_on, new_run_id, resume_run, run_plan
 from observatory.runner.store import Store
 from observatory.selection.deploy import OPENROUTER_BASE, OPENROUTER_KEY_ENV, deployment_for
 from observatory.selection.eligibility import eligible
 from observatory.selection.picks import choose
 from observatory.selection.profile import profile as selection_profile
+from observatory.selection.tryout import FINALISTS, TESTS, telling
 from observatory.web import demo
 
 REPOS = Path.home() / ".observatory" / "repos"
@@ -285,7 +291,6 @@ def labs() -> list[dict]:
 
 def keys() -> dict[str, bool]:
     """Which API keys are set in the shell that started Observatory. Never their values."""
-    import os
     if demo.on():
         return dict.fromkeys(KEY_ENVS, True)  # nothing is called, so no key is needed
     return {k: bool(os.environ.get(k)) for k in KEY_ENVS}
@@ -333,7 +338,6 @@ def draft_request(root: Path, call_id: str, count: int = DRAFT_COUNT,
 
 
 def _key() -> str:
-    import os
     key = os.environ.get(OPENROUTER_KEY_ENV)
     if not key:
         raise WorkspaceError(f"set {OPENROUTER_KEY_ENV} in the shell that starts Observatory")
@@ -525,8 +529,9 @@ def save_tests(root: Path, workload_id: str, draft: dict, current: dict,
         saved = (yaml.safe_load((obs / "workloads.yaml").read_text()) or {}).get("workloads", [])
     others = [w for w in saved if w.get("id") != workload_id]
     before = next((w for w in saved if w.get("id") == workload_id), {})
-    # Limits set by hand in the file: the page can't show them, so saving must not erase them.
-    workload |= {k: before[k] for k in ("constraints", "acceptance") if before.get(k)}
+    # Not on this page, so saving it must not erase them: limits set by hand, and the priority.
+    workload |= {k: before[k] for k in ("constraints", "acceptance", "priority")
+                 if before.get(k)}
     if (context := (before.get("required") or {}).get("min_context")) is not None:
         workload["required"]["min_context"] = context
     if calls_per_day:
@@ -601,48 +606,73 @@ def frontier_models() -> list[dict]:
 
 # 4. models ------------------------------------------------------------------------------------
 
-def candidates(root: Path, workload_id: str, refresh: bool = False) -> dict:
-    """Three open-weight picks from the catalog, with why, evidence and risks."""
-    if demo.on():
-        return demo.candidates(obs_dir(root), workload_id)
+def candidates(root: Path, workload_id: str, refresh: bool = False,
+               priority: Priority | None = None) -> dict:
+    """Open-weight models from the catalog to try out, each with why it is there and its risks.
+    `priority` tries another answer to "what matters most" than the one saved with the call."""
     obs = obs_dir(root)
-    snap = obs / "catalog" / "snapshot.json"
-    now = datetime.now(UTC)
-    cat = None if refresh else load_snapshot(snap)
-    warnings: list[str] = []
-    if cat is None:
-        with catalog_client() as client:
-            result = sync(client, at=now)
-        cat, warnings = result.catalog, result.warnings
-        write_snapshot(cat, snap)
     p = load_project(obs)
+    w = p.workload(workload_id)
+    priority = priority or w.priority
     prof = selection_profile(p, workload_id, _cap(p, workload_id))
-    licenses = load_licenses()
-    resolved = resolve(cat, load_patches(obs / "catalog"))
-    elig = eligible(resolved, prof, p.workload(workload_id).constraints, licenses, now=now)
-    sel = choose(elig, prof, licenses=licenses)
+    warnings: list[str] = []
+    speeds = None  # why the hosts' speeds are unknown, when they are
+    if demo.on():
+        prof, elig = demo.field(prof, p.incumbent)
+        names = {c.model.id: c.model.name for c in elig.eligible}
+    else:
+        now = datetime.now(UTC)
+        cat, warnings = _catalog(obs, now, refresh)
+        resolved = resolve(cat, load_patches(obs / "catalog"))
+        elig = eligible(resolved, prof, w.constraints, load_licenses(), now=now)
+        names = {m.id: m.name for m in resolved.catalog.models}
+        warnings = warnings + staleness(cat, now)
+        if all(e.latency_ms is None for e in cat.endpoints):
+            speeds = ("Press Refresh to load how fast each host is."
+                      if os.environ.get(OPENROUTER_KEY_ENV) else
+                      f"Set {OPENROUTER_KEY_ENV} and press Refresh to compare speeds.")
+    sel = choose(elig, prof, priority)
     picks = []
     for pick in sel.picks:
         e = pick.candidate.endpoint
-        d = deployment_for(pick, prof, schema=None)
+        d = deployment_for(pick, prof, schema=None).model_dump(mode="json", exclude_none=True)
         picks.append({
-            "role": pick.role, "model": pick.model.id, "name": pick.model.name,
+            "model": pick.model.id, "name": pick.model.name,
             "host": e.provider, "precision": e.precision, "context": e.context,
             "input_per_mtok": e.input_per_mtok, "output_per_mtok": e.output_per_mtok,
             "monthly_cost": pick.monthly_cost, "monthly_savings": pick.monthly_savings,
-            "hypothesis": pick.hypothesis, "reasons": pick.reasons, "risks": pick.risks,
-            "evidence": [{"tier": x.tier, "label": x.label, "value": x.value}
-                         for x in pick.evidence],
-            "deployment": d.model_dump(mode="json", exclude_none=True)})
+            "way": pick.way, "why": pick.why, "fact": pick.fact, "score": pick.score,
+            "size_b": pick.model.params_b, "hosts": pick.other_hosts + 1, "risks": pick.risks,
+            "deployment": demo.offline(d) if demo.on() else d})
+    seen = considered(elig.excluded, [c.model.id for c in elig.eligible],
+                      [pk.model.id for pk in sel.picks], names,
+                      {s.model_id: s.why for s in sel.skipped})
     return {"current": {"model": prof.incumbent_model, "cost_per_call":
                         prof.incumbent_cost_per_call, "monthly_cost": prof.monthly_cost},
             "eligible": len(elig.eligible), "excluded": elig.by_rule(), "picks": picks,
-            "history": prof.history, "shortfall": sel.shortfall,
-            "warnings": warnings + staleness(cat, now),
-            "considered": considered(
-                elig.excluded, [c.model.id for c in elig.eligible],
-                [pk.model.id for pk in sel.picks],
-                {m.id: m.name for m in resolved.catalog.models})}
+            "priority": priority, "speeds": speeds,
+            "history": prof.history, "shortfall": sel.shortfall, "warnings": warnings,
+            "tryout": tryout_tests(p, workload_id),
+            "considered": seen | demo.looked_at(w) if demo.on() else seen}
+
+
+def _catalog(obs: Path, now: datetime, refresh: bool) -> tuple[Catalog, list[str]]:
+    """The saved list of models, or a new one when there is none or one is asked for."""
+    snap = obs / "catalog" / "snapshot.json"
+    if not refresh and (cat := load_snapshot(snap)) is not None:
+        return cat, []
+    with catalog_client() as client:
+        result = sync(client, at=now, key=os.environ.get(OPENROUTER_KEY_ENV))
+    write_snapshot(result.catalog, snap)
+    return result.catalog, result.warnings
+
+
+def tryout_tests(p: Any, workload_id: str) -> list[dict]:
+    """The tests a tryout would use, or none when there are too few tests to need one."""
+    cases = [c for c in p.cases[workload_id].cases if c.confirmed and c.split == "dev"]
+    critical = {c.id: c.critical for c in cases}
+    return [{"id": i, "critical": critical[i]} for i in telling(cases)] \
+        if len(cases) > TESTS else []
 
 
 RULE_LABELS = {
@@ -658,11 +688,10 @@ RULE_LABELS = {
 }
 
 
-def considered(excluded: list, fit: list[str], picked: list[str],
-               names: dict[str, str]) -> dict:
-    """How the three picks were reached: every model looked at, the ones that fit, and why
-    the rest were ruled out (a model is out when none of its hosts passed; its reason is the
-    rule most of its hosts failed)."""
+def considered(excluded: list, fit: list[str], picked: list[str], names: dict[str, str],
+               tested: dict[str, str]) -> dict:
+    """How the picks were reached: every model looked at, the ones that fit, the ones your own
+    tests already ruled out, and why no host of the rest would do (the rule most of them failed)."""
     fit_set = set(fit)
     rules_by_model: dict[str, list[str]] = {}
     for x in excluded:
@@ -675,14 +704,24 @@ def considered(excluded: list, fit: list[str], picked: list[str],
     out = sorted(({"rule": r, "label": RULE_LABELS.get(r, r.replace("_", " ")),
                    "count": len(ms), "examples": sorted(ms)[:3]} for r, ms in groups.items()),
                  key=lambda g: -g["count"])
-    runners = [names.get(m, m) for m in dict.fromkeys(fit) if m not in set(picked)]
+    runners = [names.get(m, m) for m in dict.fromkeys(fit) if m not in {*picked, *tested}]
     return {"models": len(fit_set) + len(rules_by_model), "fit": len(fit_set),
-            "picked": len(picked), "out": out, "runners_up": runners[:8]}
+            "picked": len(picked), "out": out, "runners_up": runners[:8],
+            "tested": [{"name": names.get(m, m), "why": why} for m, why in tested.items()]}
 
 
-def use_models(root: Path, chosen: list[dict]) -> dict:
-    """Replace the candidate deployments with the chosen ones."""
+def use_models(root: Path, chosen: list[dict], workload_id: str | None = None,
+               priority: Priority | None = None) -> dict:
+    """Replace the candidate deployments with the chosen ones, and keep what they were chosen for
+    with the call: it also settles ties once the answers are in."""
     obs = obs_dir(root)
+    if workload_id and priority:
+        path = obs / "workloads.yaml"
+        data = yaml.safe_load(path.read_text())
+        for w in data["workloads"]:
+            if w["id"] == workload_id:
+                w["priority"] = priority
+        path.write_text(yaml.safe_dump(data, sort_keys=False, width=100))
     keep = [d for d in _deployments(obs) if d["role"] == "incumbent"]
     (obs / "deployments.yaml").write_text(yaml.safe_dump(
         {"version": 1, "deployments": keep + [d | {"role": "candidate"} for d in chosen]},
@@ -696,6 +735,7 @@ def use_models(root: Path, chosen: list[dict]) -> dict:
 # 5. run and assess ----------------------------------------------------------------------------
 
 _RUNNING: dict[str, dict[str, Any]] = {}
+_ONE_FINAL = threading.Lock()  # so a double click cannot start the same final twice
 
 
 def _cap(p: Any, workload_id: str) -> int:
@@ -709,7 +749,9 @@ def estimate(root: Path, workload_id: str, budget_usd: float | None) -> dict:
                       max_output_tokens=_cap(p, workload_id))
     return {"plan": json.loads(plan.model_dump_json()), "requests": plan.requests,
             "typical_usd": plan.typical_usd, "ceiling_usd": plan.ceiling_usd,
-            "destinations": sorted({d.destination for d in plan.deployments})}
+            "destinations": sorted({d.destination for d in plan.deployments}),
+            # behind a router, the companies that really read the tests
+            "hosts": sorted({d.host for d in p.deployments if d.host and d.provider != "offline"})}
 
 
 def start_run(root: Path, workload_id: str, budget_usd: float) -> str:
@@ -718,28 +760,109 @@ def start_run(root: Path, workload_id: str, budget_usd: float) -> str:
     p = load_project(obs_dir(root))
     plan = build_plan(p, workload_id, split="dev", budget_usd=budget_usd,
                       max_output_tokens=_cap(p, workload_id))
+    if plan.ceiling_usd > budget_usd:
+        raise WorkspaceError(f"This could cost up to ${plan.ceiling_usd:.2f}, over your "
+                             f"${budget_usd:.2f} limit. Raise the limit or test fewer models.")
     rid = new_run_id()
-    _RUNNING[rid] = {"planned": plan.requests, "error": None, "done": False}
+    _in_background(rid, plan.requests, lambda factory: run_plan(
+        p, plan, run_id=rid, provider_factory=factory, wait=True))
+    return rid
+
+
+def open_run(root: Path, workload_id: str) -> dict:
+    """The latest run of a call, if it is still going or waiting for its finalists."""
+    db = obs_dir(root) / "runs" / "observatory.db"
+    if db.exists():
+        store = Store(db)
+        try:
+            runs = [r for r in store.list_runs() if r.workload_id == workload_id]
+        finally:
+            store.close()
+        run = max(runs, key=lambda r: (r.created_at, r.id), default=None)
+        if run and (run.status == "waiting" or not _RUNNING.get(run.id, {"done": True})["done"]):
+            return {"run_id": run.id, "waiting": run.status == "waiting"}
+    return {"run_id": None, "waiting": False}
+
+
+def start_final(root: Path, run_id: str, models: list[str],
+                limit_usd: float | None = None) -> None:
+    """Send the other tests to the models the user approved, and to the current one. With none,
+    the run ends at its tryout. `limit_usd` is a new limit the user agreed to for the whole run."""
+    p = load_project(obs_dir(root))
+    with _ONE_FINAL:
+        run, spent = _run_and_spent(p, run_id)
+        if run.status != "waiting" or not _RUNNING.get(run_id, {"done": True})["done"]:
+            raise WorkspaceError("This run isn't waiting for a final.")
+        rules = tryout_of(p, run_id)
+        ranked = [*rules.finalists, *rules.out]  # best first
+        if strangers := set(models) - set(ranked):
+            raise WorkspaceError(f"Not in this run's tryout: {', '.join(sorted(strangers))}.")
+        plan = load_plan(p.root / "plans" / f"{run.plan_id}.yaml")
+        takers = [d for d in plan.deployments if d.id in models or (models and d.current)]
+        most = spent + sum(d.rest_ceiling_usd for d in takers)
+        limit = run.budget_usd if limit_usd is None else limit_usd
+        if limit is not None and most > limit:
+            raise WorkspaceError(f"This final could bring the run to ${most:.2f}, over your "
+                                 f"${limit:.2f} limit. Raise the limit or leave a model out.")
+        as_it_was = as_run(p, run)
+        go_on(as_it_was, run_id, [d for d in ranked if d in models], limit)
+        if models:
+            _in_background(run_id, sum(d.rest_requests for d in takers),
+                           lambda factory: resume_run(as_it_was, run_id, provider_factory=factory))
+
+
+def _run_and_spent(p: Any, run_id: str) -> tuple[Run, float]:
+    store = Store(p.root / "runs" / "observatory.db")
+    try:
+        return store.get_run(run_id), store.spent(run_id)
+    finally:
+        store.close()
+
+
+def _in_background(rid: str, planned: int, send: Callable[[Any], Any]) -> None:
+    _RUNNING[rid] = {"planned": planned, "error": None, "done": False}
 
     def work() -> None:
         try:
-            run_plan(p, plan, run_id=rid, provider_factory=demo.paced if demo.on() else None)
+            send(demo.paced if demo.on() else None)
         except Exception as e:  # noqa: BLE001 - reported to the app
             _RUNNING[rid]["error"] = str(e)
         _RUNNING[rid]["done"] = True
 
     threading.Thread(target=work, daemon=True).start()
-    return rid
+
+
+def full_test(root: Path, run_id: str, model: str) -> None:
+    """Give a model that went out in the tryout the other tests, in the same run and on the tests
+    and models as that run used them."""
+    p = load_project(obs_dir(root))
+    run, _ = _run_and_spent(p, run_id)
+    if not _RUNNING.get(run_id, {"done": True})["done"]:
+        raise WorkspaceError("This run is still going. Try again when it's done.")
+    if run.finalists is None or model not in why_out(p, run_id):
+        raise WorkspaceError("That model didn't go out in this run's tryout.")
+    plan = load_plan(p.root / "plans" / f"{run.plan_id}.yaml")
+    calls, usd = rest_of(plan, model, with_current=not run.finalists)
+    as_it_was = as_run(p, run)
+    go_on(as_it_was, run_id, [*run.finalists, model],
+          None if run.budget_usd is None else run.budget_usd + usd)
+    _in_background(run_id, calls, lambda factory: resume_run(
+        as_it_was, run_id, provider_factory=factory))
 
 
 def run_status(root: Path, run_id: str) -> dict:
-    state = _RUNNING.get(run_id, {"planned": None, "error": None, "done": True})
+    # copied before the run is read: if it ends in between, this answer is only a little old
+    state = dict(_RUNNING.get(run_id, {"planned": None, "error": None, "done": True}))
     store = Store(obs_dir(root) / "runs" / "observatory.db")
     try:
         trials = store.trials(run_id)
+        run = next((r for r in store.list_runs() if r.id == run_id), None)  # None: not begun yet
     finally:
         store.close()
     p = load_project(obs_dir(root))
+    waiting = bool(run) and run.status == "waiting" and state["done"]
+    out = why_out(p, run_id) if run and (run.finalists is not None or waiting) else {}
+    lineup = _lineup(p, run) if waiting else None
     last: dict[tuple[str, str], Any] = {}
     for t in trials:  # retries: the latest attempt for each model and test stands
         if t.status != "sent":
@@ -771,9 +894,41 @@ def run_status(root: Path, run_id: str) -> dict:
                "test": t.case_id, "kind": cells[t.deployment_id][t.case_id], "ms": t.total_ms,
                "excerpt": (t.output_text or _asked_for(t) or t.error or "")[:220]}
               for t in done[-6:]][::-1]
-    return {"run_id": run_id, "planned": state["planned"], "finished": len(done),
+    return {"run_id": run_id, "planned": _planned(run) if run else state["planned"],
+            "tryout": run.tryout if run else [], "finalists": run.finalists if run else None,
+            "out": {d: o.why for d, o in out.items()}, "waiting": waiting, "lineup": lineup,
+            "finished": len(done),
+            # from what was saved, so it is right after a pause or a restart too
+            "seconds": sum(t.total_ms or 0 for t in trials) / 1000
+            * (demo.PACE if demo.on() else 1),
             "cells": cells, "stats": stats, "latest": latest, "names": names,
-            "done": state["done"], "error": state["error"]}
+            "models": run.deployment_ids if run else [], "tests": run.case_ids if run else [],
+            "done": state["done"] and not waiting, "error": state["error"]}
+
+
+def _lineup(p: Any, run: Run) -> dict:
+    """What the user needs to choose the finalists: who got through, what each model answered, and
+    what sending each the other tests would take."""
+    from observatory.report.terminal import load_view
+    from observatory.web.assess import grade_grid
+    view = load_view(p, run.id)
+    grid = grade_grid(view)
+    plan = load_plan(p.root / "plans" / f"{run.plan_id}.yaml")
+    return {"through": tryout_of(p, run.id).finalists,
+            "critical": [c for c in run.tryout if view.cases[c].critical],
+            "answers": {d: {c: row[c] for c in run.tryout if c in row} for d, row in grid.items()},
+            "each": {d.id: {"calls": d.rest_requests, "typical_usd": d.rest_typical_usd,
+                            "max_usd": d.rest_ceiling_usd} for d in plan.deployments},
+            "spent_usd": _run_and_spent(p, run.id)[1], "limit_usd": run.budget_usd}
+
+
+def _planned(run: Run) -> int:
+    """Calls a run will make: at most, until its tryout is decided."""
+    models, rest = len(run.deployment_ids), len(run.case_ids) - len(run.tryout)
+    if run.tryout:
+        on = FINALISTS if run.finalists is None else len(run.finalists)
+        return (models * len(run.tryout) + (rest * (on + 1) if on else 0)) * run.repeats
+    return models * rest * run.repeats
 
 
 def _asked_for(t: Any) -> str:

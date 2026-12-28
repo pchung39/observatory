@@ -1,35 +1,37 @@
-"""Pick three candidates, each a stated hypothesis from a different lineage.
+"""Pick the open models to try out: up to eight, big and small.
 
-- strongest: the best general-capability evidence under the constraints. If it fails,
-  keep the current model.
-- best_value: a targeted retest (a model that knew the answers but broke the format, now
-  with schema-enforced JSON), else the most evidence per dollar.
-- cheapest: the lowest cost above a size floor. The floor rises above any model that
-  already made one of the workload's critical errors.
+- Your own results come first. A model that held up on your tests gets a place; one that fell short
+  of your current model, or missed a critical test, does not. Neither says anything about any other
+  model.
+- Half of the other places go to what the user said matters most: the best public scores, or the
+  cheapest or fastest recent model of each size. The four cheapest overall could all be tiny.
+- The other half go to one model of each size, smallest first, so small ones get a chance: the
+  recent one that the most hosts run.
+- Each model runs on its cheapest host, or on its fastest when speed matters most.
+- A second model from one family must be under half, or over twice, the size of the first.
 
-No blended score: each role has its own rule, and evidence is labelled by tier.
+This only decides who gets to try. The tests decide who is good.
 """
 
 import re
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Literal
 
-from observatory.contracts.catalog import CatalogModel, LicensesFile
+from observatory.contracts.catalog import CatalogModel
+from observatory.contracts.workload import Priority
 from observatory.selection.eligibility import Candidate, Eligibility
+from observatory.selection.priority import expected, fact
 from observatory.selection.profile import Finding, Profile
 
-SIZE_FLOOR_B = {"classification": 3.0, "extraction": 7.0, "retrieval_qa": 7.0, "agentic": 14.0}
-SAME_PRICE = 1.10  # hosts within 10% of the cheapest count as the same price
+FIELD = 8  # models in the tryout
+PROVEN = 3  # at most this many places for models that already held up, to leave room for new ones
+SIZES_B = (10, 40, 150, float("inf"))  # billions of parameters
+SIZE_NAMES = ("Small", "Medium", "Large", "Very large")
+RECENT = timedelta(days=365)
+SAME = 1.10  # hosts within 10% of the best count as equally cheap, or equally fast
 PRECISION_RANK = {"bf16": 3, "fp16": 3, "fp8": 2}
-RETEST_KNEW = 0.75  # a format-only failure is retested when it knew this share of answers
 INDEPENDENT = "artificial_analysis.intelligence_index"
-
-Role = Literal["strongest", "best_value", "cheapest"]
-HYPOTHESIS: dict[str, str] = {
-    "strongest": "If the strongest eligible model fails too, keep the current model.",
-    "best_value": "Enough quality for this workload at a fraction of the cost.",
-    "cheapest": "The task is easy enough for a small, cheap model.",
-}
 
 
 def lineage(m: CatalogModel) -> str:
@@ -39,21 +41,14 @@ def lineage(m: CatalogModel) -> str:
 
 
 @dataclass(frozen=True)
-class Evidence:
-    tier: Literal["own", "independent", "self_reported", "proxy"]
-    label: str
-    value: float
-
-
-@dataclass(frozen=True)
 class Pick:
-    role: Role
     candidate: Candidate
-    hypothesis: str
-    evidence: list[Evidence]
-    reasons: list[str]
+    way: Literal["yours", "priority", "size"]  # the rule that gave it its place
+    why: str  # the fact behind that rule, as shown
+    fact: str | None  # its price or speed, as the priority asks
+    score: float | None  # the public score, whether or not it decided anything
     risks: list[str]
-    settings: list[str]  # how it should be run, e.g. "schema-enforced JSON"
+    settings: list[str]  # how it should be run, e.g. "reasoning off"
     monthly_cost: float | None
     monthly_savings: float | None
     other_hosts: int
@@ -66,7 +61,7 @@ class Pick:
 @dataclass(frozen=True)
 class Skipped:
     model_id: str
-    reason: str
+    why: str
 
 
 @dataclass
@@ -76,10 +71,13 @@ class Selection:
     shortfall: list[str] = field(default_factory=list)
 
 
-def _host(options: list[Candidate]) -> Candidate:
-    """Cheapest host; within 10% of it, prefer higher precision, then uptime."""
-    cheapest = min(c.call_cost for c in options)
-    close = [c for c in options if c.call_cost <= cheapest * SAME_PRICE]
+def _host(options: list[Candidate], prof: Profile, priority: Priority) -> Candidate:
+    """The cheapest host, or the fastest when speed matters most; within 10% of it, prefer higher
+    precision, then uptime. Hosts with no known speed count only when no other has one."""
+    values = [(v, c) for c in options if (v := expected(c, prof, priority)) is not None] \
+        or [(c.call_cost, c) for c in options]
+    best = min(v for v, _ in values)
+    close = [c for v, c in values if v <= best * SAME]
     return sorted(close, key=lambda c: (-PRECISION_RANK.get(c.endpoint.precision or "", 0),
                                         -(c.endpoint.uptime_1d or 0), c.call_cost,
                                         c.endpoint.tag))[0]
@@ -89,82 +87,96 @@ def _independent(m: CatalogModel) -> float | None:
     return next((s.value for s in m.scores if s.name == INDEPENDENT), None)
 
 
-def _evidence(m: CatalogModel, finding: Finding | None, retest: bool) -> list[Evidence]:
-    out: list[Evidence] = []
-    if finding is not None and retest:
-        knew = finding.passed + finding.format_only
-        out.append(Evidence("own", f"knew {knew}/{finding.cases} answers in {finding.run_id} "
-                                   f"({finding.format_only} only in the wrong format)",
-                            knew / finding.cases))
-    elif finding is not None and finding.cases:
-        current = (f", current model {finding.current_passed}/{finding.cases}"
-                   if finding.current_passed is not None else "")
-        out.append(Evidence("own", f"passed {finding.passed}/{finding.cases} in "
-                                   f"{finding.run_id}{current}",
-                            finding.passed / finding.cases))
-    score = _independent(m)
-    if score is not None:
-        out.append(Evidence("independent", f"Artificial Analysis intelligence index {score:g}",
-                            score))
-    for s in m.scores:
-        if s.tier == "self_reported":
-            out.append(Evidence("self_reported", f"{s.name} {s.value:g} (model card)", s.value))
-    if m.params_b is not None:
-        out.append(Evidence("proxy", f"{m.params_b:g}B parameters (size is only a proxy)",
-                            m.params_b))
-    return out
+def _size(m: CatalogModel) -> str:
+    """A model's size in words, e.g. "Medium, 26B"."""
+    if m.params_b is None:
+        return "Size not published"
+    name = next(n for n, top in zip(SIZE_NAMES, SIZES_B, strict=True) if m.params_b < top)
+    return f"{name}, {round(m.params_b, 1 if m.params_b < 10 else None):g}B"
 
 
-def _strength(m: CatalogModel) -> tuple:
-    score = _independent(m)
-    return (score is not None, score or 0.0, m.params_b or 0.0,
-            m.released.isoformat() if m.released else "", m.id)
+def _fell_short(f: Finding) -> str | None:
+    """Why its own results rule a model out, or None. An answer that never came is not wrong."""
+    if f.critical_failures:
+        n = len(f.critical_failures)
+        return f"missed the critical test{'s' if n > 1 else ''} {', '.join(f.critical_failures)}"
+    if f.current_passed is not None and f.passed + f.errors < f.current_passed:
+        return f"got {f.passed} of {f.cases} right; your model got {f.current_passed}"
+    return None
 
 
-def choose(elig: Eligibility, prof: Profile, *, licenses: LicensesFile) -> Selection:
+def _too_alike(a: CatalogModel, b: CatalogModel) -> bool:
+    """Same family and about the same size: trying both teaches little."""
+    if lineage(a) != lineage(b):
+        return False
+    if a.params_b is None or b.params_b is None:
+        return True
+    return max(a.params_b, b.params_b) < 2 * min(a.params_b, b.params_b)
+
+
+def choose(elig: Eligibility, prof: Profile, priority: Priority = "cost") -> Selection:
     sel = Selection()
     by_model: dict[str, list[Candidate]] = {}
     for c in elig.eligible:
         by_model.setdefault(c.model.id, []).append(c)
-    findings = {f.model: f for f in prof.findings}
-
-    # Targeting from earlier runs.
-    retests: set[str] = set()
-    floor = SIZE_FLOOR_B.get(prof.task_type, 7.0)
-    floor_reason = f"at least {floor:g}B parameters for {prof.task_type}"
-    above_floor = False  # True once a screened model set the floor: picks must be larger
-    critical = set(prof.critical_errors)
-    for model_id, f in findings.items():
-        wrong = {k: v for k, v in f.categories.items() if k != "bad_format"}
-        knew = (f.passed + f.format_only) / f.cases if f.cases else 0.0
-        missed = f.critical_failures
-        if not missed and not wrong and f.format_only and knew >= RETEST_KNEW:
-            retests.add(model_id)
+    held_up: list[Finding] = []
+    for f in prof.findings:
+        if f.model not in by_model:
             continue
-        hits = sorted(critical & set(wrong))
-        lost = f.current_passed is not None and f.passed < f.current_passed
-        if hits or missed or lost:
-            summary = ", ".join(f"{n} {k}" for k, n in sorted(wrong.items()))
-            why = (f"made {', '.join(hits)} errors" if hits else
-                   f"missed critical test{'s' if len(missed) > 1 else ''} {', '.join(missed)}"
-                   if missed else
-                   f"lost to the current model: {f.passed}/{f.cases} vs current model "
-                   f"{f.current_passed}/{f.cases}")
-            sel.skipped.append(Skipped(model_id, f"already screened in {f.run_id}: {why}"
-                                       + (f" ({summary})" if hits else "")))
-            options = by_model.pop(model_id, [])
-            size = options[0].model.params_b if options else None
-            if size is not None and hits and size >= floor:
-                floor, above_floor = size, True
-                floor_reason = (f"larger than {size:g}B: {model_id} ({size:g}B) made "
-                                f"{', '.join(hits)} errors in {f.run_id}")
+        if why := _fell_short(f):
+            sel.skipped.append(Skipped(f.model, why))
+            del by_model[f.model]
+        elif f.passed:
+            held_up.append(f)
+    best = {mid: _host(options, prof, priority) for mid, options in by_model.items()}
 
-    best = {mid: _host(opts) for mid, opts in by_model.items()}
-    used: set[str] = set()
+    chosen: list[Candidate] = []
+    proven: dict[str, Finding] = {}
+    preferred: set[str] = set()
 
-    def make(role: Role, c: Candidate, reasons: list[str]) -> Pick:
+    def take(c: Candidate) -> bool:
+        family = [x.model for x in chosen if lineage(x.model) == lineage(c.model)]
+        if c in chosen or len(family) == 2 or any(_too_alike(c.model, m) for m in family):
+            return False
+        chosen.append(c)
+        return True
+
+    def old(c: Candidate) -> bool:
+        day = c.model.released
+        return not (day and newest and day >= newest - RECENT)
+
+    def of_each_size(ranked: list[Candidate], places: int) -> list[Candidate]:
+        """The first of each size at a time, until the places or the models run out."""
+        before, start = -1, len(chosen)
+        while before < len(chosen) < places:
+            before = len(chosen)
+            for low, high in zip((0, *SIZES_B), SIZES_B, strict=False):
+                if len(chosen) < places:
+                    any(take(c) for c in ranked if low <= (c.model.params_b or 0) < high)
+        return chosen[start:]
+
+    newest = max((c.model.released for c in best.values() if c.model.released), default=None)
+
+    # The most tests taken first: holding up on all of them says more than on the tryout alone.
+    for f in sorted(held_up, key=lambda f: (-f.cases, -f.passed, best[f.model].call_cost)):
+        if len(proven) < PROVEN and take(best[f.model]):
+            proven[f.model] = f
+
+    half = len(chosen) + (FIELD - len(chosen) + 1) // 2
+    if priority == "quality":
+        for c in sorted((c for c in best.values() if _independent(c.model) is not None),
+                        key=lambda c: (-(_independent(c.model) or 0), c.call_cost, c.model.id)):
+            if len(chosen) < half and take(c):
+                preferred.add(c.model.id)
+    else:
+        known = [(v, c) for c in best.values() if (v := expected(c, prof, priority)) is not None]
+        known.sort(key=lambda x: (old(x[1]), x[0], x[1].model.id))
+        preferred |= {c.model.id for c in of_each_size([c for _, c in known], half)}
+    of_each_size(sorted(best.values(), key=lambda c: (
+        old(c), -len(by_model[c.model.id]), c.call_cost, c.model.id)), FIELD)
+
+    def make(c: Candidate) -> Pick:
         m, e = c.model, c.endpoint
-        retest = m.id in retests
         risks = []
         others = len(by_model[m.id]) - 1
         if others == 0:
@@ -178,7 +190,7 @@ def choose(elig: Eligibility, prof: Profile, *, licenses: LicensesFile) -> Selec
             risks.append(f"license rule for {m.license} not yet reviewed by a person")
         if m.gated:
             risks.append("weights are gated")
-        if _independent(m) is None and m.id not in findings:
+        if _independent(m) is None:
             risks.append("no independent quality score")
         settings = []
         if prof.needs_schema and e.structured_outputs:
@@ -190,74 +202,23 @@ def choose(elig: Eligibility, prof: Profile, *, licenses: LicensesFile) -> Selec
         monthly = c.call_cost * prof.calls_per_day * 30 if prof.calls_per_day else None
         savings = (prof.monthly_cost - monthly
                    if monthly is not None and prof.monthly_cost is not None else None)
-        return Pick(role, c, HYPOTHESIS[role], _evidence(m, findings.get(m.id), retest),
-                    reasons, risks, settings, monthly, savings, others)
-
-    def free(c: Candidate) -> bool:
-        return lineage(c.model) not in used
-
-    # 1. Strongest.
-    pool = sorted((c for c in best.values() if free(c)), key=lambda c: _strength(c.model),
-                  reverse=True)
-    if pool:
-        c = pool[0]
-        why = ("highest independent quality score among eligible endpoints"
-               if _independent(c.model) is not None
-               else "largest eligible model (no independent scores among the eligible)")
-        sel.picks.append(make("strongest", c, [why]))
-        used.add(lineage(c.model))
-
-    # 2. Cheapest viable.
-    def big_enough(m: CatalogModel) -> bool:
-        if m.params_b is None:
-            return False
-        return m.params_b > floor if above_floor else m.params_b >= floor
-
-    pool = sorted((c for c in best.values() if free(c) and big_enough(c.model)),
-                  key=lambda c: (c.call_cost, c.model.id))
-    if pool:
-        c = pool[0]
-        sel.picks.append(make("cheapest", c, [f"lowest cost per call with {floor_reason}"]))
-        used.add(lineage(c.model))
-
-    # 3. Best evidence per dollar: a targeted retest first.
-    targeted = sorted((best[mid] for mid in retests if mid in best and free(best[mid])),
-                      key=lambda c: (c.call_cost, c.model.id))
-    if targeted:
-        c = targeted[0]
-        f = findings[c.model.id]
-        sel.picks.append(make("best_value", c, [
-            f"knew {f.passed + f.format_only}/{f.cases} answers in {f.run_id} but broke the "
-            "output format; retest with schema-enforced JSON"]))
-        used.add(lineage(c.model))
-    else:
-        low = min((p.candidate.call_cost for p in sel.picks), default=0.0)
-        high = max((p.candidate.call_cost for p in sel.picks), default=float("inf"))
-        rest = [c for c in best.values() if free(c)]
-        band = [c for c in rest if low <= c.call_cost <= high] or rest
-        scored = [c for c in band if _independent(c.model) is not None]
-        if scored:
-            c = max(scored, key=lambda c: (_independent(c.model) / c.call_cost, c.model.id))
-            why = "most independent quality score per dollar"
+        score = _independent(m)
+        shown = fact(expected(c, prof, priority), priority)
+        if f := proven.get(m.id):
+            way, why = "yours", f"{f.passed} of {f.cases} right last time"
+        elif m.id in preferred:
+            way, why = "priority", shown or f"Score {score:g}"
         else:
-            sized = [c for c in band if c.model.params_b]
-            c = max(sized, key=lambda c: (c.model.params_b / c.call_cost, c.model.id)) \
-                if sized else None
-            why = "most parameters per dollar (no independent scores; size is only a proxy)"
-        if c is not None:
-            sel.picks.append(make("best_value", c, [why]))
-            used.add(lineage(c.model))
+            way, why = "size", _size(m)
+        return Pick(c, way, why, shown, score, risks, settings, monthly, savings, others)
 
-    order = {"strongest": 0, "best_value": 1, "cheapest": 2}
-    sel.picks.sort(key=lambda p: order[p.role])
-    if len(sel.picks) < 3:
-        lineages = {lineage(c.model) for c in best.values()}
+    sel.picks = [make(c) for c in sorted(chosen,
+                                         key=lambda c: (c.call_cost, c.model.id))]
+    if not sel.picks:
         sel.shortfall.append(
-            f"only {len(lineages)} lineage{'s' if len(lineages) != 1 else ''} among "
-            f"{len(best)} eligible model{'s' if len(best) != 1 else ''}: "
-            "three distinct picks are not possible")
-        top = list(elig.by_rule().items())[:3]
-        if top:
-            sel.shortfall.append("most endpoints were excluded by: "
-                                 + ", ".join(f"{rule} ({n})" for rule, n in top))
+            "Every open model that fits this job has already been tested and fell short."
+            if sel.skipped else "No open model fits this job.")
+        if top := list(elig.by_rule().items())[:3]:
+            sel.shortfall.append("Most were ruled out by: "
+                                 + ", ".join(f"{rule} ({n})" for rule, n in top) + ".")
     return sel

@@ -1,6 +1,6 @@
 // Shared pieces: the logo, the sidebar, the page bar, icons and the marks for right and wrong.
 
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
 export function LogoMark({ size = 40, alive = false }: { size?: number; alive?: boolean }) {
   return (
@@ -151,11 +151,12 @@ export function Mark({ kind, size = 20 }: { kind: string; size?: number }) {
   );
 }
 
-/** A score as one bar split into its tests: full height is right, low is not, faint is still to come. */
-export function Strip({ kinds, live, names }: { kinds: (string | undefined)[]; live?: boolean; names: string[] }) {
+/** A score as one bar split into its tests: full height is right, low is not, faint is still to come. With `of`,
+    it fills only its share of the row, so a test is the same width on every row. */
+export function Strip({ kinds, live, names, of }: { kinds: (string | undefined)[]; live?: boolean; names: string[]; of?: number }) {
   const next = live ? kinds.findIndex((k) => !k) : -1;
   return (
-    <div className="strip" role="img" aria-label={`${kinds.filter((k) => k === "pass").length} of ${kinds.length} right`}>
+    <div className="strip" role="img" aria-label={`${kinds.filter((k) => k === "pass").length} of ${kinds.length} right`} style={of ? { "--share": kinds.length / of } as CSSProperties : undefined}>
       {kinds.map((k, i) => <span key={names[i]} className={k ?? (i === next ? "next" : "wait")} title={`${names[i]}: ${k ? (OUTCOME[k] ?? k).toLowerCase() : "waiting"}`} />)}
     </div>
   );
