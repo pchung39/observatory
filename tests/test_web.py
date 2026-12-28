@@ -72,6 +72,40 @@ def test_approved_tests_are_saved_as_a_valid_project(repo: Path) -> None:
     assert deps[0]["id"] == "current" and deps[0]["role"] == "incumbent"
 
 
+def test_saving_tests_again_keeps_the_limits_set_by_hand(repo: Path) -> None:
+    draft = {"summary": "finds a deployment id", "system": "", "user": "{question}",
+             "inputs": ["question"], "json_output": True, "critical": [],
+             "cases": [{"id": "one", "tags": ["match"], "input": {"question": "q"},
+                        "expect": {"deployment_id": "dep-1"}, "critical": True}]}
+    current = {"model": "org/frontier", "name": "Frontier", "input_per_mtok": 3.0,
+               "output_per_mtok": 15.0}
+    ws.save_tests(repo, "lookup", draft, current, 500)
+    ws.save_tests(repo, "other", draft, current, 500)
+    path = repo / ".observatory" / "workloads.yaml"
+    data = yaml.safe_load(path.read_text())
+    mine = next(w for w in data["workloads"] if w["id"] == "lookup")
+    mine["constraints"] = {"exclude_providers": ["Shady"], "min_uptime": 99.9}
+    mine["required"]["min_context"] = 64_000
+    mine["acceptance"] = {"min_quality": 0.9, "max_loss": 0.0, "max_critical_rate": 0.1,
+                          "goal": "cost"}
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    kept = load_project(repo / ".observatory").workload("lookup")
+
+    ws.save_tests(repo, "lookup", draft | {"summary": "new words", "json_output": False},
+                  current, 900)
+    ws.save_tests(repo, "other", draft, current, 500)
+    p = load_project(repo / ".observatory")
+    w = p.workload("lookup")
+    assert (w.constraints, w.acceptance) == (kept.constraints, kept.acceptance)
+    assert w.constraints.exclude_providers == ["Shady"] and w.acceptance.min_quality == 0.9
+    assert w.required.min_context == 64_000
+    # what the page does set is still replaced, and another call never inherits these limits
+    assert w.description == "new words" and not w.required.json_output
+    assert w.traffic.calls_per_day == 900
+    assert p.workload("other").constraints.exclude_providers == []
+    assert p.workload("other").required.min_context is None
+
+
 def test_a_text_answer_check_is_saved_in_the_graders_own_shape(repo: Path) -> None:
     draft = {"summary": "writes a report", "system": "", "user": "{question}",
              "inputs": ["question"], "json_output": False, "critical": [],
