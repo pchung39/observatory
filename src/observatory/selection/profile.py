@@ -34,6 +34,7 @@ class Finding:
     categories: dict[str, int]  # failure category → count
     format_only: int = 0  # right value in the wrong format
     current_passed: int | None = None  # the current model's passes in the same run
+    critical_failures: list[str] = field(default_factory=list)  # as the Assessment names them
 
 
 @dataclass(frozen=True)
@@ -110,12 +111,14 @@ def _findings(project: Project, run: Run) -> dict[str, Finding]:
         cats = Counter(r.grade.category for r in results.values()
                        if r.grade.outcome == "fail" and r.grade.category)
         model = deployments[dep_id].model
+        pair = rep.pairs.get(dep_id)
         out[model] = Finding(
             model=model, deployment_id=dep_id, run_id=run.id, split=run.split,
             cases=len(results), passed=kinds.count("pass"), errors=kinds.count("error"),
             categories=dict(cats), format_only=kinds.count("format"),
             current_passed=sum(cell_kind(r) == "pass" for r in current.values())
-            if current else None)
+            if current else None,
+            critical_failures=list(pair.critical_failures) if pair else [])
     return out
 
 

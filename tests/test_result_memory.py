@@ -214,3 +214,13 @@ def test_the_newest_run_that_applies_leaves_nothing_to_explain(obs: Path) -> Non
     _run(obs, "r2")
     p = _learned(obs)
     assert set(_found(p).values()) == {"r2"} and p.history is None
+
+
+# --- a missed critical test ---------------------------------------------------------------------
+
+def test_the_profile_and_the_assessment_name_the_same_critical_misses(obs: Path) -> None:
+    _run(obs)
+    seen = {m["id"]: m.get("critical", []) for m in assess(load_project(obs), "r1")["models"]}
+    found = {f.deployment_id: f.critical_failures for f in _learned(obs).findings}
+    assert found == {d: seen[d] for d in found}
+    assert any(found.values())

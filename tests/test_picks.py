@@ -171,3 +171,31 @@ def test_losing_to_the_current_model_removes_a_model() -> None:
     sel = select(prof=replace(PROFILE, findings=[found]))
     skip = next(s for s in sel.skipped if s.model_id == "cheap/lite-9b")
     assert "6/9" in skip.reason and "current model 8/9" in skip.reason
+
+
+def _tied(**kw: object) -> Finding:
+    return Finding(model="cheap/lite-9b", deployment_id="lite", run_id="r1", split="dev", cases=9,
+                   passed=8, errors=0, categories={"wrong_value": 1}, current_passed=8, **kw)
+
+
+def test_a_missed_critical_test_removes_a_model_that_ties_the_current_one() -> None:
+    before = select()
+    assert "cheap/lite-9b" in {p.model.id for p in before.picks}
+    sel = select(prof=replace(PROFILE, findings=[_tied(critical_failures=["refund-fraud"])]))
+    assert "cheap/lite-9b" not in {p.model.id for p in sel.picks}
+    [skip] = [s for s in sel.skipped if s.model_id == "cheap/lite-9b"]
+    assert "critical test" in skip.reason and "refund-fraud" in skip.reason
+
+
+def test_a_critical_test_missed_only_on_format_still_removes_the_model() -> None:
+    """The Assessment calls that a critical miss, so the suggestions must too."""
+    f = replace(_tied(critical_failures=["refund-fraud"]), categories={"bad_format": 1},
+                format_only=1)
+    assert "cheap/lite-9b" not in {p.model.id for p in select(
+        prof=replace(PROFILE, findings=[f])).picks}
+
+
+def test_a_missed_critical_test_says_nothing_about_other_models() -> None:
+    sel = select(prof=replace(PROFILE, findings=[_tied(critical_failures=["refund-fraud"])]))
+    assert [s.model_id for s in sel.skipped] == ["cheap/lite-9b"]
+    assert not any("larger than" in r for p in sel.picks for r in p.reasons)
