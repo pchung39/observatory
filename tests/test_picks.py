@@ -134,14 +134,14 @@ def test_a_model_that_passed_your_tests_always_gets_a_place() -> None:
     sel = select(models, endpoints, prof)
     assert ids(sel).count("org30/m30") == 1 and len(sel.picks) == 8
     pick = next(p for p in sel.picks if p.model.id == "org30/m30")
-    assert pick.proven and pick.why == "Got 9 of 9 of your tests right last time"
+    assert pick.way == "yours" and pick.why == "9 of 9 right last time"
 
 
 def test_old_favourites_leave_room_for_new_models() -> None:
     models, endpoints = crowd(40)
     known = [found(f"org{i}/m{i:02d}", 9) for i in range(6)]
     sel = select(models, endpoints, replace(PROFILE, findings=known))
-    assert sum(p.proven for p in sel.picks) == 3 and len(sel.picks) == 8
+    assert [p.way for p in sel.picks].count("yours") == 3 and len(sel.picks) == 8
 
 
 def test_falling_short_of_the_current_model_rules_a_model_out() -> None:
@@ -179,11 +179,37 @@ def test_each_pick_has_a_cost_a_reason_and_its_risks() -> None:
     by = {p.model.id: p for p in select().picks}
     titan = by["big/titan-400b"]
     assert titan.monthly_savings == PROFILE.monthly_cost - titan.monthly_cost
-    assert titan.why == "Public benchmark score 40"
-    assert by["tiny/micro-3b"].why == "No public benchmark score yet"
+    assert (titan.way, titan.why, titan.score) == ("score", "Score 40", 40)
+    micro = by["tiny/micro-3b"]
+    assert (micro.way, micro.why, micro.score) == ("size", "Small, 3B", None)
     for risk in ("one host", "fp8", "not yet reviewed"):
         assert any(risk in r for r in titan.risks)
     assert not any("one host" in r for r in by["cheap/lite-9b"].risks)
+
+
+def test_a_model_picked_for_its_size_never_claims_its_score() -> None:
+    """It may have a public score, but that is not how it got its place."""
+    models, endpoints = crowd(40)
+    models = [{**x, "scores": m("a/b", 1, aa=50 - i)["scores"]} for i, x in enumerate(models)]
+    picks = select(models, endpoints).picks
+    assert [p.way for p in picks].count("score") == 4 == [p.way for p in picks].count("size")
+    lowest = min(p.score for p in picks if p.way == "score")
+    for p in picks:
+        if p.way == "size":
+            assert p.score <= lowest and "core" not in p.why and p.why.endswith("B")
+
+
+def test_a_size_nobody_published_is_not_guessed() -> None:
+    models = [{**x, "params_b": None} if x["id"] == "tiny/micro-3b" else x for x in MODELS]
+    micro = next(p for p in select(models=models).picks if p.model.id == "tiny/micro-3b")
+    assert micro.why == "Size not published"
+
+
+def test_sizes_are_rounded_for_reading() -> None:
+    sizes = {"tiny/micro-3b": 9.65, "mist/small-24b": 27.78}
+    models = [{**x, "params_b": sizes.get(x["id"], x["params_b"])} for x in MODELS]
+    why = {p.model.id: p.why for p in select(models=models).picks}
+    assert why["tiny/micro-3b"] == "Small, 9.7B" and why["mist/small-24b"] == "Medium, 28B"
 
 
 def test_picks_are_deterministic() -> None:

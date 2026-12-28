@@ -61,6 +61,10 @@ def test_the_whole_flow_runs_in_demo_mode_without_the_network(repo: Path, offlin
 
     picks = ws.candidates(repo, call)["picks"]
     assert len(picks) == 8 and all(p["why"] for p in picks)
+    ways = [p["way"] for p in picks]
+    assert ways.count("score") == ways.count("size") == 4
+    scored = [p["score"] for p in picks if p["way"] == "score"]
+    assert min(scored) > max(p["score"] or 0 for p in picks if p["way"] == "size")
     assert [p["monthly_cost"] for p in picks] == sorted(p["monthly_cost"] for p in picks)
     ws.use_models(repo, [p["deployment"] for p in picks])
 

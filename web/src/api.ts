@@ -53,8 +53,9 @@ export type Frontier = { model: string; name: string; provider: string; input_pe
 export type Pick = {
   model: string; name: string; host: string; precision: string | null; context: number | null;
   input_per_mtok: number; output_per_mtok: number; monthly_cost: number | null; monthly_savings: number | null;
-  /** Why it gets to try, in one line. `proven`: it held up on these same tests before. */
-  why: string; proven: boolean; risks: string[];
+  /** The rule that gave it its place, and the fact behind it. The rest is true of it, but didn't decide. */
+  way: "yours" | "score" | "size"; why: string; score: number | null; size_b: number | null; hosts: number;
+  risks: string[];
   deployment: Record<string, unknown>;
 };
 export type Candidates = {

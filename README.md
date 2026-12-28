@@ -81,6 +81,9 @@ You see the estimated cost before each run starts.
 Nobody can tell from a price list which model will do your job, so Observatory tries more of them on
 fewer tests. For 10 tests, that is at most 55 calls instead of 90.
 
+- **Who gets to try:** models that did well on your tests before, then half by best public score and
+  half one of each size. The scores are the Intelligence Index, benchmarked by
+  [Artificial Analysis](https://artificialanalysis.ai).
 - **The three tests** are your critical ones first, then the most different kinds of input.
 - **A model goes out** if it misses a critical test your model got right. The three with the most
   tests right go on, and the cheaper one wins a tie.

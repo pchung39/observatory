@@ -633,7 +633,8 @@ def candidates(root: Path, workload_id: str, refresh: bool = False) -> dict:
             "host": e.provider, "precision": e.precision, "context": e.context,
             "input_per_mtok": e.input_per_mtok, "output_per_mtok": e.output_per_mtok,
             "monthly_cost": pick.monthly_cost, "monthly_savings": pick.monthly_savings,
-            "why": pick.why, "proven": pick.proven, "risks": pick.risks,
+            "way": pick.way, "why": pick.why, "score": pick.score,
+            "size_b": pick.model.params_b, "hosts": pick.other_hosts + 1, "risks": pick.risks,
             "deployment": d.model_dump(mode="json", exclude_none=True)})
     return {"current": {"model": prof.incumbent_model, "cost_per_call":
                         prof.incumbent_cost_per_call, "monthly_cost": prof.monthly_cost},

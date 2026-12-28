@@ -171,26 +171,27 @@ _APACHE = "license rule for apache-2.0 not yet reviewed by a person"
 _MIT = "license rule for mit not yet reviewed by a person"
 _ONE_HOST = "one host only: no fallback if it goes down"
 
-# deployment id, name, model, host, context, in, out, why, risks; cheapest first
+# deployment id, name, model, host, context, in, out, way, why, score, size, hosts, risks;
+# cheapest first
 PICKS = [
     ("llama-3-1-8b", "Llama 3.1 8B Instruct", "meta-llama/llama-3.1-8b-instruct", "DeepInfra",
-     131_072, 0.02, 0.04, "Popular for its size, 6 hosts",
+     131_072, 0.02, 0.04, "size", "Small, 8B", None, 8, 6,
      [_FP8, "license llama3.1: products over 700M monthly active users need a separate license",
       "weights are gated"]),
     ("qwen4-35b-a3b", "Qwen4 35B A3B", "qwen/qwen4-35b-a3b", "Venice", 500_000, 0.02, 0.15,
-     "Public benchmark score 24", [_FP8, _APACHE]),
+     "score", "Score 24", 24, 35, 3, [_FP8, _APACHE]),
     ("gpt-oss-120b", "GPT-OSS 120B", "openai/gpt-oss-120b", "Nebius", 131_072, 0.04, 0.19,
-     "Popular for its size, 9 hosts", [_FP8, _APACHE]),
+     "size", "Large, 120B", 22, 120, 9, [_FP8, _APACHE]),
     ("deepseek-v4-1-flash", "DeepSeek V4.1 Flash", "deepseek/deepseek-v4.1-flash", "StepFun",
-     1_000_000, 0.07, 0.30, "Public benchmark score 40", [_FP8, _MIT]),
+     1_000_000, 0.07, 0.30, "score", "Score 40", 40, 763, 4, [_FP8, _MIT]),
     ("gemma-4-26b", "Gemma 4 26B", "google/gemma-4-26b-a4b-it", "Novita", 262_144, 0.10, 0.35,
-     "Popular for its size, 5 hosts", [_FP8, _APACHE]),
+     "size", "Medium, 26B", 17, 26, 5, [_FP8, _APACHE]),
     ("glm-5-3-flash", "GLM 5.3 Flash", "z-ai/glm-5.3-flash", "Parasail", 200_000, 0.12, 0.50,
-     "Public benchmark score 26", [_FP8, _MIT, _ONE_HOST]),
+     "score", "Score 26", 26, 321, 1, [_FP8, _MIT, _ONE_HOST]),
     ("inkling-2-small", "Inkling 2 Small", "thinkingmachines/inkling-2-small", "Cerebras",
-     262_144, 0.25, 0.95, "Public benchmark score 28", [_FP8, _APACHE, _ONE_HOST]),
+     262_144, 0.25, 0.95, "score", "Score 28", 28, 594, 1, [_FP8, _APACHE, _ONE_HOST]),
     ("kimi-k2-7", "Kimi K2.7", "moonshotai/kimi-k2.7", "Fireworks", 262_144, 0.30, 1.10,
-     "Popular for its size, 8 hosts", [_FP8]),
+     "size", "Very large, 1000B", None, 1000, 8, [_FP8]),
 ]
 
 
@@ -208,7 +209,7 @@ def candidates(obs: Path, workload_id: str) -> dict:
     cur_call, cur_month = _monthly(price.input_per_mtok, price.output_per_mtok, per_day) \
         if price else (None, None)
     picks = []
-    for did, name, model, host, ctx, i, o, why, risks in PICKS:
+    for did, name, model, host, ctx, i, o, way, why, score, size, hosts, risks in PICKS:
         _, month = _monthly(i, o, per_day)
         dep = {"id": did, "name": name, "role": "candidate", "provider": "offline",
                "model": model, "host": host, "precision": "fp8", "context": ctx,
@@ -223,7 +224,8 @@ def candidates(obs: Path, workload_id: str) -> dict:
                       "precision": "fp8", "context": ctx, "input_per_mtok": i,
                       "output_per_mtok": o, "monthly_cost": month,
                       "monthly_savings": cur_month - month if cur_month and month else None,
-                      "why": why, "proven": False, "risks": risks,
+                      "way": way, "why": why, "score": score, "size_b": size,
+                      "hosts": hosts, "risks": risks,
                       "deployment": dep})
     from observatory.web.workspace import tryout_tests  # it imports this module
     return {"tryout": tryout_tests(p, workload_id),
@@ -242,7 +244,7 @@ def candidates(obs: Path, workload_id: str) -> dict:
                     {"rule": "structured_outputs", "label": "cannot guarantee JSON",
                      "count": 5, "examples": ["DeepSeek R1 Distill", "OLMo 3", "Yi 2"]},
                     {"rule": "cost_vs_current", "label": "not cheaper than now",
-                     "count": 3, "examples": ["Kimi K2.7", "Llama 4 Behemoth"]}]}}
+                     "count": 3, "examples": ["Llama 4 Behemoth", "MiniMax M3"]}]}}
 
 
 def incumbent(current: dict) -> dict:

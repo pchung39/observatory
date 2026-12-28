@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { api, FINALISTS, q, type Candidates, type Pick, share, usd } from "../api";
 import Method from "../Method";
 import { Bar, Icon, Logo, maker, Spinner } from "../ui";
@@ -23,6 +23,13 @@ function plain(p: Pick): Note[] {
   if (p.context && p.context >= 100_000) notes.unshift({ tone: "good", label: "Handles long inputs", tip: `about ${Math.round((p.context * 0.75) / 1000).toLocaleString()}k words at once` });
   return notes;
 }
+
+/** The three ways to get a place, in the order they are given out. */
+const WAYS: { way: Pick["way"]; title: string; text: ReactNode }[] = [
+  { way: "yours", title: "Did well on your tests", text: "They kept up with your model the last time they took these tests." },
+  { way: "score", title: "Top public scores", text: <>The highest scores on the Intelligence Index, a general test of skills like reasoning and coding. Benchmarking by <a href="https://artificialanalysis.ai" target="_blank" rel="noreferrer">Artificial Analysis</a>, an independent company.</> },
+  { way: "size", title: "A mix of sizes", text: "Small to very large, so you learn how small you can go. For each size, we favor recent models that many hosts run. 8B means 8 billion parameters, the usual measure of size." },
+];
 
 const WORDS = ["None", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"];
 
@@ -74,8 +81,17 @@ export default function Models({ root, workload, onUsed }: { root: string; workl
             {data.considered && <Considered c={data.considered} chosen={chosen} tryout={tryout} onMethod={() => setMethod(true)} />}
             <Method open={method} onClose={() => setMethod(false)} considered={data.considered} />
             {data.picks.length > 0 && (
-              <section className="panel">
-                {data.picks.map((p) => <ModelRow key={p.model} p={p} now={now} on={!!on[p.model]} onToggle={(v) => setOn({ ...on, [p.model]: v })} />)}
+              <section className="panel" aria-label="How each model was chosen">
+                {WAYS.map(({ way, title, text }) => {
+                  const picks = data.picks.filter((p) => p.way === way)
+                    .sort((a, b) => way === "score" ? (b.score ?? 0) - (a.score ?? 0) : way === "size" ? (a.size_b ?? Infinity) - (b.size_b ?? Infinity) : 0);
+                  return picks.length > 0 && (
+                    <div key={way} className="fd-way">
+                      <div className="fd-head"><h2>{title}</h2><p>{text}</p></div>
+                      {picks.map((p) => <ModelRow key={p.model} p={p} now={now} on={!!on[p.model]} onToggle={(v) => setOn({ ...on, [p.model]: v })} />)}
+                    </div>
+                  );
+                })}
               </section>
             )}
             {data.shortfall.length > 0 && <p className="small muted row" style={{ gap: 8, flexWrap: "nowrap" }}><Icon name="info" size={14} />{data.shortfall.join(" ")}</p>}
@@ -131,13 +147,18 @@ function ModelRow({ p, now, on, onToggle }: { p: Pick; now: number | null; on: b
   const [more, setMore] = useState(false);
   const change = now && p.monthly_cost != null ? p.monthly_cost / now - 1 : null;
   const notes = plain(p);
-  const heads = notes.find((n) => n.tone === "warn");
+  const also = [ // what else is true of it, leaving out the fact that decided
+    p.way !== "size" && p.size_b && `${p.size_b < 10 ? +p.size_b.toFixed(1) : Math.round(p.size_b)}B`,
+    `${p.hosts} host${p.hosts === 1 ? "" : "s"}`,
+    p.way !== "score" && (p.score != null ? `score ${p.score}` : "no public score"),
+    notes.some((n) => n.label === "License has conditions") && "license has conditions",
+  ].filter(Boolean).join(" · ");
   return (
     <div className={`fd ${on ? "" : "off"}`}>
       <div className="fd-row">
         <label className="switch on-accent"><input type="checkbox" checked={on} onChange={(e) => onToggle(e.target.checked)} aria-label={`Include ${p.name}`} /><span className="track" aria-hidden="true" /></label>
         <span className="fd-name"><Logo name={maker(p.model)} size={28} /><span><b>{p.name}</b><span>by {maker(p.model)}, on {p.host}</span></span></span>
-        <span className="fd-why">{p.proven ? <b className="is-accent">{p.why}</b> : p.why}{heads && <span>{heads.label}</span>}</span>
+        <span className="fd-why"><b>{p.why}</b><span>{also}</span></span>
         <span className="fd-cost"><b className="num">{p.monthly_cost != null ? usd(p.monthly_cost) : `$${p.output_per_mtok.toFixed(2)}`}</b>
           <span>{p.monthly_cost == null ? "per M tokens out" : change != null ? <>a month, {share(change)} {change <= 0 ? "less" : "more"}</> : "a month"}</span></span>
         <button className="fd-more" onClick={() => setMore((m) => !m)} aria-expanded={more} aria-label={`Details of ${p.name}`}><Icon name="chev" size={16} /></button>

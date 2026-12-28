@@ -15,6 +15,7 @@ This only decides who gets to try. The tests decide who is good.
 import re
 from dataclasses import dataclass, field
 from datetime import timedelta
+from typing import Literal
 
 from observatory.contracts.catalog import CatalogModel
 from observatory.selection.eligibility import Candidate, Eligibility
@@ -22,7 +23,8 @@ from observatory.selection.profile import Finding, Profile
 
 FIELD = 8  # models in the tryout
 PROVEN = 3  # at most this many places for models that already held up, to leave room for new ones
-SIZES_B = (10, 40, 150, float("inf"))  # billions of parameters: small, medium, large, huge
+SIZES_B = (10, 40, 150, float("inf"))  # billions of parameters
+SIZE_NAMES = ("Small", "Medium", "Large", "Very large")
 RECENT = timedelta(days=365)
 SAME_PRICE = 1.10  # hosts within 10% of the cheapest count as the same price
 PRECISION_RANK = {"bf16": 3, "fp16": 3, "fp8": 2}
@@ -38,8 +40,9 @@ def lineage(m: CatalogModel) -> str:
 @dataclass(frozen=True)
 class Pick:
     candidate: Candidate
-    why: str  # one short line, as shown
-    proven: bool  # it held up on these tests before
+    way: Literal["yours", "score", "size"]  # the rule that gave it its place
+    why: str  # the fact behind that rule, as shown
+    score: float | None  # the public score, whether or not it decided anything
     risks: list[str]
     settings: list[str]  # how it should be run, e.g. "reasoning off"
     monthly_cost: float | None
@@ -75,6 +78,14 @@ def _host(options: list[Candidate]) -> Candidate:
 
 def _independent(m: CatalogModel) -> float | None:
     return next((s.value for s in m.scores if s.name == INDEPENDENT), None)
+
+
+def _size(m: CatalogModel) -> str:
+    """A model's size in words, e.g. "Medium, 26B"."""
+    if m.params_b is None:
+        return "Size not published"
+    name = next(n for n, top in zip(SIZE_NAMES, SIZES_B, strict=True) if m.params_b < top)
+    return f"{name}, {round(m.params_b, 1 if m.params_b < 10 else None):g}B"
 
 
 def _fell_short(f: Finding) -> str | None:
@@ -114,6 +125,7 @@ def choose(elig: Eligibility, prof: Profile) -> Selection:
 
     chosen: list[Candidate] = []
     proven: dict[str, Finding] = {}
+    scored: set[str] = set()
 
     def take(c: Candidate) -> bool:
         family = [x.model for x in chosen if lineage(x.model) == lineage(c.model)]
@@ -139,7 +151,8 @@ def choose(elig: Eligibility, prof: Profile) -> Selection:
     for c in sorted((c for c in best.values() if _independent(c.model) is not None),
                     key=lambda c: (-(_independent(c.model) or 0), c.call_cost, c.model.id)):
         if len(chosen) < by_score:
-            take(c)
+            if take(c):
+                scored.add(c.model.id)
 
     # One of each size at a time, until the places or the models run out.
     ranked = sorted(best.values(), key=hosted)
@@ -177,12 +190,14 @@ def choose(elig: Eligibility, prof: Profile) -> Selection:
         monthly = c.call_cost * prof.calls_per_day * 30 if prof.calls_per_day else None
         savings = (prof.monthly_cost - monthly
                    if monthly is not None and prof.monthly_cost is not None else None)
-        f = proven.get(m.id)
-        why = (f"Got {f.passed} of {f.cases} of your tests right last time" if f
-               else f"Public benchmark score {score:g}" if (score := _independent(m)) is not None
-               else f"Popular for its size, {others + 1} hosts" if others
-               else "No public benchmark score yet")
-        return Pick(c, why, f is not None, risks, settings, monthly, savings, others)
+        score = _independent(m)
+        if f := proven.get(m.id):
+            way, why = "yours", f"{f.passed} of {f.cases} right last time"
+        elif m.id in scored:
+            way, why = "score", f"Score {score:g}"
+        else:
+            way, why = "size", _size(m)
+        return Pick(c, way, why, score, risks, settings, monthly, savings, others)
 
     sel.picks = [make(c) for c in sorted(chosen,
                                          key=lambda c: (c.call_cost, c.model.id))]

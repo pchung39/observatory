@@ -134,7 +134,7 @@ function Tryout() {
         ))}
       </div>
       <ol className="mt-who">
-        <li><b>Who gets to try</b>Models that did well on your tests before go first. Half the other places go to the best public scores, half to one model of each size.</li>
+        <li><b>Who gets to try</b>Models that did well on your tests before go first. Half the other places go to the best public scores, half to one model of each size. The scores are the Intelligence Index, benchmarked by Artificial Analysis.</li>
         <li><b>Which three tests</b>Your critical tests first, then the most different kinds of input.</li>
         <li><b>Who goes on</b>A model that misses a critical test yours got right is out. Then it's the most tests right, and the cheaper one on a tie.</li>
       </ol>
