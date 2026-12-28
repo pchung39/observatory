@@ -38,7 +38,7 @@ from observatory.selection.deploy import OPENROUTER_BASE, OPENROUTER_KEY_ENV, de
 from observatory.selection.eligibility import eligible
 from observatory.selection.picks import choose
 from observatory.selection.profile import profile as selection_profile
-from observatory.selection.tryout import FINALISTS
+from observatory.selection.tryout import FINALISTS, TESTS, telling
 from observatory.web import demo
 
 REPOS = Path.home() / ".observatory" / "repos"
@@ -604,7 +604,7 @@ def frontier_models() -> list[dict]:
 # 4. models ------------------------------------------------------------------------------------
 
 def candidates(root: Path, workload_id: str, refresh: bool = False) -> dict:
-    """Three open-weight picks from the catalog, with why, evidence and risks."""
+    """Open-weight models from the catalog to try out, each with why it is there and its risks."""
     if demo.on():
         return demo.candidates(obs_dir(root), workload_id)
     obs = obs_dir(root)
@@ -622,29 +622,37 @@ def candidates(root: Path, workload_id: str, refresh: bool = False) -> dict:
     licenses = load_licenses()
     resolved = resolve(cat, load_patches(obs / "catalog"))
     elig = eligible(resolved, prof, p.workload(workload_id).constraints, licenses, now=now)
-    sel = choose(elig, prof, licenses=licenses)
+    sel = choose(elig, prof)
     picks = []
     for pick in sel.picks:
         e = pick.candidate.endpoint
         d = deployment_for(pick, prof, schema=None)
         picks.append({
-            "role": pick.role, "model": pick.model.id, "name": pick.model.name,
+            "model": pick.model.id, "name": pick.model.name,
             "host": e.provider, "precision": e.precision, "context": e.context,
             "input_per_mtok": e.input_per_mtok, "output_per_mtok": e.output_per_mtok,
             "monthly_cost": pick.monthly_cost, "monthly_savings": pick.monthly_savings,
-            "hypothesis": pick.hypothesis, "reasons": pick.reasons, "risks": pick.risks,
-            "evidence": [{"tier": x.tier, "label": x.label, "value": x.value}
-                         for x in pick.evidence],
+            "why": pick.why, "proven": pick.proven, "risks": pick.risks,
             "deployment": d.model_dump(mode="json", exclude_none=True)})
     return {"current": {"model": prof.incumbent_model, "cost_per_call":
                         prof.incumbent_cost_per_call, "monthly_cost": prof.monthly_cost},
             "eligible": len(elig.eligible), "excluded": elig.by_rule(), "picks": picks,
             "history": prof.history, "shortfall": sel.shortfall,
             "warnings": warnings + staleness(cat, now),
+            "tryout": tryout_tests(p, workload_id),
             "considered": considered(
                 elig.excluded, [c.model.id for c in elig.eligible],
                 [pk.model.id for pk in sel.picks],
-                {m.id: m.name for m in resolved.catalog.models})}
+                {m.id: m.name for m in resolved.catalog.models},
+                {s.model_id: s.why for s in sel.skipped})}
+
+
+def tryout_tests(p: Any, workload_id: str) -> list[dict]:
+    """The tests a tryout would use, or none when there are too few tests to need one."""
+    cases = [c for c in p.cases[workload_id].cases if c.confirmed and c.split == "dev"]
+    critical = {c.id: c.critical for c in cases}
+    return [{"id": i, "critical": critical[i]} for i in telling(cases)] \
+        if len(cases) > TESTS else []
 
 
 RULE_LABELS = {
@@ -660,11 +668,10 @@ RULE_LABELS = {
 }
 
 
-def considered(excluded: list, fit: list[str], picked: list[str],
-               names: dict[str, str]) -> dict:
-    """How the three picks were reached: every model looked at, the ones that fit, and why
-    the rest were ruled out (a model is out when none of its hosts passed; its reason is the
-    rule most of its hosts failed)."""
+def considered(excluded: list, fit: list[str], picked: list[str], names: dict[str, str],
+               tested: dict[str, str]) -> dict:
+    """How the picks were reached: every model looked at, the ones that fit, the ones your own
+    tests already ruled out, and why no host of the rest would do (the rule most of them failed)."""
     fit_set = set(fit)
     rules_by_model: dict[str, list[str]] = {}
     for x in excluded:
@@ -677,9 +684,10 @@ def considered(excluded: list, fit: list[str], picked: list[str],
     out = sorted(({"rule": r, "label": RULE_LABELS.get(r, r.replace("_", " ")),
                    "count": len(ms), "examples": sorted(ms)[:3]} for r, ms in groups.items()),
                  key=lambda g: -g["count"])
-    runners = [names.get(m, m) for m in dict.fromkeys(fit) if m not in set(picked)]
+    runners = [names.get(m, m) for m in dict.fromkeys(fit) if m not in {*picked, *tested}]
     return {"models": len(fit_set) + len(rules_by_model), "fit": len(fit_set),
-            "picked": len(picked), "out": out, "runners_up": runners[:8]}
+            "picked": len(picked), "out": out, "runners_up": runners[:8],
+            "tested": [{"name": names.get(m, m), "why": why} for m, why in tested.items()]}
 
 
 def use_models(root: Path, chosen: list[dict]) -> dict:

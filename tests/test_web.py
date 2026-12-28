@@ -271,15 +271,17 @@ def test_the_models_considered_are_summarised_with_plain_reasons() -> None:
            Exclusion("a/one", None, "t2", "price", "no price"),
            Exclusion("b/two", None, "t", "context", "too small"),
            Exclusion("c/three", None, "t", "structured_outputs", "no json")]
-    c = ws.considered(out, fit=["d/four", "e/five", "f/six", "g/seven"],
+    c = ws.considered(out, fit=["d/four", "e/five", "f/six", "g/seven", "h/eight"],
                       picked=["d/four", "e/five", "f/six"],
                       names={"a/one": "One", "b/two": "Two", "c/three": "Three",
                              "d/four": "Four", "e/five": "Five", "f/six": "Six",
-                             "g/seven": "Seven"})
-    assert (c["models"], c["fit"], c["picked"]) == (7, 4, 3)
+                             "g/seven": "Seven", "h/eight": "Eight"},
+                      tested={"h/eight": "missed the critical test one"})
+    assert (c["models"], c["fit"], c["picked"]) == (8, 5, 3)
     assert c["out"][0] == {"rule": "context", "label": "too small for your inputs",
                            "count": 2, "examples": ["One", "Two"]}
     assert c["runners_up"] == ["Seven"]
+    assert c["tested"] == [{"name": "Eight", "why": "missed the critical test one"}]
 
 
 def test_every_lab_with_its_own_api_can_be_called_directly(repo: Path) -> None:

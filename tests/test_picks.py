@@ -56,19 +56,64 @@ def select(models=MODELS, endpoints=ENDPOINTS, prof: Profile = PROFILE):
     cat = Catalog.model_validate({"version": 1, "fetched_at": AT, "models": models,
                                   "endpoints": endpoints})
     elig = eligible(resolve(cat, []), prof, Constraints(), load_licenses(), now=AT)
-    return choose(elig, prof, licenses=load_licenses())
+    return choose(elig, prof)
 
 
-def roles(sel) -> dict[str, str]:
-    return {p.role: p.model.id for p in sel.picks}
+def ids(sel) -> list[str]:
+    return [p.model.id for p in sel.picks]
 
 
-def test_three_distinct_hypotheses() -> None:
-    sel = select()
-    assert roles(sel) == {"strongest": "big/titan-400b", "cheapest": "cheap/lite-9b",
-                          "best_value": "deep/seeker-200b"}
-    assert len({lineage(p.model) for p in sel.picks}) == 3
-    assert sel.shortfall == []
+def found(mid: str, passed: int, cases: int = 9, **kw: object) -> Finding:
+    return Finding(**{"model": mid, "deployment_id": "d", "run_id": "r1", "split": "dev",
+                      "cases": cases, "passed": passed, "errors": 0, "categories": {},
+                      "current_passed": cases} | kw)
+
+
+def after(*findings: Finding):
+    return select(prof=replace(PROFILE, findings=list(findings)))
+
+
+# --- the field ----------------------------------------------------------------------------------
+
+def crowd(n: int, **kw: object) -> tuple[list[dict], list[dict]]:
+    """n unrelated large models, dearer and better scored as they go."""
+    return ([m(f"org{i}/m{i:02d}", 200 + i, aa=10 + i, **kw) for i in range(n)],
+            [e(f"org{i}/m{i:02d}", "H", 0.02 * (i + 1)) for i in range(n)])
+
+
+def test_everything_that_fits_gets_to_try_when_there_is_room_cheapest_first() -> None:
+    """A 3B model is no longer too small to be given a chance."""
+    assert ids(select()) == ["tiny/micro-3b", "cheap/lite-9b", "mist/small-24b",
+                             "big/titan-mini-30b", "deep/seeker-200b", "fan/tune-12b",
+                             "big/titan-400b"]
+
+
+def test_half_go_to_the_best_scores_and_half_to_one_of_each_size() -> None:
+    models, endpoints = crowd(20)
+    small = [m("a/one-3b", 3), m("b/two-8b", 8), m("c/three-24b", 24), m("d/four-70b", 70),
+             m("f/five-300b", 300)]
+    hosts = [e("a/one-3b", "H", 0.01), e("b/two-8b", "H", 0.05), e("b/two-8b", "I", 0.06),
+             e("c/three-24b", "H", 0.1), e("d/four-70b", "H", 0.2),
+             e("f/five-300b", "H", 0.3), e("f/five-300b", "I", 0.31)]
+    got = set(ids(select(models + small, endpoints + hosts)))
+    assert got == {"org16/m16", "org17/m17", "org18/m18", "org19/m19",  # the best scores
+                   "b/two-8b", "c/three-24b", "d/four-70b", "f/five-300b"}  # most hosts, by size
+
+
+def test_a_recent_model_beats_an_old_one_with_more_hosts() -> None:
+    models, endpoints = crowd(20, released="2026-12-01")
+    pair = [m("a/old-8b", 8, released="2024-07-01"), m("b/new-8b", 8, released="2026-08-01"),
+            m("c/three-24b", 24), m("d/four-70b", 70)]
+    hosts = [e("a/old-8b", h, 0.05) for h in "HIJ"] + [e(x["id"], "H", 0.05) for x in pair[1:]]
+    got = ids(select(models + pair, endpoints + hosts))
+    assert "b/new-8b" in got and "a/old-8b" not in got
+
+
+def test_near_twins_from_one_family_do_not_both_take_a_place() -> None:
+    models = [m("same/v1-300b", 300, aa=30), m("same/v2-300b", 300, aa=40), m("same/s-30b", 30),
+              m("same/xs-3b", 3)]
+    got = ids(select(models, [e(x["id"], "H", 0.1) for x in models]))
+    assert "same/v2-300b" in got and "same/v1-300b" not in got and len(got) == 2
 
 
 def test_lineage_follows_the_base_model_and_normalises_org_names() -> None:
@@ -79,123 +124,79 @@ def test_lineage_follows_the_base_model_and_normalises_org_names() -> None:
     assert lineage(tune) == lineage(seeker) == "deep"
 
 
-def test_cheapest_respects_the_size_floor_and_says_so() -> None:
-    sel = select()
-    cheap = next(p for p in sel.picks if p.role == "cheapest")
-    assert cheap.model.id == "cheap/lite-9b"  # micro-3b is cheaper but under the 7B floor
-    assert any("7B" in r for r in cheap.reasons)
+# --- your own results come first ----------------------------------------------------------------
+
+def test_a_model_that_passed_your_tests_always_gets_a_place() -> None:
+    """Even a tiny one with no public score, in a crowded field."""
+    models, endpoints = crowd(40)
+    prof = replace(PROFILE, findings=[found("org30/m30", 9, current_passed=8)])
+    assert "org30/m30" not in ids(select(models, endpoints))
+    sel = select(models, endpoints, prof)
+    assert ids(sel).count("org30/m30") == 1 and len(sel.picks) == 8
+    pick = next(p for p in sel.picks if p.model.id == "org30/m30")
+    assert pick.proven and pick.why == "Got 9 of 9 of your tests right last time"
 
 
-def test_a_critical_error_raises_the_floor_above_that_model() -> None:
-    found = Finding(model="mist/small-24b", deployment_id="d", run_id="r1", split="dev",
-                    cases=9, passed=6, errors=0, categories={"wrong_environment": 3})
-    sel = select(prof=replace(PROFILE, findings=[found]))
-    cheap = next(p for p in sel.picks if p.role == "cheapest")
-    assert cheap.model.params_b is not None and cheap.model.params_b > 24
-    assert any("24B" in r and "wrong_environment" in r for r in cheap.reasons)
-    assert any(s.model_id == "mist/small-24b" and "r1" in s.reason for s in sel.skipped)
+def test_old_favourites_leave_room_for_new_models() -> None:
+    models, endpoints = crowd(40)
+    known = [found(f"org{i}/m{i:02d}", 9) for i in range(6)]
+    sel = select(models, endpoints, replace(PROFILE, findings=known))
+    assert sum(p.proven for p in sel.picks) == 3 and len(sel.picks) == 8
 
 
-def test_a_format_only_failure_is_retested_with_schema_enforcement() -> None:
-    found = Finding(model="mist/small-24b", deployment_id="d", run_id="r1", split="dev",
-                    cases=9, passed=0, errors=0, categories={"bad_format": 9}, format_only=8)
-    sel = select(prof=replace(PROFILE, findings=[found]))
-    value = next(p for p in sel.picks if p.role == "best_value")
-    assert value.model.id == "mist/small-24b"
-    assert value.evidence[0].tier == "own" and "8/9" in value.evidence[0].label
-    assert "schema-enforced JSON" in value.settings
+def test_falling_short_of_the_current_model_rules_a_model_out() -> None:
+    sel = after(found("cheap/lite-9b", 6, current_passed=8))
+    assert "cheap/lite-9b" not in ids(sel)
+    assert [(s.model_id, s.why) for s in sel.skipped] == [
+        ("cheap/lite-9b", "got 6 of 9 right; your model got 8")]
 
+
+def test_a_tie_does_not_rule_a_model_out() -> None:
+    sel = after(found("cheap/lite-9b", 8, current_passed=8))
+    assert "cheap/lite-9b" in ids(sel) and sel.skipped == []
+
+
+def test_a_missed_critical_test_rules_out_that_model_and_no_other() -> None:
+    sel = after(found("mist/small-24b", 8, current_passed=8, critical_failures=["refund-fraud"]))
+    assert set(ids(select())) - set(ids(sel)) == {"mist/small-24b"}  # smaller ones keep a place
+    assert [(s.model_id, s.why) for s in sel.skipped] == [
+        ("mist/small-24b", "missed the critical test refund-fraud")]
+
+
+def test_a_host_that_did_not_answer_is_not_a_model_that_was_wrong() -> None:
+    assert "cheap/lite-9b" in ids(after(found("cheap/lite-9b", 7, errors=2)))
+
+
+# --- each pick ----------------------------------------------------------------------------------
 
 def test_host_choice_prefers_higher_precision_within_ten_percent() -> None:
-    sel = select()
-    seeker = next(p for p in sel.picks if p.model.id == "deep/seeker-200b")
+    seeker = next(p for p in select().picks if p.model.id == "deep/seeker-200b")
     assert seeker.candidate.endpoint.provider == "HostB"  # bf16 at +5%
     assert seeker.other_hosts == 1
 
 
-def test_each_pick_has_costs_evidence_and_risks() -> None:
-    sel = select()
-    titan = next(p for p in sel.picks if p.role == "strongest")
-    assert titan.monthly_cost is not None and titan.monthly_savings is not None
+def test_each_pick_has_a_cost_a_reason_and_its_risks() -> None:
+    by = {p.model.id: p for p in select().picks}
+    titan = by["big/titan-400b"]
     assert titan.monthly_savings == PROFILE.monthly_cost - titan.monthly_cost
-    assert titan.evidence[0].tier == "independent"
-    assert any("one host" in r for r in titan.risks)
-    assert any("fp8" in r for r in titan.risks)
-    assert any("not yet reviewed" in r for r in titan.risks)
-    lite = next(p for p in sel.picks if p.role == "cheapest")
-    assert not any("one host" in r for r in lite.risks)
-
-
-def test_proxy_evidence_is_labelled() -> None:
-    sel = select(models=[m("a/one-70b", 70), m("b/two-30b", 30), m("c/three-8b", 8)],
-                 endpoints=[e("a/one-70b", "H", 0.6), e("b/two-30b", "H", 0.3),
-                            e("c/three-8b", "H", 0.05)])
-    assert roles(sel)["strongest"] == "a/one-70b"
-    strong = sel.picks[0]
-    assert strong.evidence[0].tier == "proxy" and "parameters" in strong.evidence[0].label
-
-
-def test_shortfall_is_explained() -> None:
-    sel = select(models=[m("big/titan-400b", 400, aa=40), m("big/titan-mini-30b", 30, aa=30)],
-                 endpoints=[e("big/titan-400b", "H", 0.9), e("big/titan-mini-30b", "H", 0.3)])
-    assert len(sel.picks) == 1
-    assert sel.shortfall and "1 lineage" in sel.shortfall[0]
+    assert titan.why == "Public benchmark score 40"
+    assert by["tiny/micro-3b"].why == "No public benchmark score yet"
+    for risk in ("one host", "fp8", "not yet reviewed"):
+        assert any(risk in r for r in titan.risks)
+    assert not any("one host" in r for r in by["cheap/lite-9b"].risks)
 
 
 def test_picks_are_deterministic() -> None:
-    assert [p.model.id for p in select().picks] == [p.model.id for p in select().picks]
+    assert ids(select()) == ids(select())
 
 
 def test_optional_reasoning_is_turned_off() -> None:
     models = [{**x, "reasoning": "optional"} if x["id"] == "big/titan-400b" else x for x in MODELS]
-    titan = next(p for p in select(models=models).picks if p.role == "strongest")
+    titan = next(p for p in select(models=models).picks if p.model.id == "big/titan-400b")
     assert "reasoning off" in titan.settings
 
 
-def test_a_miss_that_ties_the_current_model_does_not_remove_a_model() -> None:
-    found = Finding(model="cheap/lite-9b", deployment_id="d", run_id="r2", split="dev",
-                    cases=9, passed=8, errors=0, categories={"answered_ambiguous": 1},
-                    current_passed=8)
-    sel = select(prof=replace(PROFILE, findings=[found]))
-    assert not any(s.model_id == "cheap/lite-9b" for s in sel.skipped)
-    cheap = next(p for p in sel.picks if p.role == "cheapest")
-    assert cheap.model.id == "cheap/lite-9b"
-    assert cheap.evidence[0].tier == "own"
-    assert "8/9" in cheap.evidence[0].label and "current model 8/9" in cheap.evidence[0].label
-
-
-def test_losing_to_the_current_model_removes_a_model() -> None:
-    found = Finding(model="cheap/lite-9b", deployment_id="d", run_id="r2", split="dev",
-                    cases=9, passed=6, errors=0, categories={"answered_ambiguous": 3},
-                    current_passed=8)
-    sel = select(prof=replace(PROFILE, findings=[found]))
-    skip = next(s for s in sel.skipped if s.model_id == "cheap/lite-9b")
-    assert "6/9" in skip.reason and "current model 8/9" in skip.reason
-
-
-def _tied(**kw: object) -> Finding:
-    return Finding(model="cheap/lite-9b", deployment_id="lite", run_id="r1", split="dev", cases=9,
-                   passed=8, errors=0, categories={"wrong_value": 1}, current_passed=8, **kw)
-
-
-def test_a_missed_critical_test_removes_a_model_that_ties_the_current_one() -> None:
-    before = select()
-    assert "cheap/lite-9b" in {p.model.id for p in before.picks}
-    sel = select(prof=replace(PROFILE, findings=[_tied(critical_failures=["refund-fraud"])]))
-    assert "cheap/lite-9b" not in {p.model.id for p in sel.picks}
-    [skip] = [s for s in sel.skipped if s.model_id == "cheap/lite-9b"]
-    assert "critical test" in skip.reason and "refund-fraud" in skip.reason
-
-
-def test_a_critical_test_missed_only_on_format_still_removes_the_model() -> None:
-    """The Assessment calls that a critical miss, so the suggestions must too."""
-    f = replace(_tied(critical_failures=["refund-fraud"]), categories={"bad_format": 1},
-                format_only=1)
-    assert "cheap/lite-9b" not in {p.model.id for p in select(
-        prof=replace(PROFILE, findings=[f])).picks}
-
-
-def test_a_missed_critical_test_says_nothing_about_other_models() -> None:
-    sel = select(prof=replace(PROFILE, findings=[_tied(critical_failures=["refund-fraud"])]))
-    assert [s.model_id for s in sel.skipped] == ["cheap/lite-9b"]
-    assert not any("larger than" in r for p in sel.picks for r in p.reasons)
+def test_nothing_left_to_try_is_said() -> None:
+    sel = select(models=MODELS[:1], endpoints=ENDPOINTS[:1],
+                 prof=replace(PROFILE, findings=[found("big/titan-400b", 1)]))
+    assert sel.picks == [] and "already been tested" in sel.shortfall[0]
