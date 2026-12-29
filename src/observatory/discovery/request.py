@@ -26,6 +26,7 @@ from observatory.discovery.python import (
     module_const,
     resolve_const,
     resolve_function,
+    tool_arguments,
     unparse,
 )
 
@@ -514,7 +515,8 @@ def _reading(call: ast.Call, frame: Frame, r: _Reader) -> tuple[Parsing, bool]:
             if id(scope) not in own:
                 continue
             name = dotted(n.func) or ""
-            if name in ("json.loads", "loads") and not _tool_arguments(n):
+            if name in ("json.loads", "loads") and not any(
+                    tool_arguments(a) for a in n.args):
                 as_json = True
                 arg = n.args[0] if n.args else None
                 if (isinstance(arg, ast.BinOp) and isinstance(arg.op, ast.Add)
@@ -532,12 +534,6 @@ def _grows(name: str, tree: ast.AST) -> bool:
                    and dotted(n.func.value) == name
                    and n.func.attr in ("append", "extend", "insert"))
                for n in ast.walk(tree))
-
-
-def _tool_arguments(node: ast.Call) -> bool:
-    """json.loads(call.function.arguments) reads a tool call, not the answer."""
-    return any(isinstance(n, ast.Attribute) and n.attr == "arguments"
-               for a in node.args for n in ast.walk(a))
 
 
 def _strips_fence(node: ast.AST) -> bool:

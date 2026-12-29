@@ -238,7 +238,8 @@ def bad_output_fact(f: Found, frame: Frame, after: After, cls: str | None, entry
     sdk = (f"the SDK parses the answer into {cls}; "
            if cls is not None and f.api.endswith("parse") else "")
     t = try_around(frame, f.call)
-    parse_lines = {int(c.rsplit(":", 1)[1].split("-")[0]) for c in after.cites}
+    checked = after.cites + after.validation_cites
+    parse_lines = {int(c.rsplit(":", 1)[1].split("-")[0]) for c in checked}
     parsed_inside = t is not None and any(
         stmt.lineno <= line <= (stmt.end_lineno or stmt.lineno)
         for stmt in t.body for line in parse_lines)
@@ -249,6 +250,8 @@ def bad_output_fact(f: Found, frame: Frame, after: After, cls: str | None, entry
     risks = []
     if "parsed as JSON" in after.steps:
         risks.append("raises if the answer is not JSON")
+    risks += [f"{v.removeprefix('validated with ')} raises if it does not match the schema"
+              for v in after.validation]
     keys = [step[len("reads "):] for step in after.steps if step.startswith("reads ")]
     if keys:
         risks.append(f"raises KeyError if it lacks {', '.join(keys)}")
@@ -259,9 +262,9 @@ def bad_output_fact(f: Found, frame: Frame, after: After, cls: str | None, entry
             text, where = handler_text(try_around(fr, c).handlers[0], fr.mod, s)  # type: ignore[union-attr]
             who = fr.func.name if fr.func is not None else "module level"
             return Fact(value=f"{' and '.join(risks)}; {who} catches it: {text}",
-                        status="observed", cite=after.cites + where)
+                        status="observed", cite=list(dict.fromkeys(checked + where)))
         return Fact(value=f"{' and '.join(risks)}; nothing catches it in {entry} or its callers",
-                    status="observed", cite=after.cites or [here])
+                    status="observed", cite=list(dict.fromkeys(checked)) or [here])
     if sdk:
         return Fact(value=f"{sdk}a parse error propagates to the caller", status="observed",
                     cite=[here])
