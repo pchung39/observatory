@@ -11,22 +11,19 @@
 Observatory finds the AI calls in your code, tests open models on them, and shows you the evidence.
 
 [![ci](https://github.com/pchung39/observatory/actions/workflows/ci.yml/badge.svg)](https://github.com/pchung39/observatory/actions/workflows/ci.yml)
-![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-2448f0)
-[![MIT license](https://img.shields.io/badge/license-MIT-2448f0)](LICENSE)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-0d3f33)
+[![MIT license](https://img.shields.io/badge/license-MIT-0d3f33)](LICENSE)
 
 [Quick start](#quick-start) · [How it works](#how-it-works) · [What counts as a match](#what-counts-as-a-match) · [Your data](#your-data) · [Contributing](#contributing)
 
 </div>
 
-![The assessment page: an open model that matched the current one, beside two that are not ready](docs/assets/assessment.jpg)
+![The assessment page. DeepSeek V4.1 Flash is a match: 10 of 10 tests right, 71 times cheaper, with no new mistakes](docs/assets/assessment.jpg)
 
-<p align="center"><sub>Demo mode. The answers, prices and speeds in this picture are made up.</sub></p>
-
-## Why
+<p align="center"><sub>Demo mode. The answers, prices and speeds in these pictures are made up.</sub></p>
 
 Open-weight models can cost far less than the model you use today. Public benchmarks won't tell you
 whether one can do *your* job, with your prompt, your output format and your length limit.
-
 Observatory answers that for one AI call at a time:
 
 - **Your real call.** It copies the prompt, settings and limits from your code, and reads the answer
@@ -34,6 +31,8 @@ Observatory answers that for one AI call at a time:
 - **Your tests.** Write your own, or let an AI model draft them. You approve them before anything runs.
 - **Fixed rules.** A program grades every answer. No model judges another.
 - **Nothing hidden.** Failed calls are kept and shown, and every raw request and response is saved.
+
+It runs on your computer, in your browser.
 
 ## Quick start
 
@@ -52,65 +51,96 @@ uv sync
 OBSERVATORY_DEMO=1 uv run observatory
 ```
 
-Your browser opens at `http://127.0.0.1:8765`. Open one of your own projects, or pick one of the
-examples on the first page. Next time, your recent projects are there too. Reading the code and grading are real; the tests, model lists and
-answers are made up.
+Your browser opens at `http://127.0.0.1:8765`. Open one of your own projects, or try an example. In
+the demo, reading the code and grading are real. The tests, model list and answers are made up.
 
-**Then run it for real.** It uses [OpenRouter](https://openrouter.ai) to draft tests and to reach the
-open models:
+**Then run it for real.** Observatory uses [OpenRouter](https://openrouter.ai) to draft tests and to
+reach the open models:
 
 ```sh
 export OPENROUTER_API_KEY=...
 uv run observatory
 ```
 
-You see the estimated cost before each run starts.
+If your app calls a lab such as OpenAI directly, set that key too, or send everything through
+OpenRouter.
+
+Before each run you see what it should cost and the most it could cost. If that is over your limit,
+the run doesn't start.
 
 ## How it works
 
-| Step | What happens |
-| --- | --- |
-| **1. Project** | Choose a folder or a GitHub URL. Observatory reads the code without running it and lists every AI call it finds, with the file and line. |
-| **2. Tests** | Mistral 5 Nano drafts 10 tests for the call you pick, or you start blank and write your own. Before a draft, you see exactly what will be sent. It only goes to hosts that OpenRouter lists as not collecting your data. |
-| **3. Models** | It picks up to eight cheaper open models that fit the job, big and small. You can switch any of them off. |
-| **4. Run** | A quick tryout, then a final. All of them take your three most telling tests, next to the model you use now, and the run waits. You see who made the cut and why, then approve who takes the rest. |
-| **5. Assessment** | Each open model is a match or not ready, with its cost, its speed and every answer to compare. |
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/project.jpg" alt="The Project page: a list of AI calls, the code of one of them, and how the app uses it"><br>
+      <b>1. Project</b><br>
+      Choose a folder or a GitHub link. Observatory reads the code without running it, lists the AI calls it finds, and shows how your app uses each one.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/tests.jpg" alt="The Tests page: one test, with what the app sends beside the answer a model must give"><br>
+      <b>2. Tests</b><br>
+      Mistral 5 Nano drafts 10 tests, or you write your own. Each has an input and a right answer. You read them one at a time, fix what is wrong, and approve them. You also confirm the model you use now, and see the exact request it will get.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/models.jpg" alt="The Models page: what matters most, and eight open models to try with their monthly cost"><br>
+      <b>3. Models</b><br>
+      Say what matters most: cost, speed or better answers. It picks up to eight cheaper open models that fit the job, and you can switch any of them off.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/run.jpg" alt="The Run page after the tryout: which models made the cut and which did not"><br>
+      <b>4. Run</b><br>
+      They all take your three most telling tests, next to the model you use now. Then the run waits for you to choose who takes the rest.
+    </td>
+  </tr>
+</table>
 
-### What matters most to you
+**5. Assessment** gives the verdict: which open models are a match, what each would cost, how fast it
+answers, and every answer side by side. For a match, it also gives you the code to try it.
 
-You choose one, and right answers still come first:
+<details>
+<summary><b>How "what matters most" picks the models</b></summary>
+
+<br>
+
+You choose one. Right answers still come first.
 
 | Choice | Good for | How models are compared |
 | --- | --- | --- |
 | **Lower cost** | Calls you make a lot | The price of a typical call |
-| **Faster first word** | Chat, or anything a person watches | The wait before the first word (TTFT) |
-| **Faster full answer** | Agents, JSON | That wait, plus the time to write your usual answer |
+| **Faster first word** | Chat and live screens | The wait before the first word (TTFT) |
+| **Faster full answer** | Agents and JSON | That wait, plus the time to write your usual answer |
 | **Better answers** | Hard or risky calls | The Intelligence Index, benchmarked by [Artificial Analysis](https://artificialanalysis.ai) |
 
-Published prices, speeds and scores only decide who gets to try. After that, cost and speed are what
-Observatory measures on your own tests. The speeds come from OpenRouter, which only shows them with
-a key, so press **Refresh** on the Models page after setting yours.
+Models that did well on your tests before go first. Half the other places go to what matters most to
+you, and the rest are a mix of sizes, so you learn how small you can go.
 
-### The tryout
+Published prices, speeds and scores only decide who gets to try. After that, cost and speed are what
+Observatory measures on your own tests. The speeds come from OpenRouter, which only shows them with a
+key, so press **Refresh the list** on the Models page after setting yours.
+
+</details>
+
+<details>
+<summary><b>How the tryout works</b></summary>
+
+<br>
 
 Nobody can tell from a price list which model will do your job, so Observatory tries more of them on
-fewer tests. With the three it suggests, 10 tests take 55 calls instead of 90.
+fewer tests. With eight open models and three finalists, 10 tests take 55 calls instead of 90.
 
-- **Who gets to try:** models that did well on your tests before. Half the other places go to what
-  matters most to you, and the rest are a mix of sizes.
 - **The three tests** are your critical ones first, then the most different kinds of input.
-- **Who it suggests:** a model is out if it misses a critical test your model got right. Of the
-  rest, the three with the most tests right. On a tie, what matters most to you decides.
-- **You approve the final.** The run waits after the tryout. You can read each model's answers next
-  to your model's, bring one back, leave one out, or stop. Nothing more is sent until you decide, and
-  you can close the page and come back to it.
+- **Who it suggests:** a model is out if it misses a critical test your model got right. Of the rest,
+  it suggests the three with the most tests right. On a tie, what matters most to you decides.
+- **You approve the final.** Read each model's answers next to your model's, bring one back, leave one
+  out, or stop. Nothing more is sent until you decide, and you can close the page and come back.
 - **Nothing is sent twice.** The tryout answers count towards the result.
 - **Bad luck happens.** The assessment says why each model went out, and any of them can still take
   the full test. It also says when a model was in the final because you chose it.
 
-Before the run starts, you see which companies will read your tests and the most it could cost. If
-that is over your limit, the run doesn't start. If you bring back enough models to pass the limit, you
-have to raise it yourself.
+</details>
 
 ## What counts as a match
 
@@ -123,11 +153,7 @@ An open model is a **match** when all three are true:
 Anything else is **not ready**. A match can still get something wrong that your model gets right.
 Those are listed as new mistakes, so you can read them before you switch.
 
-The assessment also shows where each model's time goes: **waiting**, **thinking** and **writing**, on
-one scale. So you can see whether a model is slow because it thinks first or because it writes
-slowly. Waiting covers the network, the host's queue and reading your prompt, which can't be told
-apart from outside. If a host hides when thinking starts, waiting and thinking are shown as one part.
-A host that sends its whole answer at once also looks like waiting.
+![The test breakdown: every model's result on every test, with the answers to one of them](docs/assets/breakdown.jpg)
 
 If your current model fails most of the tests, there is no verdict: the tests need fixing first.
 
@@ -135,31 +161,45 @@ If your current model fails most of the tests, there is no verdict: the tests ne
 > Ten tests can show a problem, but they can't rule one out. Add the cases you most fear getting
 > wrong, and start with a small share of real traffic.
 
+<details>
+<summary><b>How answer time is measured</b></summary>
+
+<br>
+
+The assessment splits each model's time into **waiting**, **thinking** and **writing**, on one scale.
+So you can see whether a model is slow because it thinks first or because it writes slowly.
+
+Waiting covers the network, the host's queue and reading your prompt, which can't be told apart from
+outside. If a host hides when thinking starts, waiting and thinking are shown as one part. A host that
+sends its whole answer at once also looks like waiting.
+
+</details>
+
 ## What it can read
 
 | | Finds the calls | Copies the prompt and settings |
 | --- | :---: | :---: |
 | **Python** | Yes | Yes |
-| **TypeScript and JavaScript** | Yes | Not yet: the drafting model reconstructs the prompt and the app says so, or you paste it in |
+| **TypeScript and JavaScript** | Yes | Not yet. The drafting model reconstructs the prompt, or you paste it in |
 
 It recognises the OpenAI, Anthropic, Google Gemini, Mistral, Cohere, Groq, Together and Ollama
-libraries, plus LiteLLM in Python and the Vercel AI SDK in TypeScript.
+libraries, plus LiteLLM in Python and the Vercel AI SDK in TypeScript. If part of a request can't be
+copied, the app tells you which part.
 
-**Listed but not testable yet:** calls whose tools can't be read from the code (built while the app
-runs, run by the host, or written in TypeScript), embeddings, and plain HTTP calls in Python. If part of a request can't be copied, the app tells you which part.
+**Listed but not testable yet:** embeddings, plain HTTP calls in Python, and calls whose tools can't be
+read from the code (built while the app runs, run by the host, or written in TypeScript).
 
-## Calls that use tools
+### Calls that use tools
 
 An agent works in steps: the model asks for a tool, your app runs it, and the model goes on from the
 result. Observatory tests **the first step**, which is the model's first reply. It copies your tools
 from the code, gives every model the same ones, and **never runs them**.
 
-A test can ask for one of three things:
-
-- **Calls a tool:** this tool, with the values you choose to check. Leave free text, such as a
-  reason, unchecked.
-- **Must not call:** a tool that would be a mistake here, such as a refund that needs approval.
-- **Answers without a tool:** a plain answer, or a question back.
+| A test can ask for | For example |
+| --- | --- |
+| **A tool call**, with the values you choose to check | Look up order 1042 |
+| **No call to a certain tool** | Don't refund before a person approves |
+| **An answer without a tool** | A plain reply, or a question back |
 
 A tool that doesn't exist, or values the tool can't take, always fail. A match on the first step says
 nothing about the later ones, so don't switch a whole agent because of it.
@@ -168,9 +208,10 @@ nothing about the later ones, so don't switch a whole agent because of it.
 
 Observatory runs on your computer, but testing models means sending them text:
 
-- **Drafting tests** sends the code around the chosen call to OpenRouter. You see the exact text
-  before it goes.
-- **Running tests** sends your prompt and the test inputs to each model's host.
+- **Drafting tests** sends the code around the chosen call to Mistral 5 Nano through OpenRouter, only
+  to hosts it lists as not collecting your data. You can read the exact text before it goes.
+- **Running tests** sends your prompt and the test inputs to each model's host. You see which
+  companies those are before you start.
 - **API keys** are read from your shell. The app shows which ones are set, never their values.
 - **Results** are saved in your project under `.observatory/`. Raw requests and responses are in
   `.observatory/runs/<run_id>/raw/`, so add `.observatory/runs/` to your `.gitignore`.
@@ -189,7 +230,9 @@ Observatory runs on your computer, but testing models means sending them text:
 
 <br>
 
-Set the lab's key, then choose the direct route in the app.
+Observatory calls the model you use now the way your app seems to, so its speed and behaviour match.
+If that is straight to the lab, set the lab's key too, or switch to OpenRouter under **Sent to** on
+the current model's page.
 
 | Lab | Variable |
 | --- | --- |

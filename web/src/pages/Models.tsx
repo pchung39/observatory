@@ -1,7 +1,9 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { api, FINALISTS, q, type Candidates, type Pick, type Priority, share, usd } from "../api";
+import { api, FINALISTS, q, type Candidates, type Kind, type Pick, type Priority, share, usd } from "../api";
+import { arrows, Band, Desk, Foot, Note, Switch } from "../Desk";
+import { Engraving, Tally } from "../Engraving";
 import Method from "../Method";
-import { Bar, Icon, Logo, maker, Spinner } from "../ui";
+import { Icon, Logo, maker, Spinner } from "../ui";
 
 type Note = { tone: "good" | "warn" | "info"; label: string; tip: string };
 
@@ -27,14 +29,14 @@ function plain(p: Pick): Note[] {
 const AA = <a href="https://artificialanalysis.ai" target="_blank" rel="noreferrer">Artificial Analysis</a>;
 
 /** What can matter most, and how the first group of models is then chosen. */
-const PRIORITIES: { id: Priority; label: string; use: string; title: string; text: ReactNode }[] = [
-  { id: "cost", label: "Lower cost", use: "Good for calls you make a lot.",
+const PRIORITIES: { id: Priority; icon: string; label: string; use: string; title: string; text: ReactNode }[] = [
+  { id: "cost", icon: "coin", label: "Lower cost", use: "For calls you make a lot",
     title: "Lowest cost", text: "The cheapest recent models of each size, so they aren't all tiny." },
-  { id: "first_word", label: "Faster first word", use: "Time to first token (TTFT). Good for chat, or anything a person watches.",
-    title: "Fastest first word", text: "The shortest wait among recent models of each size, each on its fastest host. Speeds are OpenRouter's, from when this list was loaded. Your tests measure the real ones." },
-  { id: "full_answer", label: "Faster full answer", use: "Good for agents, JSON and anything that needs the whole answer.",
+  { id: "first_word", icon: "bolt", label: "Faster first word", use: "For chat and live screens",
+    title: "Fastest first word", text: "The shortest wait for the first word (TTFT) among recent models of each size, each on its fastest host. Speeds are OpenRouter's, from when this list was loaded. Your tests measure the real ones." },
+  { id: "full_answer", icon: "clock", label: "Faster full answer", use: "For agents and JSON",
     title: "Fastest full answer", text: "The first wait plus the writing time for your usual answer, among recent models of each size, each on its fastest host. Speeds are OpenRouter's, from when this list was loaded. Your tests measure the real ones." },
-  { id: "quality", label: "Better answers", use: "Good for hard or risky calls.",
+  { id: "quality", icon: "target", label: "Better answers", use: "For hard or risky calls",
     title: "Top public scores", text: <>The highest scores on the Intelligence Index, a general test of skills like reasoning and coding. Benchmarking by {AA}, an independent company.</> },
 ];
 
@@ -47,7 +49,7 @@ const ways = (priority: Priority): { way: Pick["way"]; title: string; text: Reac
 
 const WORDS = ["None", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"];
 
-export default function Models({ root, workload, onUsed, onOpen }: { root: string; workload: string; onUsed: () => void; onOpen: (run: string) => void }) {
+export default function Models({ kind, root, workload, onUsed, onOpen }: { kind: Kind; root: string; workload: string; onUsed: () => void; onOpen: (run: string) => void }) {
   const [method, setMethod] = useState(false);
   const [data, setData] = useState<Candidates | null>(null);
   const [on, setOn] = useState<Record<string, boolean>>({});
@@ -79,112 +81,77 @@ export default function Models({ root, workload, onUsed, onOpen }: { root: strin
   const chosen = data?.picks.filter((p) => on[p.model]).length ?? 0;
   const now = data?.current.monthly_cost ?? null;
   const tryout = !!data && data.tryout.length > 0 && chosen > FINALISTS;
+  const c = data?.considered, value = want ?? data?.priority;
 
   return (
-    <>
-      <Bar crumb={<><span>Models</span><Icon name="chev" size={12} /><b>{workload}</b></>}>
-        {data && <button className="btn quiet" disabled={busy} onClick={() => load(true)}><Icon name="refresh" size={14} />Refresh</button>}
-        <button className="btn accent" disabled={busy || chosen === 0} onClick={use}>Test {chosen} model{chosen === 1 ? "" : "s"}<Icon name="arrow" /></button>
-      </Bar>
-      <div className="content">
-        <section className="intro"><div className="stack">
-          <h1>Open models to try</h1>
-          <p className="lede">{!data || !chosen ? "Small and large ones, all cheaper than your model today."
-            : tryout ? `${WORDS[chosen] ?? chosen} take a quick tryout: your ${data.tryout.length} most telling tests. Then you choose who goes on to the rest.`
+    <Desk phone="side"
+      side={<>
+        <h2 id="prio">What matters most?</h2>
+        <ul role="radiogroup" aria-labelledby="prio" onKeyDown={arrows}>
+          {PRIORITIES.map((x) => (
+            <li key={x.id}><button role="radio" aria-checked={x.id === value} tabIndex={x.id === value ? 0 : -1} onClick={() => x.id !== value && load(false, x.id)}
+              disabled={!!data?.speeds && (x.id === "first_word" || x.id === "full_answer")}>
+              <span className="art"><Icon name={x.icon} size={18} /></span><b>{x.label}</b><small className="say">{x.use}</small></button></li>
+          ))}
+        </ul>
+        <p className="side-say">Right answers still come first.{data?.speeds && ` ${data.speeds}`}</p>
+        {c && (
+          <div className="narrow">
+            <h2 className="again">How the list was narrowed</h2>
+            <dl>
+              <div><dt>Open models checked</dt><dd>{c.models}</dd></div>
+              <div><dt>Fit this job</dt><dd>{c.fit}</dd></div>
+              <div className="on"><dt>{tryout ? "Try out" : "To test"}</dt><dd>{chosen}</dd></div>
+              {tryout && <div><dt>In the final</dt><dd>{FINALISTS}</dd></div>}
+            </dl>
+            <button className="link" onClick={() => setMethod(true)}>How picking and grading work<Icon name="arrow" size={14} /></button>
+          </div>
+        )}
+      </>}
+      foot={
+        <Foot say={data ? `${chosen} open model${chosen === 1 ? "" : "s"} and yours` : "Open models"} more={chosen ? "Prices and speeds decide who gets to try. Your tests decide the rest." : data ? "Turn on at least one to go on." : undefined}>
+          {data && <button className="btn" disabled={busy} onClick={() => load(true)}>Refresh the list</button>}
+          <button className="btn go" disabled={busy || chosen === 0} onClick={use}>Test {chosen === 1 ? "1 model" : `${chosen} models`}<Icon name="arrow" size={17} /></button>
+        </Foot>}>
+      <Method open={method} onClose={() => setMethod(false)} considered={c} />
+      <Band kicker={`Open models for ${workload}`} title={!data ? "Checking today's models" : `${chosen === 1 ? "1 model" : `${chosen} models`} to try`} sub={c && `${c.fit} of ${c.models} fit this job`}
+        tally={!!c} art={c ? <Tally parts={[[c.models - c.fit, "out"], [Math.max(0, c.fit - chosen), "in"], [chosen, "now"]]} /> : <Engraving kind={kind} id={workload} wide />} />
+      {error && <Note title="That didn't work." tone="bad">{error}</Note>}
+      {earlier?.run_id && (
+        <div className="note act"><p><b>{earlier.waiting ? "Your last tryout is done." : "A run for this call is still going."}</b> {earlier.waiting && "Choose who goes on to the final, or pick models here to start again."}</p>
+          <button className="btn sm" onClick={() => onOpen(earlier.run_id!)}>{earlier.waiting ? "Choose the finalists" : "Open it"}<Icon name="arrow" size={14} /></button></div>
+      )}
+      {data?.history && <Note title="Your last results aren't used here,">because {data.history}.</Note>}
+      {busy && !data && <p className="lead looking"><Spinner />Looking up prices, speeds and hosts</p>}
+      {data && (
+        <div className={busy ? "busy" : ""} aria-busy={busy}>
+          <p className="lead">{!chosen ? "Small and large ones, all cheaper than your model today."
+            : tryout ? <>{WORDS[chosen] ?? chosen} take a quick tryout on your {data.tryout.length} most telling tests. <b>Then you choose who goes on to the rest.</b></>
               : chosen === 1 ? "It takes every test, next to your model." : `All ${WORDS[chosen].toLowerCase()} take every test, next to your model.`}</p>
-        </div></section>
-        {error && <p className="problem" role="alert">{error}</p>}
-        {earlier?.run_id && (
-          <div className="callout info earlier"><Icon name="info" size={18} />
-            <span><b>{earlier.waiting ? "Your last tryout is done." : "A run for this call is still going."}</b> {earlier.waiting ? "Choose who goes on to the final, or pick models here to start again." : ""}</span>
-            <button className="btn ghost" onClick={() => onOpen(earlier.run_id!)}>{earlier.waiting ? "Choose the finalists" : "Open it"}<Icon name="arrow" size={14} /></button></div>
-        )}
-        {busy && !data && <p className="row muted"><Spinner />Checking today's open models</p>}
-
-        {data && (
-          <>
-            {data.history && <p className="small muted row" style={{ gap: 8, flexWrap: "nowrap" }}><Icon name="info" size={14} />Your last results for this call aren't used here, because {data.history}.</p>}
-            {data.considered && <Considered c={data.considered} chosen={chosen} tryout={tryout} onMethod={() => setMethod(true)} />}
-            <Method open={method} onClose={() => setMethod(false)} considered={data.considered} />
-            <Priorities value={want ?? data.priority} speeds={data.speeds} onChange={(p) => load(false, p)} />
-            {data.picks.length > 0 && (
-              <section className="panel" aria-label="How each model was chosen">
-                {ways(data.priority).map(({ way, title, text }) => {
-                  const picks = data.picks.filter((p) => p.way === way)
-                    .sort((a, b) => way === "priority" && data.priority === "quality" ? (b.score ?? 0) - (a.score ?? 0) : way === "size" ? (a.size_b ?? Infinity) - (b.size_b ?? Infinity) : 0);
-                  return picks.length > 0 && (
-                    <div key={way} className="fd-way">
-                      <div className="fd-head"><h2>{title}</h2><p>{text}</p></div>
-                      {picks.map((p) => <ModelRow key={p.model} p={p} fast={data.priority !== "cost"} now={now} on={!!on[p.model]} onToggle={(v) => setOn({ ...on, [p.model]: v })} />)}
-                    </div>
-                  );
-                })}
-                {data.priority !== "quality" && data.picks.some((p) => p.score != null) && (
-                  <p className="fd-foot">Scores are from the Intelligence Index, a general test of skills like reasoning and coding. Benchmarking by {AA}.</p>
-                )}
+          {ways(data.priority).map(({ way, title, text }) => {
+            const picks = data.picks.filter((p) => p.way === way)
+              .sort((a, b) => way === "priority" && data.priority === "quality" ? (b.score ?? 0) - (a.score ?? 0) : way === "size" ? (a.size_b ?? Infinity) - (b.size_b ?? Infinity) : 0);
+            return picks.length > 0 && (
+              <section key={way} className="way">
+                <h2>{title}</h2><p>{text}</p>
+                <ul>{picks.map((p) => <ModelRow key={p.model} p={p} fast={data.priority !== "cost"} now={now} on={!!on[p.model]} onToggle={(v) => setOn({ ...on, [p.model]: v })} />)}</ul>
               </section>
-            )}
-            {data.shortfall.length > 0 && <p className="small muted row" style={{ gap: 8, flexWrap: "nowrap" }}><Icon name="info" size={14} />{data.shortfall.join(" ")}</p>}
-          </>
-        )}
-      </div>
-    </>
-  );
-}
-
-/** One question that decides who gets to try, and who wins a tie. */
-function Priorities({ value, speeds, onChange }: { value: Priority; speeds: string | null; onChange: (p: Priority) => void }) {
-  return (
-    <section className="prio">
-      <h2 id="prio">What matters most?</h2>
-      <div className="prio-set" role="radiogroup" aria-labelledby="prio">
-        {PRIORITIES.map((x) => (
-          <button key={x.id} role="radio" aria-checked={x.id === value} onClick={() => onChange(x.id)}
-            disabled={!!speeds && (x.id === "first_word" || x.id === "full_answer")}>{x.label}</button>
-        ))}
-      </div>
-      <p>{PRIORITIES.find((x) => x.id === value)!.use} Right answers still come first.{speeds && <> {speeds}</>}</p>
-    </section>
-  );
-}
-
-function Considered({ c, chosen, tryout, onMethod }: { c: NonNullable<Candidates["considered"]>; chosen: number; tryout: boolean; onMethod: () => void }) {
-  const [open, setOpen] = useState(false);
-  const out = c.models - c.fit;
-  return (
-    <section className="panel funnel">
-      <div className="fun-row">
-        <div className="fun-steps">
-          <span className="fun-step"><b className="num">{c.models}</b><span>open models checked</span></span>
-          <Icon name="chev" size={14} />
-          <span className="fun-step"><b className="num">{c.fit}</b><span>fit this job</span></span>
-          <Icon name="chev" size={14} />
-          <span className="fun-step on"><b className="num">{chosen}</b><span>{tryout ? "try out" : "to test"}</span></span>
-          {tryout && <><Icon name="chev" size={14} /><span className="fun-step on"><b className="num">{FINALISTS}</b><span>in the final</span></span></>}
-        </div>
-        <span className="row" style={{ gap: 4 }}>
-          <button className="btn quiet" onClick={() => setOpen((o) => !o)} aria-expanded={open}>{open ? "Hide" : "Which ones"}</button>
-          <button className="btn ghost" onClick={onMethod}><Icon name="info" size={14} />How this works</button>
-        </span>
-      </div>
-      <div className="fun-bar" aria-hidden="true">
-        <span className="out" style={{ flex: out }} /><span className="fit" style={{ flex: Math.max(c.fit - chosen, 0) }} /><span className="pick" style={{ flex: Math.max(chosen, 1) }} />
-      </div>
-      {c.out.length + c.tested.length > 0 && (
-        <div className="fun-out small">
-          <span className="muted">Ruled out:</span>
-          {c.tested.length > 0 && <span className="badge accent" title={c.tested.map((t) => t.name).join(", ")}><b className="num">{c.tested.length}</b>by your own tests</span>}
-          {c.out.map((g) => <span key={g.rule} className="badge outline" title={g.examples.join(", ")}><b className="num">{g.count}</b>{g.label}</span>)}
+            );
+          })}
+          {data.priority !== "quality" && data.picks.some((p) => p.score != null) && <p className="fine">Scores are from the Intelligence Index, a general test of skills like reasoning and coding. Benchmarking by {AA}.</p>}
+          {data.shortfall.length > 0 && <p className="fine">{data.shortfall.join(" ")}</p>}
+          {c && c.out.length + c.tested.length > 0 && (
+            <details className="more"><summary><Icon name="chev" size={12} />Why the others are out</summary>
+              <dl>
+                {c.tested.map((t) => <div key={t.name}><dt>Your own tests</dt><dd>{t.name} {t.why}</dd></div>)}
+                {c.out.map((g) => <div key={g.rule}><dt>{g.label[0].toUpperCase() + g.label.slice(1)}<code>{g.count}</code></dt><dd>{g.examples.join(", ")}{g.count > g.examples.length && ` and ${g.count - g.examples.length} more`}</dd></div>)}
+                {c.runners_up.length > 0 && <div><dt>Also fit, not picked</dt><dd>{c.runners_up.join(", ")}</dd></div>}
+              </dl>
+            </details>
+          )}
         </div>
       )}
-      {open && (
-        <div className="fun-more fade small">
-          {c.tested.map((t) => <div key={t.name}><span className="muted">Ruled out by your tests:</span> {t.name} {t.why}</div>)}
-          {c.out.map((g) => <div key={g.rule}><span className="muted">{g.label[0].toUpperCase() + g.label.slice(1)}:</span> {g.examples.join(", ")}{g.count > g.examples.length ? ` and ${g.count - g.examples.length} more` : ""}</div>)}
-          {c.runners_up.length > 0 && <div><span className="muted">Also fit, not picked:</span> {c.runners_up.join(", ")}</div>}
-        </div>
-      )}
-    </section>
+    </Desk>
   );
 }
 
@@ -201,35 +168,25 @@ function ModelRow({ p, fast, now, on, onToggle }: { p: Pick; fast: boolean; now:
     notes.some((n) => n.label === "License has conditions") && "license has conditions",
   ].filter(Boolean).join(" · ");
   return (
-    <div className={`fd ${on ? "" : "off"}`}>
-      <div className="fd-row">
-        <label className="switch on-accent"><input type="checkbox" checked={on} onChange={(e) => onToggle(e.target.checked)} aria-label={`Include ${p.name}`} /><span className="track" aria-hidden="true" /></label>
-        <span className="fd-name"><Logo name={maker(p.model)} size={28} /><span><b>{p.name}</b><span>by {maker(p.model)}, on {p.host}</span></span></span>
-        <span className="fd-why"><b>{p.why}</b><span>{also}</span></span>
-        <span className="fd-cost"><b className="num">{p.monthly_cost != null ? usd(p.monthly_cost) : `$${p.output_per_mtok.toFixed(2)}`}</b>
-          <span>{p.monthly_cost == null ? "per M tokens out" : change != null ? <>a month, {share(change)} {change <= 0 ? "less" : "more"}</> : "a month"}</span></span>
-        <button className="fd-more" onClick={() => setMore((m) => !m)} aria-expanded={more} aria-label={`Details of ${p.name}`}><Icon name="chev" size={16} /></button>
+    <li className={on ? "" : "off"}>
+      <div className="model">
+        <Switch on={on} onChange={onToggle} label={`Include ${p.name}`} />
+        <Logo name={maker(p.model)} size={32} />
+        <p><b>{p.name}</b><small>{maker(p.model)}, on {p.host}</small></p>
+        <p className="why"><b>{p.why}</b><small>{also}</small></p>
+        <p className="cost"><b>{p.monthly_cost != null ? usd(p.monthly_cost) : `$${p.output_per_mtok.toFixed(2)}`}</b>
+          <small>{p.monthly_cost == null ? "per M tokens out" : change != null ? <>a month, <em className={change <= 0 ? "good" : "bad"}>{share(change)} {change <= 0 ? "less" : "more"}</em></> : "a month"}</small></p>
+        <button className="turn" onClick={() => setMore((m) => !m)} aria-expanded={more} aria-label={`Details of ${p.name}`}><Icon name="chev" size={15} /></button>
       </div>
       {more && (
-        <div className="fd-body fade">
-          {notes.length > 0 && (
-            <ul className="notes" aria-label="Good to know">
-              {notes.map((n) => (
-                <li key={n.label} className={n.tone}>
-                  <Icon name={n.tone === "good" ? "check" : n.tone === "warn" ? "warn" : "info"} size={14} />
-                  <span><b>{n.label}</b><span className="muted"> · {n.tip}</span></span>
-                </li>
-              ))}
-            </ul>
-          )}
-          <dl className="dl">
-            <dt>Model id</dt><dd className="mono">{p.model}</dd>
-            <dt>Per M tokens</dt><dd className="mono">${p.input_per_mtok.toFixed(2)} in · ${p.output_per_mtok.toFixed(2)} out</dd>
-            {p.context ? <><dt>Context</dt><dd className="mono">{p.context.toLocaleString()} tokens</dd></> : null}
-            {p.precision && <><dt>Precision</dt><dd className="mono">{p.precision}</dd></>}
-          </dl>
-        </div>
+        <dl className="spec">
+          {notes.map((n) => <div key={n.label} className={n.tone}><dt>{n.label}</dt><dd>{n.tip}</dd></div>)}
+          <div><dt>Model id</dt><dd><code>{p.model}</code></dd></div>
+          <div><dt>Per M tokens</dt><dd>${p.input_per_mtok.toFixed(2)} in, ${p.output_per_mtok.toFixed(2)} out</dd></div>
+          {p.context ? <div><dt>Context</dt><dd>{p.context.toLocaleString()} tokens</dd></div> : null}
+          {p.precision && <div><dt>Precision</dt><dd>{p.precision}</dd></div>}
+        </dl>
       )}
-    </div>
+    </li>
   );
 }

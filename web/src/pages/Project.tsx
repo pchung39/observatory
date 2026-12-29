@@ -1,145 +1,92 @@
 import { useState } from "react";
 import { type Call, type Fact, type Scan } from "../api";
-import { Bar, Icon, Logo, Sure } from "../ui";
+import { arrows, Band, Desk, Foot, Note } from "../Desk";
+import { Engraving } from "../Engraving";
+import { Excerpt } from "../Excerpt";
+import { Icon } from "../ui";
 
-type Props = { scan: Scan; onClose: () => void; onChoose: (c: Call) => void; onSaved: (workload: string) => void };
+type Props = { scan: Scan; chosen: string | null; onChoose: (c: Call) => void; onSaved: (workload: string) => void };
+
+const RETURNS = { data: "Returns data", text: "Writes text", tools: "Uses tools" };
+const LINES = 9; // how much code shows before "Show more code"
 
 /** The model a call names, or that it is chosen in code while the app runs. */
-const modelName = (f: Fact) => (/^[\w./:-]+$/.test(f.value) && !/^(unknown|None)$/.test(f.value) ? f.value : "model chosen at runtime");
+const modelName = (f: Fact) => (/^[\w./:-]+$/.test(f.value) && !/^(unknown|None)$/.test(f.value) ? f.value : "chosen while it runs");
+const sentence = (s: string) => (/^[a-z]+[ :;,]/.test(s) ? s[0].toUpperCase() + s.slice(1) : s);
+/** A fact as the scan says it, without the places it cites: those are shown apart. */
+const said = (f: Fact) => sentence(f.cite.reduce((v, c) => v.replace(` (${c})`, ""), f.status === "unknown" && f.note && /^(None|unknown)$/.test(f.value) ? f.note : f.value));
+const Cite = ({ at }: { at?: string | null }) => (at ? <code title={at}>{at.split("/").pop()}</code> : null);
 
-export default function Project({ scan, onClose, onChoose, onSaved }: Props) {
-  const [sel, setSel] = useState(0);
+/** Every AI call in the project, and what your app does around the one you pick. */
+export default function Project({ scan, chosen, onChoose, onSaved }: Props) {
+  const [sel, setSel] = useState(() => Math.max(0, scan.calls.findIndex((c) => c.id === chosen)));
+  const [open, setOpen] = useState(false); // on a phone the list and the call take turns
 
   const call = scan.calls[sel];
-  const name = scan.root.split("/").filter(Boolean).pop() ?? scan.root;
-  const tools = scan.calls.filter((c) => c.unsupported).length;
-  const ready = scan.calls.length - tools;
-  const saved = scan.project?.workloads?.map((w) => w.id) ?? [];
+  const saved = new Set(scan.project?.workloads?.map((w) => w.id));
+  const pick = (i: number) => { setSel(i); setOpen(true); window.scrollTo(0, 0); };
 
   return (
-    <>
-      <Bar crumb={<><span>Project</span><Icon name="chev" size={12} />{call ? <b>{call.id}</b> : <b>{name}</b>}</>}>
-        {call && !call.unsupported && saved.includes(call.id) && <button className="btn ghost" onClick={() => onSaved(call.id)}>Use saved tests</button>}
-        {call && <button className="btn accent" disabled={!!call.unsupported} title={call.unsupported ? "Not supported yet" : undefined} onClick={() => onChoose(call)}><Icon name="spark" />Write tests</button>}
-      </Bar>
-      <div className="content">
-        <section className="intro">
-          <div className="stack"><h1>{scan.calls.length === 0 ? "No AI calls found" : `${scan.calls.length} AI call${scan.calls.length === 1 ? "" : "s"} in ${name}`}</h1>
-            {scan.calls.length > 0 && <p className="lede">{ready} can be tested now.{tools > 0 && ` ${tools} can't be yet, because ${tools === 1 ? "its" : "their"} tools couldn't be read.`}
-              {scan.possible.length > 0 && ` ${scan.possible.length} more ${scan.possible.length === 1 ? "is" : "are"} listed below with the reason ${scan.possible.length === 1 ? "it" : "they"} can't be tested.`}</p>}
-            <span className="mono faint">{scan.root} · {scan.files_read} files read, none run</span></div>
-          <button className="btn ghost" onClick={onClose}>Change project</button>
-        </section>
-
-        {scan.calls.length === 0 ? (
-          <section className="panel"><div className="pb stack">
-            <p className="muted">Observatory recognises the OpenAI, Anthropic, Mistral and OpenRouter SDKs, and clients passed through wrappers, in Python
-              and TypeScript. Plain HTTP calls in Python are listed but cannot be tested yet.</p></div></section>
-        ) : (
-          <div className="grid2">
-            <section className="panel sticky">
-              <div className="ph"><h2>Choose a call to test</h2></div>
-              <div className="list" role="radiogroup" aria-label="AI calls">
-                {scan.calls.map((c, i) => {
-                  const w = c.workload.call;
-                  return (
-                    <button key={c.id} className={`li ${i === sel ? "on" : ""}`} role="radio" aria-checked={i === sel} onClick={() => setSel(i)}>
-                      <span className="row between" style={{ flexWrap: "nowrap" }}><span className="t">{c.id}</span>
-                        {c.unsupported ? <span className="small muted" style={{ whiteSpace: "nowrap" }}>Can't be tested</span> : saved.includes(c.id) ? <span className="small has-tests"><Icon name="check" size={13} />Tests saved</span> : c.request.tools ? <span className="small muted" style={{ whiteSpace: "nowrap" }}>Uses tools</span> : null}</span>
-                      <span className="li-model"><Logo name={modelName(w.model) === w.model.value ? w.model.value : w.provider.value} size={16} /><span>{modelName(w.model)}</span></span>
-                      <span className="mono faint">{c.snippet.path}:{c.snippet.focus}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              {scan.possible.length > 0 && (
-                <div className="pf" style={{ display: "block" }}>
-                  <h2>Can't be tested yet</h2>
-                  <ul className="plain small" style={{ marginTop: 6 }}>{scan.possible.map((p) => <li key={`${p.path}:${p.line}`}><span className="mono">{p.path}:{p.line}</span> · {p.why}</li>)}</ul>
-                </div>
-              )}
-            </section>
-            {call && <Detail call={call} />}
-          </div>
-        )}
-      </div>
-    </>
+    <Desk phone={call ? "turns" : "side"} open={open} at={sel} back="All calls" onBack={() => setOpen(false)}
+      side={<>
+        <h2>AI calls<span>{scan.calls.length}</span></h2>
+        <div className="side-scroll">
+          <ul role="radiogroup" aria-label="Choose a call to test" onKeyDown={arrows}>
+            {scan.calls.map((c, i) => (
+              <li key={c.id}><button role="radio" aria-checked={i === sel} tabIndex={i === sel ? 0 : -1} onClick={() => pick(i)}>
+                <span className="art" title={RETURNS[c.kind]}><Engraving kind={c.kind} id={c.id} /></span>
+                <b title={c.id}>{c.id}</b>
+                {c.unsupported ? <i>Can't be tested</i> : saved.has(c.id) ? <i className="ok">Tests saved</i> : c.kind === "tools" ? <i>Tools</i> : null}
+                <small>{modelName(c.workload.call.model)}</small>
+              </button></li>))}
+          </ul>
+          {scan.possible.length > 0 && <details className="side-not" open={!call}>
+            <summary><Icon name="chev" size={12} />{scan.possible.length}{call && " more"} can't be tested yet</summary>
+            <ul>{scan.possible.map((p) => <li key={`${p.path}:${p.line}`}><code>{p.path}:{p.line}</code>{sentence(p.why).replace(/`/g, "")}</li>)}</ul>
+          </details>}
+        </div>
+      </>}
+      foot={
+        <Foot say={call ? `${call.id}${call.unsupported ? " can't be tested yet" : saved.has(call.id) ? " has saved tests" : " has no tests yet"}` : "Nothing to test"}
+          more={`${scan.files_read} ${scan.files_read === 1 ? "file" : "files"} read. Nothing was run or sent.`}>
+          {call && (saved.has(call.id) && !call.unsupported
+            ? <><button className="btn" onClick={() => onChoose(call)}>Write new tests</button><button className="btn go" onClick={() => onSaved(call.id)}>Use saved tests<Icon name="arrow" size={17} /></button></>
+            : <button className="btn go" disabled={!!call.unsupported} onClick={() => onChoose(call)}>Write tests<Icon name="arrow" size={17} /></button>)}
+        </Foot>}>
+      {call ? <Detail key={call.id} call={call} /> : <div className="empty">
+        <h1>No AI calls to test here</h1>
+        <p>Observatory finds calls made with the OpenAI, Anthropic, Mistral and OpenRouter SDKs, in Python and TypeScript, also through your own wrappers. Plain HTTP calls in Python are listed, but can't be tested yet.</p></div>}
+    </Desk>
   );
 }
 
-const clip = (s: string, n = 140) => (s.length > n ? `${s.slice(0, n)}…` : s);
-
 function Detail({ call }: { call: Call }) {
-  const [tab, setTab] = useState<"flow" | "code">("flow");
-  const w = call.workload, h = call.harness, tools = call.request.tools ?? [];
-  const parse: Fact = h?.on_bad_output && h.on_bad_output.status !== "unknown" ? h.on_bad_output : w.call.validation;
-  const flow: [string, Fact][] = [
-    ["Input", h?.upstream ?? w.call.inputs], ["Prompt", w.call.prompt], ["Model", w.call.model],
-    ["Answer check", parse], ["Used by", w.call.downstream],
-  ];
-  const facts: [string, Fact | undefined][] = [
-    ["Answer format", h?.schema ?? w.call.response_format], ["Retries", h?.retries ?? w.call.retries], ["Fallback", h?.fallback],
-    ["Empty answers", h?.null_handling], ["Side effects", h?.side_effects ?? w.call.side_effects],
-  ];
-  const show = (k: string, f: Fact) => k === "Model" && modelName(f) === f.value && f.status === "unknown" ? `${f.value}, unless changed at runtime` : (f.status === "unknown" && f.note && /^(None|unknown)$/.test(f.value) ? f.note : clip(f.value));
+  const [all, setAll] = useState(false);
+  const w = call.workload.call, h = call.harness, tools = call.request.tools?.length ?? 0, { path, start, focus, lines } = call.snippet;
+  const from = Math.max(start, Math.min(focus - 2, start + lines.length - LINES));
+  const more = ([["Answer format", h?.schema ?? w.response_format], ["Retries", h?.retries ?? w.retries], ["Fallback", h?.fallback], ["Empty answers", h?.null_handling],
+    ["Side effects", h?.side_effects ?? w.side_effects], ["Model setting", w.model.note ? { ...w.model, value: w.model.note } : undefined]] as [string, Fact | undefined][])
+    .filter((x): x is [string, Fact] => !!x[1]);
 
   return (
-    <section className="panel fade" key={call.id}>
-      <div className="ph">
-        <div className="stack"><h2>How {call.id} works</h2><p>From input to use, read from your code.</p></div>
-        <div className="seg" role="group" aria-label="View">
-          <button aria-pressed={tab === "flow"} onClick={() => setTab("flow")}>Flow</button>
-          <button aria-pressed={tab === "code"} onClick={() => setTab("code")}>Code</button>
-        </div>
-      </div>
-      {tab === "flow" ? (
-        <div className="pb stack" style={{ gap: 20 }}>
-          {call.unsupported && <div className="callout warn"><Icon name="warn" />
-            <span><b>Not supported yet.</b> Observatory can't test this call fairly: {call.unsupported}.</span></div>}
-          {tools.length > 0 && <div className="callout info"><Icon name="info" />
-            <span><b>Tests check the first step.</b> This call can use {tools.length === 1 ? "a tool" : `${tools.length} tools`}: {tools.map((t, i) => <span key={t.function.name}>{i > 0 && ", "}<span className="mono">{t.function.name}</span></span>)}. Observatory checks what the model asks for in its first reply. It never runs your tools.</span></div>}
-          <div className="flow" role="list" aria-label="How the call flows through the app">
-            {flow.map(([k, f]) => (
-              <div key={k} role="listitem" className={`node ${f.status}`}>
-                <span className="pin"><Sure status={f.status} /></span>
-                <span className="k">{k}</span>
-                <div className="body">
-                  <span className="v">{show(k, f)}</span>
-                  {f.note && f.status === "inferred" && <span className="small muted">{clip(f.note, 160)}</span>}
-                  {f.cite[0] && <span className="mono faint" style={{ fontSize: 11.5 }}>{f.cite.join(", ")}</span>}
-                </div>
-              </div>
-            ))}
-          </div>
-          <div className="row small muted" style={{ gap: 16 }}>
-            <span className="row" style={{ gap: 6 }}><Sure status="observed" />Seen in code</span>
-            <span className="row" style={{ gap: 6 }}><Sure status="inferred" />Inferred</span>
-            <span className="row" style={{ gap: 6 }}><Sure status="unknown" />Unknown</span>
-          </div>
-          <dl className="dl" style={{ borderTop: "1px solid var(--line-2)" }}>
-            {facts.filter(([, f]) => f).map(([k, f]) => (
-              <div key={k} style={{ display: "contents" }}>
-                <dt>{k}</dt>
-                <dd className="row" style={{ gap: 8, flexWrap: "nowrap", alignItems: "baseline" }}><Sure status={f!.status} />
-                  <span>{f!.value}{f!.cite[0] && <span className="mono faint"> · {f!.cite[0]}</span>}</span></dd>
-              </div>
-            ))}
-          </dl>
-          {h && h.unknowns.length > 0 && (
-            <div className="callout plain"><Icon name="info" />
-              <div><b>What the code doesn't show</b><ul className="plain" style={{ marginTop: 4 }}>{h.unknowns.map((u) => <li key={u}>{u}</li>)}</ul></div></div>
-          )}
-        </div>
-      ) : (
-        <div className="pb">
-          <div className="code" aria-label={`${call.snippet.path} around line ${call.snippet.focus}`}>
-            {call.snippet.lines.map((l, i) => {
-              const n = call.snippet.start + i;
-              return <div key={n} className={n === call.snippet.focus ? "focus" : ""}><span className="n">{n}</span>{l}</div>;
-            })}
-          </div>
-        </div>
-      )}
-    </section>
+    <>
+      <Band kicker={RETURNS[call.kind]} title={call.id} sub={`${path}:${focus}`} art={<Engraving kind={call.kind} id={call.id} wide />} />
+      {call.unsupported && <Note title="This call can't be tested fairly yet.">{sentence(call.unsupported)}.</Note>}
+      {tools > 0 && <Note title="Tests check the first step.">This call can use {tools === 1 ? "a tool" : `${tools} tools`}. Observatory checks {tools === 1 ? "whether the model asks for it first. It never runs it" : "which one the model asks for first. It never runs them"}.</Note>}
+      <Excerpt path={path} lines={lines} start={start} focus={focus} from={all ? start : from} count={all ? lines.length : LINES} />
+      {lines.length > LINES && <button className={`lines ${all ? "less" : ""}`} aria-expanded={all} onClick={() => setAll(!all)}><Icon name="chev" size={12} />{all ? "Show less" : "Show more code"}</button>}
+      <section className="flow">
+        <h2>How your app uses it</h2>
+        <ol>{call.steps.map((s) => (
+          <li key={s.label} className={s.state} title={s.full ? sentence(s.full) : undefined}><b>{s.label}</b><p>{s.lead}<span>{s.rest}</span></p><Cite at={s.cite} /></li>))}</ol>
+      </section>
+      <details className="more">
+        <summary><Icon name="chev" size={12} />More from the code</summary>
+        <dl>
+          {more.map(([k, f]) => <div key={k}><dt>{k}<Cite at={f.cite[0]} /></dt><dd>{said(f)}{f.status === "inferred" && <em> (likely)</em>}</dd></div>)}
+          {h && h.unknowns.length > 0 && <div className="gaps"><dt>What the code doesn't show</dt>{h.unknowns.map((u) => <dd key={u}>{sentence(u)}.</dd>)}</div>}
+        </dl>
+      </details>
+    </>
   );
 }

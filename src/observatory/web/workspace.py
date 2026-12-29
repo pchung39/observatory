@@ -44,7 +44,7 @@ from observatory.selection.eligibility import eligible
 from observatory.selection.picks import choose
 from observatory.selection.profile import profile as selection_profile
 from observatory.selection.tryout import FINALISTS, TESTS, telling
-from observatory.web import demo
+from observatory.web import demo, story
 
 HOME = Path.home() / ".observatory"  # what Observatory keeps outside your projects
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples"
@@ -214,8 +214,11 @@ def scan(root: Path) -> dict:
         agent = _agent_loop(root, w)
         tools = bool(agent) or near["tools"]
         blocked = _tools_blocked(w.call.path, near["request"]) if tools else None
+        site = w.call.model_dump()
+        returns = story.kind(site, near["harness"], near["request"], tools)
         calls.append({"id": cid, "workload": w.model_dump(), "harness": near["harness"],
-                      "agent": agent, "unsupported": blocked,
+                      "agent": agent, "unsupported": blocked, "kind": returns,
+                      "steps": story.steps(site, near["harness"], near["request"], returns),
                       "request": near["request"], "snippet": _snippet(root, *near["site"])})
     return {"root": str(root), "files_read": len(inv.files_read), "calls": calls,
             "other_calls": [c.model_dump() for c in inv.other_calls],
@@ -780,6 +783,7 @@ def estimate(root: Path, workload_id: str, budget_usd: float | None) -> dict:
                       max_output_tokens=_cap(p, workload_id))
     return {"plan": json.loads(plan.model_dump_json()), "requests": plan.requests,
             "typical_usd": plan.typical_usd, "ceiling_usd": plan.ceiling_usd,
+            "names": {d.id: d.display_name for d in p.deployments},
             "destinations": sorted({d.destination for d in plan.deployments}),
             # behind a router, the companies that really read the tests
             "hosts": sorted({d.host for d in p.deployments if d.host and d.provider != "offline"})}

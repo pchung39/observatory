@@ -34,7 +34,11 @@ export type AppRequest = {
   copied: boolean; fill_system: boolean; prefill: string | null; settings: Record<string, unknown>; max_tokens: number | null;
   parsing: { code_fence: boolean; prepend: string }; files: string[]; not_copied: string[];
 };
-export type Call = { id: string; agent: string | null; unsupported: string | null; request: AppRequest; workload: Workload; harness: Harness | null; snippet: { path: string; start: number; focus: number; lines: string[] } };
+/** What a call gives back: data the app reads, text, or tool calls. */
+export type Kind = "data" | "text" | "tools";
+/** One line of what happens around a call. `lead` is the part to read first, `rest` follows it as it is. */
+export type CallStep = { label: string; lead: string; rest: string; state: "seen" | "model" | "unsure"; full: string | null; cite: string | null };
+export type Call = { id: string; agent: string | null; unsupported: string | null; kind: Kind; steps: CallStep[]; request: AppRequest; workload: Workload; harness: Harness | null; snippet: { path: string; start: number; focus: number; lines: string[] } };
 export type Scan = {
   root: string; files_read: number; calls: Call[]; other_calls: CallSite[]; possible: { path: string; line: number; why: string }[];
   notes: string[]; project: { workloads?: { id: string }[]; cases?: Record<string, unknown[]>; error?: string } | null;
@@ -47,7 +51,8 @@ export type Recent = {
 };
 export type Start = { recent: Recent[]; examples: { name: string; about: string; source: string }[] };
 
-export type DraftCase = { id: string; tags: string[]; why?: string; input: Record<string, string>; expect: Record<string, unknown>; critical: boolean; calls?: ExpectedCalls | null };
+export type DraftCase = { id: string; tags: string[]; why?: string; input: Record<string, string>; expect: Record<string, unknown>; critical: boolean; calls?: ExpectedCalls | null;
+  /** The user has read it and agrees. Kept on this page only, never sent. */ ok?: boolean };
 export type Draft = {
   summary: string; system: string; user: string; inputs: string[]; json_output: boolean; critical: string[]; cases: DraftCase[];
   request: AppRequest;
@@ -78,7 +83,7 @@ export type Candidates = {
 };
 
 export const FINALISTS = 3; // the same number the run uses: selection/tryout.py
-export type Estimate = { requests: number; typical_usd: number; ceiling_usd: number; destinations: string[]; hosts: string[] };
+export type Estimate = { requests: number; typical_usd: number; ceiling_usd: number; destinations: string[]; hosts: string[]; names: Record<string, string> };
 export type RunStatus = { run_id: string; tryout: string[]; finalists: string[] | null; out: Record<string, string>; planned: number | null; finished: number; done: boolean; error: string | null;
   /** The tryout is over and the user has to say who goes on. `seconds` is time spent on calls, not on waiting. */
   waiting: boolean; lineup: Lineup | null; seconds: number; models: string[]; tests: string[];

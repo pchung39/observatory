@@ -9,6 +9,7 @@ callers pass. Whatever cannot be read statically is reported as unknown, never g
 
 import ast
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -546,6 +547,68 @@ class After:
     returned: bool = False
 
 
+def settled(test: ast.expr, frame: Frame) -> bool | None:
+    """Whether an if is known to be true or false for this call, such as `json_mode`."""
+    if isinstance(test, ast.Constant):
+        return bool(test.value)
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        inner = settled(test.operand, frame)
+        return None if inner is None else not inner
+    if not isinstance(test, ast.Name) or frame.local(test.id) is not None:
+        return None
+    if test.id in frame.bindings:
+        return settled(*frame.bindings[test.id])
+    default = frame.default(test.id) if frame.caller is not None else None
+    return settled(default, frame) if default is not None else None
+
+
+def unreached(scope: ast.AST, frame: Frame) -> set[int]:
+    """The nodes on the side of an if that this call never takes."""
+    out: set[int] = set()
+    for n in ast.walk(scope):
+        if isinstance(n, (ast.If, ast.IfExp)):
+            taken = settled(n.test, frame)
+            if taken is None:
+                continue
+            dead = n.orelse if taken else n.body
+            for x in dead if isinstance(dead, list) else [dead]:
+                out |= {id(y) for y in ast.walk(x)}
+    return out
+
+
+def own_nodes(stmt: ast.stmt, skip: set[int]) -> Iterator[ast.AST]:
+    """The statement and its expressions, without the statements nested in it."""
+    todo: list[ast.AST] = [stmt]
+    while todo:
+        n = todo.pop(0)
+        yield n
+        todo += [c for c in ast.iter_child_nodes(n)
+                 if not isinstance(c, ast.stmt) and id(c) not in skip]
+
+
+def tool_arguments(node: ast.AST) -> bool:
+    """`call.function.arguments` is what the model asks a tool for, not the answer."""
+    return any(isinstance(n, ast.Attribute) and n.attr == "arguments" for n in ast.walk(node))
+
+
+def _names(node: ast.AST) -> set[str]:
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+
+
+def _takes(n: ast.stmt) -> list[tuple[ast.AST, ast.AST]]:
+    """(target, value) for each name a statement fills: assignments, loops and with blocks."""
+    if isinstance(n, ast.Assign):
+        return [(t, n.value) for t in n.targets]
+    if isinstance(n, (ast.For, ast.AsyncFor)):
+        return [(n.target, n.iter)]
+    if isinstance(n, (ast.With, ast.AsyncWith)):
+        return [(i.optional_vars, i.context_expr) for i in n.items if i.optional_vars]
+    if isinstance(n, ast.Expr) and isinstance(n.value, ast.Call) and isinstance(
+            n.value.func, ast.Attribute) and n.value.func.attr in ("append", "extend"):
+        return [(n.value.func.value, a) for a in n.value.args]
+    return []
+
+
 def follow(call: ast.Call, frame: Frame, out: After) -> None:
     """What the function does with the call's result, up to returning it."""
     func = frame.func
@@ -557,31 +620,42 @@ def follow(call: ast.Call, frame: Frame, out: After) -> None:
     for node in ast.walk(scope):
         if isinstance(node, ast.Try) and any(n is call for n in ast.walk(node)) and node.handlers:
             out.handled.append(cite(path, node.handlers[0]))
+    skip = unreached(scope, frame)
+    streamed = isinstance(stmt, (ast.With, ast.AsyncWith))
+    # A block such as `with ... as stream:` holds the code that uses the answer.
+    done = (call if hasattr(stmt, "body") else stmt).end_lineno or stmt.lineno
     tracked: set[str] = set()
-    relevant: list[ast.stmt] = [stmt]
-    if isinstance(stmt, ast.Assign):
-        tracked = {t.id for t in stmt.targets if isinstance(t, ast.Name)}
-    body = [n for n in ast.walk(scope) if isinstance(n, ast.stmt)
-            and n.lineno > (stmt.end_lineno or stmt.lineno) and n is not scope]
-    for n in sorted(body, key=lambda s: s.lineno):
-        names = {x.id for x in ast.walk(n) if isinstance(x, ast.Name)}
-        if names & tracked:
-            relevant.append(n)
-            if isinstance(n, ast.Assign):
-                tracked |= {t.id for t in n.targets if isinstance(t, ast.Name)}
-    for n in relevant:
+
+    def answer(node: ast.AST) -> bool:
+        return bool(_names(node) & tracked) or any(n is call for n in ast.walk(node))
+
+    body = [n for n in ast.walk(scope) if isinstance(n, ast.stmt) and n is not scope
+            and n is not stmt and n.lineno > done and id(n) not in skip]
+    for n in [stmt, *sorted(body, key=lambda s: s.lineno)]:
         here = f"{path}:{n.lineno}"
-        for x in ast.walk(n):
+        nodes = list(own_nodes(n, skip))
+        if n is not stmt and not any(isinstance(x, ast.Name) and x.id in tracked for x in nodes):
+            continue
+        for x in nodes:
+            if isinstance(x, ast.comprehension) and answer(x.iter):
+                tracked |= _names(x.target)
+        for target, value in _takes(n):
+            if answer(value) and not tool_arguments(value):
+                tracked |= {t.id for t in ast.walk(target) if isinstance(t, ast.Name)}
+        for x in nodes:
             if isinstance(x, ast.Call):
                 name = dotted(x.func) or ""
                 last = name.rpartition(".")[2] if name else (
                     x.func.attr if isinstance(x.func, ast.Attribute) else "")
-                if name in ("json.loads", "json.load", "loads"):
+                if name in ("json.loads", "json.load", "loads") and not any(
+                        tool_arguments(a) for a in x.args):
                     add(out.steps, out.cites, "parsed as JSON", here)
                 if last in VALIDATORS:
                     add(out.validation, out.validation_cites, f"validated with {last}", here)
                 if last in SIDE_EFFECTS and n is not stmt:
                     add(out.effects, out.effect_cites, unparse(x, 60), here)
+                if streamed and last in ("write", "print") and any(answer(a) for a in x.args):
+                    add(out.steps, out.cites, "written out as it arrives", here)
                 if (last == "get" and isinstance(x.func, ast.Attribute)
                         and (dotted(x.func.value) or "").split(".")[0] in tracked):
                     add(out.nulls, out.null_cites,
@@ -593,9 +667,10 @@ def follow(call: ast.Call, frame: Frame, out: After) -> None:
                     and x.test.operand.id in tracked):
                 add(out.nulls, out.null_cites, f"checks {unparse(x.test, 50)}", here)
             if (isinstance(x, ast.Subscript) and isinstance(x.slice, ast.Constant)
-                    and isinstance(x.slice.value, str)):
+                    and isinstance(x.slice.value, str) and answer(x.value)):
                 add(out.steps, out.cites, f"reads {x.slice.value}", here)
-        if isinstance(n, ast.Return) or (n is stmt and isinstance(n, ast.Return)):
+        if isinstance(n, ast.Return) or any(
+                isinstance(x, (ast.Yield, ast.YieldFrom)) for x in nodes):
             out.returned = True
             add(out.steps, out.cites, "returned to the caller", here)
 

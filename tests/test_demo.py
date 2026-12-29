@@ -84,6 +84,8 @@ def test_the_whole_flow_runs_in_demo_mode_without_the_network(repo: Path, offlin
     assert {d.provider for d in p.deployments} == {"offline"}
 
     assert ws.estimate(repo, call, 1.0)["requests"] == 9 * 3 + 4 * 12
+    names = ws.estimate(repo, call, 1.0)["names"]  # who takes part, by the names people know
+    assert len(names) == 9 and all(name != id for id, name in names.items())
     rid = ws.start_run(repo, call, 1.0)
     status = _go_on(repo, rid)
     assert status["done"] and status["error"] is None
