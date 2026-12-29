@@ -1,6 +1,6 @@
 """What the local app does for each step, on a project folder. The API layer only calls these.
 
-1. open: a local folder, or a GitHub URL cloned to ~/.observatory/repos
+1. open: a local folder, a GitHub URL cloned to ~/.observatory/repos, or an example
 2. scan: deterministic discovery of model calls and the harness around each one
 3. tests: drafted by a model through OpenRouter (after the user approves what is sent) or
    started blank, then edited and approved by the user, saved under <project>/.observatory/
@@ -12,6 +12,7 @@ import ast
 import json
 import os
 import re
+import shutil
 import subprocess
 import threading
 from collections.abc import Callable
@@ -45,7 +46,10 @@ from observatory.selection.profile import profile as selection_profile
 from observatory.selection.tryout import FINALISTS, TESTS, telling
 from observatory.web import demo
 
-REPOS = Path.home() / ".observatory" / "repos"
+HOME = Path.home() / ".observatory"  # what Observatory keeps outside your projects
+EXAMPLES = Path(__file__).resolve().parents[3] / "examples"
+EXAMPLE_ABOUT = {"receipts": "An expense app that reads receipts",
+                 "support-logs": "A support tool that finds an ID in logs"}
 GITHUB = re.compile(r"^(https://github\.com/|git@github\.com:)[\w.-]+/[\w.-]+?(\.git)?/?$")
 
 
@@ -60,16 +64,34 @@ def obs_dir(root: Path) -> Path:
     return root / (demo.FOLDER if demo.on() else ".observatory")
 
 
+def examples() -> list[dict]:
+    """The example projects that came with Observatory, if this copy has them."""
+    return [{"name": name, "about": about, "source": f"example:{name}"}
+            for name, about in EXAMPLE_ABOUT.items() if (EXAMPLES / name).is_dir()]
+
+
+def _open_example(name: str) -> Path:
+    """A copy to work in, made once: the example in the repo stays as it is."""
+    if name not in {e["name"] for e in examples()}:
+        raise WorkspaceError(f"no example called {name!r}")
+    dest = HOME / "examples" / name
+    if not dest.exists():
+        shutil.copytree(EXAMPLES / name, dest, ignore=shutil.ignore_patterns(".observatory*"))
+    return dest
+
+
 def open_source(source: str) -> Path:
-    """A local folder as it is, or a GitHub repo cloned (shallow) once and reused."""
+    """A local folder as it is, a GitHub repo cloned (shallow) once and reused, or an example."""
     source = source.strip()
+    if source.startswith("example:"):
+        return _open_example(source.removeprefix("example:"))
     if GITHUB.match(source):
         if demo.on():
             raise WorkspaceError("demo mode never uses the network: open a local folder")
         name = source.rstrip("/").removesuffix(".git").split("/")[-1].split(":")[-1]
-        dest = REPOS / name
+        dest = HOME / "repos" / name
         if not dest.exists():
-            REPOS.mkdir(parents=True, exist_ok=True)
+            dest.parent.mkdir(parents=True, exist_ok=True)
             r = subprocess.run(["git", "clone", "--depth", "1", source, str(dest)],
                                capture_output=True, text=True, timeout=300)
             if r.returncode != 0:
