@@ -62,6 +62,9 @@ export OPENROUTER_API_KEY=...
 uv run observatory
 ```
 
+If your app calls a lab such as OpenAI directly, set that key too, or send everything through
+OpenRouter.
+
 Before each run you see what it should cost and the most it could cost. If that is over your limit,
 the run doesn't start.
 
@@ -77,7 +80,7 @@ the run doesn't start.
     <td width="50%" valign="top">
       <img src="docs/assets/tests.jpg" alt="The Tests page: one test, with what the app sends beside the answer a model must give"><br>
       <b>2. Tests</b><br>
-      Mistral 5 Nano drafts 10 tests, or you write your own. Each has an input and a right answer. You read them one at a time, fix what is wrong, and approve them.
+      Mistral 5 Nano drafts 10 tests, or you write your own. Each has an input and a right answer. You read them one at a time, fix what is wrong, and approve them. You also confirm the model you use now, and see the exact request it will get.
     </td>
   </tr>
   <tr>
@@ -227,8 +230,9 @@ Observatory runs on your computer, but testing models means sending them text:
 
 <br>
 
-You can call the model you use now the way your app does, so its speed and behaviour match. Set the
-lab's key, then choose the direct route on the Tests page.
+Observatory calls the model you use now the way your app seems to, so its speed and behaviour match.
+If that is straight to the lab, set the lab's key too, or switch to OpenRouter under **Sent to** on
+the current model's page.
 
 | Lab | Variable |
 | --- | --- |
