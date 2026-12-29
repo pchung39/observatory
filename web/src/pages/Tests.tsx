@@ -1,13 +1,11 @@
-import { Fragment, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { api, callText, type Call, type Draft, type DraftCase, type ExpectedCalls, type Frontier, type Keys, type Lab, type Preview, type Tool, type ToolInput } from "../api";
 import { arrows, Band, Desk, Foot, Note, Switch } from "../Desk";
 import { Engraving } from "../Engraving";
 import { grouped } from "../groups";
-import ModelPicker from "../ModelPicker";
+import { means, plain } from "../ModelPicker";
 import { Icon, Logo, MistralMark, Spinner } from "../ui";
-
-/** Labs and OpenRouter spell versions differently: claude-sonnet-4-5 and claude-sonnet-4.5. */
-const dash = (s: string) => s.toLowerCase().replace(/\./g, "-");
+import CurrentModel, { type Way } from "./CurrentModel";
 
 /** Whether the list and the chosen test take turns on the screen. */
 const phone = window.matchMedia("(max-width: 820px)");
@@ -27,7 +25,7 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
   const [current, setCurrent] = useState("");
   const [perDay, setPerDay] = useState(1000);
   const [keys, setKeys] = useState<Keys | null>(null);
-  const [route, setRoute] = useState<"direct" | "openrouter">("direct");
+  const [route, setRoute] = useState<Way | null>(null); // null until the user says otherwise;
   const [labs, setLabs] = useState<Lab[]>([]);
   const [nativeEdit, setNativeEdit] = useState<string | null>(null);
   const [drafting, setDrafting] = useState(false);
@@ -40,18 +38,24 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
   const show = (x: At) => { setAt(x); setOpen(true); window.scrollTo(0, 0); };
   // A prompt that couldn't be read is the first thing to put right. Otherwise the tests are.
   const begin = (d: Draft) => { setDraft(d); setAt(d.request.copied ? 0 : "prompt"); setOpen(false); };
-  const hints = useMemo(() => call.workload.call.model.value.toLowerCase().split(" or ").map((h) => dash(h.trim())), [call]);
+  const said = useMemo(() => call.workload.call.model.value.split(" or ").map((h) => h.trim()), [call]); // as the code spells them
+  const hints = useMemo(() => said.map(plain), [said]);
+  const [noList, setNoList] = useState(false);
+  const list = useCallback(() => {
+    setNoList(false);
+    api<Frontier[]>("/api/frontier-models").then((all) => {
+      setFrontier(all);
+      const found = hints.map((h) => all.find((m) => means(h, m.model))).find(Boolean);
+      if (found) setCurrent((now) => now || found.model);
+    }).catch(() => setNoList(true));
+  }, [hints]);
+  useEffect(list, [list]);
 
   useEffect(() => {
     api<Keys>("/api/keys").then(setKeys).catch(() => undefined);
     api<Lab[]>("/api/labs").then(setLabs).catch(() => undefined);
     api<Preview>("/api/tests/preview", { path: root, call: id }).then(setPreview).catch((e) => setError(e.message));
-    api<Frontier[]>("/api/frontier-models").then((list) => {
-      setFrontier(list);
-      const guess = list.find((m) => hints.some((h) => dash(m.model).endsWith(h)));
-      if (guess) setCurrent(guess.model);
-    }).catch(() => undefined);
-  }, [root, id, call, hints]);
+  }, [root, id, call]);
 
   // Going on to the next test keeps its row in view on the left.
   useEffect(() => { document.querySelector('.side-scroll [aria-current="true"]')?.scrollIntoView({ block: "nearest" }); }, [at]);
@@ -89,12 +93,13 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
   const keyEnv = lab?.key_env ?? "OPENROUTER_API_KEY";
   const guess = (() => {
     if (!picked || !lab) return "";
-    const hit = lab.id === "anthropic" ? hints.find((h) => h && dash(picked.model).endsWith(h))?.split("/").pop() : undefined;
-    const bare = picked.model.split("/").pop()!.split(":")[0];
-    return hit ?? (lab.id === "anthropic" ? bare.replace(/(\d)\.(\d)/g, "$1-$2") : bare);
+    const name = (said.find((x) => means(plain(x), picked.model)) ?? picked.model).split("/").pop()!.split(":")[0];
+    return lab.id === "anthropic" ? name.replace(/(\d)\.(\d)/g, "$1-$2") : name;
   })();
   const native = (nativeEdit ?? guess).trim();
-  const direct = lab !== null && route === "direct";
+  // A name like "openai/gpt-4.1" is how OpenRouter spells it, so that is where the app sends it.
+  const usual: Way = !lab || said.some((x) => x.includes("/") && !!picked && means(plain(x), picked.model)) ? "openrouter" : "direct";
+  const direct = lab !== null && (route ?? usual) === "direct";
   useEffect(() => setNativeEdit(null), [current]);
 
   const save = async () => {
@@ -243,32 +248,10 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
               : reading && !checked(cur) ? <button className="btn go" onClick={agree} disabled={!!unfinished(cur, draft.request.tools)}>{next === undefined ? "Looks right" : "Looks right, next test"}<Icon name={next === undefined ? "check" : "arrow"} size={17} /></button>
               : <button className="btn go" onClick={() => show(cur && !checked(cur) ? at : next!)}>{done ? "Next test" : "Check the tests"}<Icon name="arrow" size={17} /></button>}</Foot>}>
       {at === "prompt" ? <PromptPane draft={draft} setDraft={setDraft} art={art} error={error} />
-        : at === "model" ? (
-          <>
-            <Band kicker="The one to beat" title={picked?.name ?? "Choose your current model"} sub={`Your code names ${call.workload.call.model.value}`} art={art} />
-            {error && <Note title="That didn't work." tone="bad">{error}</Note>}
-            <ModelPicker models={frontier} value={current} onChange={setCurrent} hints={hints} />
-            {picked && (
-              <section className="sec"><h2>How to call it</h2><div>
-                <div className="picks" role="radiogroup" aria-label="How to call your current model">
-                  <Route on={direct} disabled={!lab} onPick={() => setRoute("direct")} mark={<Logo name={picked.provider} size={32} />}
-                    title={lab ? `${lab.name} API` : `${picked.provider} API`} tag={lab ? "Recommended" : undefined}
-                    text={lab ? "Straight to the lab, as your app calls it, so speed and behaviour match."
-                      : `${picked.provider} has no API of its own that Observatory can call. Use OpenRouter.`}
-                    env={lab?.key_env} ok={!!lab && !!keys?.[lab.key_env]} />
-                  <Route on={!direct} onPick={() => setRoute("openrouter")} mark={<Logo name="OpenRouter" size={32} />} title="OpenRouter"
-                    text="One key for every model. Speed can differ from your app." env="OPENROUTER_API_KEY" ok={!!keys?.OPENROUTER_API_KEY} />
-                </div>
-                {keys && !keys[env] && <p className="hint">Set the key with <code>export {env}=…</code> in the terminal that starts Observatory, then restart it.</p>}
-                {direct && lab && <label className="kv"><span>Model name at {lab.name}</span><input className="field code" value={nativeEdit ?? guess} onChange={(e) => setNativeEdit(e.target.value)} spellCheck={false} /></label>}
-                {direct && lab && <div className="kv"><span>Address</span><code>{lab.base_url}</code></div>}
-              </div></section>
-            )}
-            <section className="sec"><h2>{draft.request.tools ? "First steps a day" : "Calls a day"}</h2><div>
-              <input className="field num" type="number" min={1} value={perDay} onChange={(e) => setPerDay(Number(e.target.value))} aria-label={draft.request.tools ? "First steps a day" : "Calls a day"} />
-              <p className="hint">A rough number is fine. It turns the price of a call into a cost a month.</p></div></section>
-          </>
-        ) : cur && typeof at === "number" ? <TestPane key={`${at}:${cases.length}`} c={cur} inputs={draft.inputs} tools={draft.request.tools} json={draft.json_output}
+        : at === "model" ? <CurrentModel call={call} draft={draft} models={frontier} failed={noList} onRetry={list} picked={picked} onPick={setCurrent} hints={hints} lab={lab} keys={keys}
+              way={direct ? "direct" : "openrouter"} usual={usual} onWay={setRoute} native={nativeEdit ?? guess} onNative={setNativeEdit} perDay={perDay} onPerDay={setPerDay}
+              onPrompt={() => show("prompt")} art={art} error={error} />
+        : cur && typeof at === "number" ? <TestPane key={`${at}:${cases.length}`} c={cur} inputs={draft.inputs} tools={draft.request.tools} json={draft.json_output}
               pos={`Test ${order.indexOf(at) + 1} of ${cases.length}`} group={groups.length > 1 ? groups.find((g) => g.tests.some((x) => x.i === at))?.name : undefined} art={art} error={error}
               drafted={!own} fresh={own || !done} onChange={(c) => update(at, c)} />
           : <div className="empty"><h1>No tests yet</h1><p>Give each test an input and the right answer. Every model gets all of them.</p><button className="btn" onClick={add}><Icon name="plus" size={15} />Write one</button></div>}
@@ -533,17 +516,5 @@ function AnswerEditor({ expect, onChange }: { expect: Record<string, unknown>; o
         <button aria-pressed={mode === "contains"} onClick={() => mode !== "contains" && onChange({ contains: show(rows[0][1]) })}>Text it contains</button>
       </div>
     </div>
-  );
-}
-
-function Route({ on, onPick, mark, title, tag, text, env, ok, disabled }: {
-  on: boolean; onPick: () => void; mark: ReactNode; title: string; tag?: string; text: string; env?: string; ok?: boolean; disabled?: boolean;
-}) {
-  return (
-    <button role="radio" aria-checked={on} onClick={onPick} disabled={disabled}>
-      <i aria-hidden="true" />{mark}
-      <span><b>{title}</b>{tag && <em>{tag}</em>}<small>{text}</small></span>
-      {env && <span className={ok ? "ok" : "red"}><code>{env}</code>{ok ? "set" : "not set"}</span>}
-    </button>
   );
 }
