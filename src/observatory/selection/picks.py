@@ -23,6 +23,7 @@ from observatory.contracts.workload import Priority
 from observatory.selection.eligibility import Candidate, Eligibility
 from observatory.selection.priority import expected, fact
 from observatory.selection.profile import Finding, Profile
+from observatory.selection.sizes import label, size
 
 FIELD = 8  # models in the tryout
 PROVEN = 3  # at most this many places for models that already held up, to leave room for new ones
@@ -89,10 +90,11 @@ def _independent(m: CatalogModel) -> float | None:
 
 def _size(m: CatalogModel) -> str:
     """A model's size in words, e.g. "Medium, 26B"."""
-    if m.params_b is None:
-        return "Size not published"
-    name = next(n for n, top in zip(SIZE_NAMES, SIZES_B, strict=True) if m.params_b < top)
-    return f"{name}, {round(m.params_b, 1 if m.params_b < 10 else None):g}B"
+    s = size(m)
+    if s.total_b is None:
+        return label(s)
+    name = next(n for n, top in zip(SIZE_NAMES, SIZES_B, strict=True) if s.total_b < top)
+    return f"{name}, {label(s)}"
 
 
 def _fell_short(f: Finding) -> str | None:
@@ -109,9 +111,10 @@ def _too_alike(a: CatalogModel, b: CatalogModel) -> bool:
     """Same family and about the same size: trying both teaches little."""
     if lineage(a) != lineage(b):
         return False
-    if a.params_b is None or b.params_b is None:
+    x, y = size(a).total_b, size(b).total_b
+    if x is None or y is None:
         return True
-    return max(a.params_b, b.params_b) < 2 * min(a.params_b, b.params_b)
+    return max(x, y) < 2 * min(x, y)
 
 
 def choose(elig: Eligibility, prof: Profile, priority: Priority = "cost") -> Selection:
@@ -152,7 +155,7 @@ def choose(elig: Eligibility, prof: Profile, priority: Priority = "cost") -> Sel
             before = len(chosen)
             for low, high in zip((0, *SIZES_B), SIZES_B, strict=False):
                 if len(chosen) < places:
-                    any(take(c) for c in ranked if low <= (c.model.params_b or 0) < high)
+                    any(take(c) for c in ranked if low <= (size(c.model).total_b or 0) < high)
         return chosen[start:]
 
     newest = max((c.model.released for c in best.values() if c.model.released), default=None)
