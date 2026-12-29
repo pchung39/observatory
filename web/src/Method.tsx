@@ -35,6 +35,7 @@ export default function Method({ open, onClose, considered, start }: { open: boo
         <Tests />
         <Grader />
         <Verdict />
+        <Sizes />
         <Measured />
       </div>
       <Limits />
@@ -276,6 +277,19 @@ function Verdict() {
           {sound ? <Icon name={ok ? "check" : "x"} size={16} /> : <i />}{rule}<small>{sound ? n : "not judged"}</small></li>)}</ul>
         <p className={`mt-result ${sound ? rules.every(([, ok]) => ok) ? "yes" : "no" : ""}`} aria-live="polite"><b>{c.tab}</b>{c.says}</p>
       </div>
+    </Part>
+  );
+}
+
+/** The same job on every size of one model. */
+function Sizes() {
+  return (
+    <Part wide title="Then, the right size" text="Many models come in several sizes, such as Qwen3.5 9B, 27B and 397B. When one that took all your tests does, you can give the same tests to every other size of it.">
+      <ol className="mt-who">
+        <li><b>Why one family at a time</b>Two models from different makers differ in more than size. Sizes of one model are as close to a fair comparison as you can get.</li>
+        <li><b>Why every size</b>Models don't get worse in step as they shrink. A middle size can fail a test that a smaller one passes, so none is skipped.</li>
+        <li><b>Which one fits</b>Of the sizes that match your model, the one that does best on what matters most to you. That isn't always the smallest: a 35B that uses 3B at a time can cost less than a 27B.</li>
+      </ol>
     </Part>
   );
 }

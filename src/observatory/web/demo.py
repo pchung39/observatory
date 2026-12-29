@@ -24,7 +24,7 @@ from typing import Any
 import yaml
 
 from observatory.catalog.merge import load_licenses
-from observatory.contracts import Deployment, Workload, load_project
+from observatory.contracts import Deployment, Project, Workload, load_project
 from observatory.contracts.catalog import CatalogModel, Endpoint, Score, Source
 from observatory.contracts.tools import tool_inputs
 from observatory.runner.run import make_provider
@@ -204,12 +204,32 @@ FIELD = [
     ("kimi-k2-7", "Kimi K2.7", "moonshotai/kimi-k2.7", 1000, None, "modified-mit", 4,
      ("Fireworks", 0.30, 1.10, 620, 75), ("Moonshot AI", 0.32, 1.20, 540, 95)),
 ]
-SPEEDS = {(did, h[0]): h[3:] for did, *_, a, b in FIELD for h in (a, b) if h}
+# The other sizes of some of those, which only the size check uses.
+OTHER_SIZES = [
+    ("gpt-oss-20b", "GPT-OSS 20B", "openai/gpt-oss-20b", 20, 15, "apache-2.0", 6,
+     ("Nebius", 0.02, 0.09, 380, 230), ("Groq", 0.05, 0.25, 110, 1100)),
+    ("qwen3-5-27b", "Qwen3.5 27B", "qwen/qwen3.5-27b", 27, None, "apache-2.0", 5,
+     ("Near AI", 0.16, 0.62, 620, 60), ("Together", 0.20, 0.80, 380, 90)),
+    ("qwen3-5-35b-a3b", "Qwen3.5 35B A3B", "qwen/qwen3.5-35b-a3b", 35, None, "apache-2.0", 6,
+     ("Venice", 0.06, 0.24, 430, 150), ("Fireworks", 0.09, 0.36, 240, 240)),
+    ("qwen3-5-397b-a17b", "Qwen3.5 397B A17B", "qwen/qwen3.5-397b-a17b", 397, 25, "apache-2.0",
+     4, ("Novita", 0.30, 1.20, 690, 70), ("Together", 0.40, 1.60, 450, 100)),
+    ("ministral-3-3b", "Ministral 3 3B", "mistralai/ministral-3-3b", 3, None, "apache-2.0", 2,
+     ("DeepInfra", 0.02, 0.05, 240, 240), ("Mistral", 0.04, 0.04, 150, 300)),
+    ("ministral-3-14b", "Ministral 3 14B", "mistralai/ministral-3-14b", 14, None, "apache-2.0", 2,
+     ("DeepInfra", 0.08, 0.20, 400, 110), ("Mistral", 0.20, 0.20, 260, 150)),
+    ("gemma-4-31b", "Gemma 4 31B", "google/gemma-4-31b-it", 31, 18, "gemma", 6,
+     ("Novita", 0.09, 0.34, 560, 55), ("Parasail", 0.14, 0.45, 390, 80)),
+    ("glm-5-3", "GLM 5.3", "z-ai/glm-5.3", 753, 33, "mit", 6,
+     ("Parasail", 0.35, 1.40, 820, 60), ("Together", 0.45, 1.70, 560, 85)),
+]
+SPEEDS = {(did, h[0]): h[3:] for did, *_, a, b in FIELD + OTHER_SIZES for h in (a, b) if h}
 USUAL_SPEED = (500, 100)  # for a model or host saved by an older demo and not listed now
 MORE_HOSTS = ("Nscale", "Crusoe", "BaseTen", "AkashML", "Phala", "Chutes", "SambaNova")
 
 
-def field(prof: Profile, current: Deployment) -> tuple[Profile, Eligibility]:
+def field(prof: Profile, current: Deployment,
+          every_size: bool = False) -> tuple[Profile, Eligibility]:
     """The made-up models as if they had passed every check, and the call at a made-up size."""
     source = Source(kind="fetched", url="demo", at=datetime.now(UTC))
     rules = load_licenses()
@@ -218,7 +238,8 @@ def field(prof: Profile, current: Deployment) -> tuple[Profile, Eligibility]:
         prof = replace(prof, incumbent_cost_per_call=prof.call_cost(
             current.price.input_per_mtok, current.price.output_per_mtok))
     fits = []
-    for did, name, model, size, score, license_id, hosts, cheap, fast in FIELD:
+    for did, name, model, size, score, license_id, hosts, cheap, fast in (
+            FIELD + (OTHER_SIZES if every_size else [])):
         m = CatalogModel(
             id=model, name=name, family=model.split("/")[0], license=license_id, params_b=size,
             context=262_144, reasoning=None if did in THINKS else "optional", sources=[source],
@@ -238,7 +259,7 @@ def field(prof: Profile, current: Deployment) -> tuple[Profile, Eligibility]:
 def offline(d: dict) -> dict:
     """The same model settings, answered by a script. The rest is what a real pick carries, so the
     settings for a switch read true."""
-    did = next(did for did, _, model, *_ in FIELD if model == d["model"])
+    did = next(did for did, _, model, *_ in FIELD + OTHER_SIZES if model == d["model"])
     return d | {"id": did, "provider": "offline", "script": f"offline/{did}.yaml"}
 
 
@@ -273,17 +294,20 @@ MIX = {"current": (0.86, 0.09, 0.0, 0.05, 0.0),
        "gpt-oss-120b": (0.74, 0.16, 0.06, 0.04, 0.0),
        "qwen3-8-27b": (0.78, 0.14, 0.04, 0.04, 0.0),
        "qwen3-5-9b": (0.44, 0.3, 0.15, 0.11, 0.0),
-       "granite-4-2-8b": (0.42, 0.33, 0.1, 0.07, 0.08)}
+       "granite-4-2-8b": (0.42, 0.33, 0.1, 0.07, 0.08),
+       "ministral-3-3b": (0.36, 0.38, 0.16, 0.1, 0.0), "gpt-oss-20b": (0.7, 0.18, 0.08, 0.04, 0.0),
+       "qwen3-5-397b-a17b": (0.86, 0.09, 0.02, 0.03, 0.0), "glm-5-3": (0.9, 0.06, 0.01, 0.03, 0.0)}
 USUAL_MIX = (0.62, 0.22, 0.09, 0.07, 0.0)
 CURRENT_MS = (2200, 5200)
-THINKS = {"current", "glm-5-3-flash"}  # the others are told not to
+THINKS = {"current", "glm-5-3-flash", "glm-5-3"}  # the others are told not to
 CAREFUL = {"current", "gpt-oss-120b"}  # always right on the tests that matter most
 
 
-def write_scripts(obs: Path, workload_id: str | None = None) -> None:
+def write_scripts(obs: Path, workload_id: str | None = None, p: Project | None = None) -> None:
     """An offline script per deployment, answering every current test in its fixed mix. Answers
-    are keyed by test name, which calls can share, so a run asks only for its own call's."""
-    p = load_project(obs)
+    are keyed by test name, which calls can share, so a run asks only for its own call's. `p` is
+    the project as a run saw it, when that is not how it is now."""
+    p = p or load_project(obs)
     (obs / "offline").mkdir(exist_ok=True)
     for d in p.deployments:
         role = "current" if d.role == "incumbent" else d.id

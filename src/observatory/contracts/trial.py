@@ -83,6 +83,7 @@ class Run(BaseModel):
     # None until that is decided. "waiting" is a run that stopped after its tryout for that.
     tryout: list[str] = []
     finalists: list[str] | None = None
+    sizes: list[str] = []  # other sizes of a finalist, added after the run to take every test
     skipped_unconfirmed: int = 0
     created_at: str
     observatory_version: str

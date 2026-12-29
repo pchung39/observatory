@@ -43,6 +43,7 @@ from observatory.selection.deploy import OPENROUTER_BASE, OPENROUTER_KEY_ENV, de
 from observatory.selection.eligibility import eligible
 from observatory.selection.picks import choose
 from observatory.selection.profile import profile as selection_profile
+from observatory.selection.sizes import size
 from observatory.selection.tryout import FINALISTS, TESTS, telling
 from observatory.web import demo, story
 
@@ -676,7 +677,7 @@ def candidates(root: Path, workload_id: str, refresh: bool = False,
             "input_per_mtok": e.input_per_mtok, "output_per_mtok": e.output_per_mtok,
             "monthly_cost": pick.monthly_cost, "monthly_savings": pick.monthly_savings,
             "way": pick.way, "why": pick.why, "fact": pick.fact, "score": pick.score,
-            "size_b": pick.model.params_b, "hosts": pick.other_hosts + 1, "risks": pick.risks,
+            "size_b": size(pick.model).total_b, "hosts": pick.other_hosts + 1, "risks": pick.risks,
             "deployment": demo.offline(d) if demo.on() else d})
     seen = considered(elig.excluded, [c.model.id for c in elig.eligible],
                       [pk.model.id for pk in sel.picks], names,

@@ -98,7 +98,8 @@ the run doesn't start.
 </table>
 
 **5. Assessment** gives the verdict: which open models are a match, what each would cost, how fast it
-answers, and every answer side by side. For a match, it also gives you the code to try it.
+answers, and every answer side by side. If a model comes in other sizes, you can test them all to find
+the one that fits. For a match, it also gives you the code to try it.
 
 <details>
 <summary><b>How "what matters most" picks the models</b></summary>
@@ -139,6 +140,26 @@ fewer tests. With eight open models and three finalists, 10 tests take 55 calls 
 - **Nothing is sent twice.** The tryout answers count towards the result.
 - **Bad luck happens.** The assessment says why each model went out, and any of them can still take
   the full test. It also says when a model was in the final because you chose it.
+
+</details>
+
+<details>
+<summary><b>How it finds the right size</b></summary>
+
+<br>
+
+Many models come in several sizes, such as Qwen3.5 9B, 27B and 397B. When a model that took all your
+tests does, one button gives the same tests to its other sizes. You see the cost first.
+
+- **Same model, same generation.** Comparing sizes of one model is as close as you can get to testing
+  size alone. Qwen3.6 or Qwen3 Coder would bring other differences with them.
+- **Every size is tested.** A middle size can fail a test that a smaller one passes.
+- **The right size** is a match that does best on what matters most to you. That isn't always the
+  smallest: a 35B that uses 3B at a time can cost less than a 27B.
+- **What broke the others.** Each size shows the kinds of test it got wrong.
+
+Only sizes that a host on OpenRouter runs, that fit the job and that cost less than your model now can
+be tested. The others are listed with the reason. Very small ones, under about 8B, are rarely hosted.
 
 </details>
 

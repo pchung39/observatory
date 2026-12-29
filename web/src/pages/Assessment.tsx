@@ -1,10 +1,11 @@
 import { Fragment, type ReactNode, type UIEvent, useCallback, useEffect, useState } from "react";
-import { api, callText, q, type Assessment as A, type Cell, type Kind, type ModelResult, type Out, type RunStatus, secs, times, type TimeSplit, usd } from "../api";
+import { api, callText, finish, q, type Assessment as A, type Cell, type Kind, type ModelResult, type Out, secs, times, type TimeSplit, usd } from "../api";
 import { arrows, Band, Desk, Foot, Note } from "../Desk";
 import { Engraving } from "../Engraving";
 import { grouped, type Listed } from "../groups";
 import Method from "../Method";
 import { Icon, Logo, Mark, OUTCOME, Spinner, Tile } from "../ui";
+import SizeFit, { useSizes } from "./SizeFit";
 
 const VERDICT = { replace: ["Match", "good"], close: ["Match", "good"], not_yet: ["Not ready", "bad"], unclear: ["No verdict", "none"] } as const;
 const RANK = { replace: 0, close: 1, not_yet: 2, unclear: 2 } as const;
@@ -12,7 +13,8 @@ const RANK = { replace: 0, close: 1, not_yet: 2, unclear: 2 } as const;
 const ordered = (models: ModelResult[]) => [...models].sort((x, y) => Number(y.current) - Number(x.current)
   || RANK[x.verdict ?? "unclear"] - RANK[y.verdict ?? "unclear"] || y.passed - x.passed);
 type Filter = "all" | "differ" | "critical";
-type Jump = (test: string) => void;
+type Jump = (test: string, who?: string) => void;
+const PICKED = "Side by side"; // the models you picked, as a choice in the test breakdown
 
 export default function Assessment({ kind, root, runId, onGo }: { kind: Kind; root: string; runId: string; onGo: (step: number) => void }) {
   const [a, setA] = useState<A | null>(null);
@@ -20,10 +22,12 @@ export default function Assessment({ kind, root, runId, onGo }: { kind: Kind; ro
   const [method, setMethod] = useState(false);
   const [open, setOpen] = useState(-1); // none chosen yet: the first in the list
   const [filter, setFilter] = useState<Filter>("all");
+  const [set, setSet] = useState(PICKED); // whose answers the test breakdown shows
   const [at, setAt] = useState("verdict"); // the section being read
 
   const load = useCallback(() => api<A>(`/api/assessment/${runId}?${q({ path: root })}`).then((x) => setA({ ...x, models: ordered(x.models) })).catch((e) => setError(e.message)), [root, runId]);
   useEffect(() => { load(); }, [load]);
+  const fit = useSizes(root, runId, load);
 
   if (!a) return (
     <Desk phone="only" side={<h2>In this assessment</h2>} foot={<Foot say={error ? "Nothing to show" : <span className="live"><Spinner />Grading the answers</span>} />}>
@@ -33,19 +37,27 @@ export default function Assessment({ kind, root, runId, onGo }: { kind: Kind; ro
   const cur = a.models.find((m) => m.current)!;
   const best = a.models.find((m) => m.id === a.best);
   const visit = (id: string) => { document.getElementById(id)?.scrollIntoView({ behavior: "smooth" }); setAt(id); };
-  const jump: Jump = (test) => { setFilter("all"); setOpen(Math.max(0, a.tests.findIndex((t) => t.id === test))); visit("every-test"); };
+  const jump: Jump = (test, who = PICKED) => { setSet(who); setFilter("all"); setOpen(Math.max(0, a.tests.findIndex((t) => t.id === test))); visit("every-test"); };
   const critCount = a.tests.filter((t) => t.critical).length;
-  const many = a.models.length > 1;
-  const matches = a.models.filter((m) => m.verdict === "replace" || m.verdict === "close").length;
-  const differ = a.tests.filter((t) => new Set(a.models.map((m) => a.grid[m.id]?.[t.id]?.kind === "pass")).size > 1).length;
+  // the models you picked, and any other size that turned out to be the one to use; the rest are under "The right size"
+  const fits = new Set(fit.sizes?.families.map((f) => f.fit));
+  const main = a.models.filter((m) => !m.size_only || m.id === a.best || fits.has(m.id));
+  const many = main.length > 1;
+  const matches = main.filter((m) => m.verdict === "replace" || m.verdict === "close").length;
+  /** Who the test breakdown shows at a time: all of them at once would be too many columns to read. */
+  const sets: [string, ModelResult[]][] = [[PICKED, main], ...(a.models.length > main.length ? fit.sizes?.families ?? [] : [])
+    .map((f): [string, ModelResult[]] => [f.name, [cur, ...f.rows.flatMap((r) => a.models.find((m) => m.id === r.id) ?? [])]])];
+  const right = fit.sizes?.families.filter((f) => f.fit).map((f) => f.rows.find((r) => r.id === f.fit)!.name) ?? [];
+  const differ = a.tests.filter((t) => new Set(main.map((m) => a.grid[m.id]?.[t.id]?.kind === "pass")).size > 1).length;
   const faster = best && times(best.median_ms, cur.median_ms, "faster", "the wait");
 
   /** Every section, with what it found, so the list on the left is a summary too. */
   const parts: [id: string, icon: string, name: string, found: string][] = [
     ["verdict", "target", "Verdict", best ? `${best.name}` : a.health ? "Fix the tests first" : "No match yet"],
-    ...(many ? [["compare", "scale", "Side by side", `${matches} of ${a.models.length - 1} open model${a.models.length === 2 ? "" : "s"} match${matches === 1 ? "es" : ""}`] as [string, string, string, string]] : []),
+    ...(many ? [["compare", "scale", "Side by side", `${matches} of ${main.length - 1} open model${main.length === 2 ? "" : "s"} match${matches === 1 ? "es" : ""}`] as [string, string, string, string]] : []),
+    ...(fit.sizes?.families.length || fit.left !== null ? [["size", "sizes", "The right size", fit.left !== null ? "Testing the other sizes" : fit.sizes?.offer ? `${fit.sizes.offer.sizes} more to test` : right.length ? right.join(", ") : "None does the job yet"] as [string, string, string, string]] : []),
     ...(a.out.length ? [["outs", "rule", "Out in the tryout", `${a.out.length} went no further`] as [string, string, string, string]] : []),
-    ...(many && a.models.some((m) => m.time) ? [["timing", "clock", "Where the time goes", faster ? `${best.name}: ${faster.text}` : `${a.models.length} models timed`] as [string, string, string, string]] : []),
+    ...(many && main.some((m) => m.time) ? [["timing", "clock", "Where the time goes", faster ? `${best.name}: ${faster.text}` : `${main.length} models timed`] as [string, string, string, string]] : []),
     ["every-test", "check", "Test breakdown", differ ? `Models disagree on ${differ} of ${a.tests.length}` : `${a.tests.length} tests, all agree`],
     ["next", "arrow", "What to do next", a.next.title],
   ];
@@ -80,12 +92,13 @@ export default function Assessment({ kind, root, runId, onGo }: { kind: Kind; ro
         <section className="part" id="compare">
           <Head icon="scale" title="Side by side"><p>{a.out.length ? "The finalists took every test." : "Every model took the same tests."} Red marks where one falls behind yours.</p>
             {a.brought_back.map((b) => <p key={b.id}><b>{b.name}</b> is here because you chose it. The tryout had put it out: {b.why.charAt(0).toLowerCase() + b.why.slice(1)}.</p>)}</Head>
-          <Compare a={a} cur={cur} critCount={critCount} />
+          <Compare a={{ ...a, models: main }} cur={cur} critCount={critCount} />
         </section>
       )}
+      <SizeFit a={a} {...fit} show={(family, test) => { if (test) return jump(test, family); setSet(family); setFilter("differ"); setOpen(-1); visit("every-test"); }} />
       {a.out.length > 0 && <WentOut a={a} root={root} onDone={load} />}
-      {many && <Timing models={a.models} note={a.speed_note} />}
-      <EveryTest a={a} open={open} setOpen={setOpen} filter={filter} setFilter={setFilter} />
+      {many && <Timing models={main} note={a.speed_note} />}
+      <EveryTest a={a} sets={sets} set={set} setSet={setSet} open={open} setOpen={setOpen} filter={filter} setFilter={setFilter} />
       <Next a={a} onGo={onGo} jump={jump} />
     </Desk>
   );
@@ -106,13 +119,7 @@ function WentOut({ a, root, onDone }: { a: A; root: string; onDone: () => Promis
     setGoing(o.id); setLeft(o.rest_calls); setError(null);
     try {
       await api(`/api/run/${a.run_id}/full`, { path: root, model: o.id });
-      for (;;) {
-        const s = await api<RunStatus>(`/api/run/${a.run_id}?${q({ path: root })}`);
-        setLeft(Math.max(0, (s.planned ?? 0) - s.finished));
-        if (s.error) throw new Error(s.error);
-        if (s.done) break;
-        await new Promise((r) => setTimeout(r, 700));
-      }
+      await finish(root, a.run_id, setLeft);
       await onDone();
     } catch (e) { setError((e as Error).message); }
     finally { setGoing(null); }
@@ -333,7 +340,9 @@ function Compare({ a, cur, critCount }: { a: A; cur: ModelResult; critCount: num
 const excerpt = (input: Record<string, string>) => (Object.values(input).find((v) => v?.trim()) ?? "").replace(/\s+/g, " ").trim().slice(0, 140) || "Empty input";
 
 /** The tests on the left with a mark for each model, and the chosen one in full on the right. */
-function EveryTest({ a, open, setOpen, filter, setFilter }: { a: A; open: number; setOpen: (i: number) => void; filter: Filter; setFilter: (f: Filter) => void }) {
+function EveryTest({ a: whole, sets, set, setSet, open, setOpen, filter: wanted, setFilter }: { a: A; sets: [string, ModelResult[]][]; set: string; setSet: (name: string) => void; open: number; setOpen: (i: number) => void; filter: Filter; setFilter: (f: Filter) => void }) {
+  const [shownSet, models] = sets.find(([name]) => name === set) ?? sets[0];
+  const a = { ...whole, models };
   const kind = (m: ModelResult, id: string) => a.grid[m.id]?.[id]?.kind ?? "missing";
   const groups = grouped(a.tests);
   const all = groups.flatMap((g) => g.tests);
@@ -341,6 +350,7 @@ function EveryTest({ a, open, setOpen, filter, setFilter }: { a: A; open: number
     all, critical: all.filter(({ t }) => t.critical),
     differ: all.filter(({ t }) => new Set(a.models.map((m) => kind(m, t.id) === "pass")).size > 1),
   };
+  const filter = views[wanted].length ? wanted : "all"; // these models may agree on every test
   const list = views[filter];
   const at = Math.max(0, list.findIndex((x) => x.i === open));
   const cur = list[at];
@@ -353,10 +363,13 @@ function EveryTest({ a, open, setOpen, filter, setFilter }: { a: A; open: number
       <Head icon="check" title="Test breakdown" legend={<div className="mk-key">{used.map((k) => <span key={k}><Mark kind={k} size={16} />{OUTCOME[k]}</span>)}</div>}>
         <p>Every answer to every test. Choose one to read what each model said.</p>
       </Head>
-      <div className="seg" role="group" aria-label="Filter tests">
+      <div className="et-tools"><div className="seg" role="group" aria-label="Filter tests">
         {([["all", "All"], ["differ", "Models disagree"], ["critical", "Critical"]] as const).filter(([k]) => k === "all" || views[k].length > 0).map(([k, label]) => (
           <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}>{label} <i>{views[k].length}</i></button>
         ))}
+      </div>
+      {sets.length > 1 && <div className="seg" role="group" aria-label="Models to show">{sets.map(([name], i) => (
+        <button key={name} aria-pressed={shownSet === name} onClick={() => setSet(name)}>{i ? `${name} sizes` : name}</button>))}</div>}
       </div>
       <div className="et">
         <div className="et-list">

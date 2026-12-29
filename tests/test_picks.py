@@ -264,16 +264,17 @@ def test_a_model_picked_for_its_size_never_claims_its_score() -> None:
 
 
 def test_a_size_nobody_published_is_not_guessed() -> None:
-    models = [{**x, "params_b": None} if x["id"] == "tiny/micro-3b" else x for x in MODELS]
-    micro = next(p for p in select(models=models).picks if p.model.id == "tiny/micro-3b")
+    models = [*MODELS, m("tiny/micro", None)]
+    micro = next(p for p in select(models, [*ENDPOINTS, e("tiny/micro", "HostA", 0.01)]).picks
+                 if p.model.id == "tiny/micro")
     assert micro.why == "Size not published"
 
 
-def test_sizes_are_rounded_for_reading() -> None:
-    sizes = {"tiny/micro-3b": 9.65, "mist/small-24b": 27.78}
+def test_a_size_is_the_one_in_the_models_name() -> None:
+    sizes = {"tiny/micro-3b": 3.85, "mist/small-24b": 27.78}  # as counted, with its extra parts
     models = [{**x, "params_b": sizes.get(x["id"], x["params_b"])} for x in MODELS]
     why = {p.model.id: p.why for p in select(models=models).picks}
-    assert why["tiny/micro-3b"] == "Small, 9.7B" and why["mist/small-24b"] == "Medium, 28B"
+    assert why["tiny/micro-3b"] == "Small, 3B" and why["mist/small-24b"] == "Medium, 24B"
 
 
 def test_picks_are_deterministic() -> None:

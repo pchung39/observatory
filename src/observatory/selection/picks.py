@@ -23,6 +23,7 @@ from observatory.contracts.workload import Priority
 from observatory.selection.eligibility import Candidate, Eligibility
 from observatory.selection.priority import expected, fact
 from observatory.selection.profile import Finding, Profile
+from observatory.selection.sizes import label, size
 
 FIELD = 8  # models in the tryout
 PROVEN = 3  # at most this many places for models that already held up, to leave room for new ones
@@ -71,7 +72,7 @@ class Selection:
     shortfall: list[str] = field(default_factory=list)
 
 
-def _host(options: list[Candidate], prof: Profile, priority: Priority) -> Candidate:
+def best_host(options: list[Candidate], prof: Profile, priority: Priority) -> Candidate:
     """The cheapest host, or the fastest when speed matters most; within 10% of it, prefer higher
     precision, then uptime. Hosts with no known speed count only when no other has one."""
     values = [(v, c) for c in options if (v := expected(c, prof, priority)) is not None] \
@@ -89,10 +90,11 @@ def _independent(m: CatalogModel) -> float | None:
 
 def _size(m: CatalogModel) -> str:
     """A model's size in words, e.g. "Medium, 26B"."""
-    if m.params_b is None:
-        return "Size not published"
-    name = next(n for n, top in zip(SIZE_NAMES, SIZES_B, strict=True) if m.params_b < top)
-    return f"{name}, {round(m.params_b, 1 if m.params_b < 10 else None):g}B"
+    s = size(m)
+    if s.total_b is None:
+        return label(s)
+    name = next(n for n, top in zip(SIZE_NAMES, SIZES_B, strict=True) if s.total_b < top)
+    return f"{name}, {label(s)}"
 
 
 def _fell_short(f: Finding) -> str | None:
@@ -109,9 +111,44 @@ def _too_alike(a: CatalogModel, b: CatalogModel) -> bool:
     """Same family and about the same size: trying both teaches little."""
     if lineage(a) != lineage(b):
         return False
-    if a.params_b is None or b.params_b is None:
+    x, y = size(a).total_b, size(b).total_b
+    if x is None or y is None:
         return True
-    return max(a.params_b, b.params_b) < 2 * min(a.params_b, b.params_b)
+    return max(x, y) < 2 * min(x, y)
+
+
+def as_pick(c: Candidate, others: int, prof: Profile, priority: Priority,
+            way: Literal["yours", "priority", "size"], why: str) -> Pick:
+    """A model on one host, with how it should be run and what to know about it. `others` is how
+    many more hosts would do."""
+    m, e = c.model, c.endpoint
+    risks = []
+    if others == 0:
+        risks.append("one host only: no fallback if it goes down")
+    if e.precision and e.precision not in ("bf16", "fp16", "unknown"):
+        risks.append(f"served at {e.precision}, compressed from the original weights")
+    rule = c.license_rule
+    if rule is not None and rule.commercial == "restricted":
+        risks.append(f"license {m.license}: {rule.note or 'restricted'}")
+    if rule is not None and not rule.reviewed:
+        risks.append(f"license rule for {m.license} not yet reviewed by a person")
+    if m.gated:
+        risks.append("weights are gated")
+    score = _independent(m)
+    if score is None:
+        risks.append("no independent quality score")
+    settings = []
+    if prof.needs_schema and e.structured_outputs:
+        settings.append("schema-enforced JSON")
+    if m.reasoning == "optional":
+        settings.append("reasoning off")
+    settings.append(f"pinned to {e.provider} at {e.precision or 'unknown precision'}, "
+                    "no fallback hosts")
+    monthly = c.call_cost * prof.calls_per_day * 30 if prof.calls_per_day else None
+    savings = (prof.monthly_cost - monthly
+               if monthly is not None and prof.monthly_cost is not None else None)
+    return Pick(c, way, why, fact(expected(c, prof, priority), priority), score, risks, settings,
+                monthly, savings, others)
 
 
 def choose(elig: Eligibility, prof: Profile, priority: Priority = "cost") -> Selection:
@@ -128,7 +165,7 @@ def choose(elig: Eligibility, prof: Profile, priority: Priority = "cost") -> Sel
             del by_model[f.model]
         elif f.passed:
             held_up.append(f)
-    best = {mid: _host(options, prof, priority) for mid, options in by_model.items()}
+    best = {mid: best_host(options, prof, priority) for mid, options in by_model.items()}
 
     chosen: list[Candidate] = []
     proven: dict[str, Finding] = {}
@@ -152,7 +189,7 @@ def choose(elig: Eligibility, prof: Profile, priority: Priority = "cost") -> Sel
             before = len(chosen)
             for low, high in zip((0, *SIZES_B), SIZES_B, strict=False):
                 if len(chosen) < places:
-                    any(take(c) for c in ranked if low <= (c.model.params_b or 0) < high)
+                    any(take(c) for c in ranked if low <= (size(c.model).total_b or 0) < high)
         return chosen[start:]
 
     newest = max((c.model.released for c in best.values() if c.model.released), default=None)
@@ -176,41 +213,15 @@ def choose(elig: Eligibility, prof: Profile, priority: Priority = "cost") -> Sel
         old(c), -len(by_model[c.model.id]), c.call_cost, c.model.id)), FIELD)
 
     def make(c: Candidate) -> Pick:
-        m, e = c.model, c.endpoint
-        risks = []
-        others = len(by_model[m.id]) - 1
-        if others == 0:
-            risks.append("one host only: no fallback if it goes down")
-        if e.precision and e.precision not in ("bf16", "fp16"):
-            risks.append(f"served at {e.precision}, compressed from the original weights")
-        rule = c.license_rule
-        if rule is not None and rule.commercial == "restricted":
-            risks.append(f"license {m.license}: {rule.note or 'restricted'}")
-        if rule is not None and not rule.reviewed:
-            risks.append(f"license rule for {m.license} not yet reviewed by a person")
-        if m.gated:
-            risks.append("weights are gated")
-        if _independent(m) is None:
-            risks.append("no independent quality score")
-        settings = []
-        if prof.needs_schema and e.structured_outputs:
-            settings.append("schema-enforced JSON")
-        if m.reasoning == "optional":
-            settings.append("reasoning off")
-        settings.append(f"pinned to {e.provider} at {e.precision or 'unknown precision'}, "
-                        "no fallback hosts")
-        monthly = c.call_cost * prof.calls_per_day * 30 if prof.calls_per_day else None
-        savings = (prof.monthly_cost - monthly
-                   if monthly is not None and prof.monthly_cost is not None else None)
-        score = _independent(m)
+        m = c.model
         shown = fact(expected(c, prof, priority), priority)
         if f := proven.get(m.id):
             way, why = "yours", f"{f.passed} of {f.cases} right last time"
         elif m.id in preferred:
-            way, why = "priority", shown or f"Score {score:g}"
+            way, why = "priority", shown or f"Score {_independent(m):g}"
         else:
             way, why = "size", _size(m)
-        return Pick(c, way, why, shown, score, risks, settings, monthly, savings, others)
+        return as_pick(c, len(by_model[m.id]) - 1, prof, priority, way, why)
 
     sel.picks = [make(c) for c in sorted(chosen,
                                          key=lambda c: (c.call_cost, c.model.id))]
