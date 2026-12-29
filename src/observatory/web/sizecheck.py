@@ -115,8 +115,8 @@ def _verdict(name: str, rows: list[dict], results: dict[str, dict], priority: Pr
         dearer = [r for r in matching if r is not fit]
         if dearer and all(_matters(best, priority) < _matters(results[r["id"]], priority)
                           for r in dearer):
-            text += f" It also {BETTER[priority]} than the bigger one" \
-                    f"{'s' if len(dearer) > 1 else ''} that can."
+            text += f" It also {BETTER[priority]} than the bigger " \
+                    f"{'ones' if len(dearer) > 1 else 'one'} that matched."
     else:
         mine = results[small["id"]]
         reason = (BETTER[priority] if _matters(best, priority) < _matters(mine, priority) else
@@ -124,8 +124,8 @@ def _verdict(name: str, rows: list[dict], results: dict[str, dict], priority: Pr
         text = f"{small['name']} is smaller and does the job too, but {fit['name']} {reason}."
     near = [r for r in took if not r["match"] and 0 <= small["passed"] - r["passed"] <= NEAR
             and r["size_b"] < small["size_b"]] if n_tests < SMALL else []
-    note = (f"{' and '.join(r['label'] for r in near)} came close. On {n_tests} tests, one or two "
-            "wrong answers can be luck, so add tests to be sure.") if near else None
+    note = (f"{' and '.join(r['label'].split(',')[0] for r in near)} came close, and on "
+            f"{n_tests} tests one or two wrong answers can be luck.") if near else None
     return {"fit": fit["id"], "smallest": small["id"], "note": note, "text": text,
             "title": f"{fit['name']} is the right size."}
 

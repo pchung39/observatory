@@ -99,7 +99,8 @@ export type Cell = { kind: string; answer: string | null; calls?: { name: string
 /** thinking_ms is null when the host reported thinking but did not show when it started. */
 export type TimeSplit = { waiting_ms: number; thinking_ms: number | null; writing_ms: number; hidden: boolean };
 export type ModelResult = {
-  id: string; name: string; current: boolean; passed: number; total: number; errors: number; cutoff: number;
+  /** `size_only`: added by the size check, so not one of the models you picked. */
+  id: string; name: string; current: boolean; size_only?: boolean; passed: number; total: number; errors: number; cutoff: number;
   cost_per_call: number | null; monthly_cost: number | null; median_ms: number | null; first_word_ms: number | null;
   broken?: string[]; fixed?: string[]; critical?: string[]; saving?: number | null;
   verdict?: "replace" | "close" | "not_yet" | "unclear"; why?: string; reasons?: string[]; cap?: number | null;
@@ -107,6 +108,12 @@ export type ModelResult = {
 };
 /** A model that took the tryout and went no further. `rest_*` is what giving it the other tests would take. */
 export type Out = { id: string; name: string; passed: number; total: number; why: string; test: string | null; rest_calls: number; rest_usd: number };
+/** One size of a model: tested, ready to be, or why it can't. `match`: it does the job, by the assessment's own rule. */
+export type SizeRow = { model: string; name: string; label: string; size_b: number; active_b: number | null; id: string | null; state: "tested" | "ready" | "unfit";
+  match: boolean | null; passed: number | null; total: number | null; why: string | null; caution: string | null };
+/** `fit` is the size that suits the job best, and `smallest` the smallest that does it at all: often the same. */
+export type SizeFamily = { name: string; rows: SizeRow[]; fit: string | null; smallest: string | null; title: string | null; text: string | null; note: string | null };
+export type SizeCheck = { families: SizeFamily[]; running: boolean; offer: { sizes: number; calls: number; typical_usd: number; max_usd: number; hosts: string[] } | null };
 export type Lab = { id: string; name: string; base_url: string; key_env: string };
 export type Step = { title: string; text: string; read: string[]; action: "copy" | "models" | "grid" };
 export type Assessment = {
@@ -137,3 +144,14 @@ export const times = (mine: number | null, yours: number | null, better: string,
   return { text: `${n >= 10 ? Math.round(n) : n.toFixed(1)}× ${r > 1 ? better : worse}`, tone: r > 1 ? "good" : "bad" };
 };
 export const secs = (ms: number | null | undefined) => (ms == null ? "—" : `${(ms / 1000).toFixed(1)} s`);
+
+/** Wait for a run that was given more to do, telling `left` how many calls are still to come. */
+export async function finish(root: string, runId: string, left: (n: number) => void) {
+  for (;;) {
+    const s = await api<RunStatus>(`/api/run/${runId}?${q({ path: root })}`);
+    left(Math.max(0, (s.planned ?? 0) - s.finished));
+    if (s.error) throw new Error(s.error);
+    if (s.done) return;
+    await new Promise((r) => setTimeout(r, 700));
+  }
+}
