@@ -78,7 +78,7 @@ export function Icon({ name, size = 16 }: { name: string; size?: number }) {
 /** Brand colour and letter for each lab and host. Unknown names get a steady colour of their own. */
 const MARKS: Record<string, [string, string]> = {
   anthropic: ["#d97757", "A"], openai: ["#0d0d0d", "O"], google: ["linear-gradient(135deg,#4285f4,#9b72cb 55%,#d96570)", "G"],
-  deepseek: ["#4d6bfe", "D"], meta: ["linear-gradient(135deg,#0081fb,#0064e0)", "M"], mistral: ["linear-gradient(180deg,#ffd800,#ff8205 50%,#e10500)", "M"],
+  deepseek: ["#4d6bfe", "D"], meta: ["linear-gradient(135deg,#0081fb,#0064e0)", "M"], mistral: ["#fa500f", "M"],
   moonshot: ["#16191e", "K"], kimi: ["#16191e", "K"], nvidia: ["#76b900", "N"], qwen: ["#615ced", "Q"], alibaba: ["#ff6a00", "A"],
   xai: ["#000000", "X"], "z.ai": ["#1f63ec", "Z"], zai: ["#1f63ec", "Z"], cohere: ["#39594d", "C"], openrouter: ["#5b5bd6", "R"],
   deepinfra: ["#2b6cb0", "D"], together: ["#0f6fff", "T"], fireworks: ["#6720ff", "F"], groq: ["#f55036", "G"], cerebras: ["#f15a29", "C"],
@@ -96,6 +96,16 @@ const MAKERS: Record<string, string> = {
 /** The lab behind a model id like "deepseek/deepseek-v4.1", by its usual name. */
 export const maker = (model: string) => { const org = model.split("/")[0]; return MAKERS[org] ?? org.charAt(0).toUpperCase() + org.slice(1); };
 
+/** Mistral's own mark: an M of square pixels, in five rows from yellow to red, or in one colour. */
+const MISTRAL = [["#ffd800", "1 5"], ["#ffaf00", "1 2 4 5"], ["#ff8205", "1 2 3 4 5"], ["#fa500f", "1 3 5"], ["#e10500", "0 1 2 4 5 6"]];
+export function MistralMark({ size = 40, fill }: { size?: number; fill?: string }) {
+  return (
+    <svg width={size} height={size * 5 / 7} viewBox="0 0 7 5" shapeRendering="crispEdges" aria-hidden="true">
+      {MISTRAL.map(([colour, cols], y) => cols.split(" ").map((x) => <rect key={x + y} x={x} y={y} width="1" height="1" fill={fill ?? colour} />))}
+    </svg>
+  );
+}
+
 export function Logo({ name, size = 18 }: { name: string; size?: number }) {
   const n = name.toLowerCase();
   const key = Object.keys(MARKS).sort((a, b) => b.length - a.length).find((k) => n.includes(k));
@@ -105,7 +115,7 @@ export function Logo({ name, size = 18 }: { name: string; size?: number }) {
     const h = [...n].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7);
     bg = `hsl(${h} 42% 46%)`; letter = name.trim().charAt(0).toUpperCase() || "?";
   }
-  return <i className="pmark" aria-hidden="true" style={{ background: bg, width: size, height: size, fontSize: size * 0.56, }}>{letter}</i>;
+  return <i className="pmark" aria-hidden="true" style={{ background: bg, width: size, height: size, fontSize: size * 0.56, }}>{key === "mistral" ? <MistralMark size={size * 0.62} fill="#fff" /> : letter}</i>;
 }
 
 /** What became of one answer. A shape as well as a colour, so neither is needed alone. */

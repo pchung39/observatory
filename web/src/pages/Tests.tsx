@@ -4,7 +4,7 @@ import { arrows, Band, Desk, Foot, Note, Switch } from "../Desk";
 import { Engraving } from "../Engraving";
 import { grouped } from "../groups";
 import ModelPicker from "../ModelPicker";
-import { Icon, Logo, Spinner } from "../ui";
+import { Icon, Logo, MistralMark, Spinner } from "../ui";
 
 /** Labs and OpenRouter spell versions differently: claude-sonnet-4-5 and claude-sonnet-4.5. */
 const dash = (s: string) => s.toLowerCase().replace(/\./g, "-");
@@ -136,11 +136,21 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
               <button className="btn go" onClick={run} disabled={busy || noKey || !preview}>{busy ? <><Spinner />Drafting, this can take a few minutes</> : <>Send and draft tests<Icon name="arrow" size={17} /></>}</button></Foot>
           : <Foot say="Nothing is sent" more="Everything stays on this machine at this step.">
               <button className="btn go" onClick={start} disabled={busy}>{busy ? <><Spinner />Opening</> : <>Start with a blank test<Icon name="arrow" size={17} /></>}</button></Foot>}>
-        <Band kicker={`Tests for ${id}`} title={ai ? "Draft with AI" : "Write your own"} sub={ai ? preview?.model : undefined} art={art} />
+        <Band kicker={`Tests for ${id}`} title={ai ? "Draft with AI" : "Write your own"} art={art} />
         {error && <Note title="That didn't work." tone="bad">{error}</Note>}
         {ai && noKey && <Note title="Drafting needs a key." tone="warn">Run <code>export OPENROUTER_API_KEY=…</code> in the terminal that starts Observatory, then restart it.</Note>}
-        <p className="lead">{ai ? "Mistral 5 Nano reads the code around your call and drafts 10 tests. You check every one before anything runs."
-          : "Start with a blank test and fill in examples you already know the answer to. About 10 is a good start."}</p>
+        {ai ? (
+          <section className="writer" aria-label="Who writes the tests">
+            <span><MistralMark size={52} /></span>
+            <div><small>Written by</small><h2>Mistral 5 Nano</h2>{preview && <code>{String(preview.settings.model)}</code>}</div>
+            <ul>
+              <li><Icon name="check" size={14} />Reads the code around your call and drafts 10 tests</li>
+              <li><Icon name="check" size={14} />You check every one before anything runs</li>
+              <li><Icon name="x" size={14} />Never grades an answer. Fixed rules do that</li>
+            </ul>
+            {demo && <p>In demo mode Mistral isn't called. The tests are made up.</p>}
+          </section>
+        ) : <p className="lead">Start with a blank test and fill in examples you already know the answer to. About 10 is a good start.</p>}
         {ai ? preview && (
           <>
             <section className="facts"><h2>What will be sent</h2><dl>
