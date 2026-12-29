@@ -51,7 +51,8 @@ export type Recent = {
 };
 export type Start = { recent: Recent[]; examples: { name: string; about: string; source: string }[] };
 
-export type DraftCase = { id: string; tags: string[]; why?: string; input: Record<string, string>; expect: Record<string, unknown>; critical: boolean; calls?: ExpectedCalls | null };
+export type DraftCase = { id: string; tags: string[]; why?: string; input: Record<string, string>; expect: Record<string, unknown>; critical: boolean; calls?: ExpectedCalls | null;
+  /** The user has read it and agrees. Kept on this page only, never sent. */ ok?: boolean };
 export type Draft = {
   summary: string; system: string; user: string; inputs: string[]; json_output: boolean; critical: string[]; cases: DraftCase[];
   request: AppRequest;

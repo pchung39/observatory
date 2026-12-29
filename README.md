@@ -75,9 +75,9 @@ the run doesn't start.
       Choose a folder or a GitHub link. Observatory reads the code without running it, lists the AI calls it finds, and shows how your app uses each one.
     </td>
     <td width="50%" valign="top">
-      <img src="docs/assets/tests.jpg" alt="The Tests page: ten tests grouped by kind, with the right answer of one highlighted"><br>
+      <img src="docs/assets/tests.jpg" alt="The Tests page: one test, with what the app sends beside the answer a model must give"><br>
       <b>2. Tests</b><br>
-      Mistral 5 Nano drafts 10 tests, or you write your own. Each has an input and a right answer. You check and approve them all.
+      Mistral 5 Nano drafts 10 tests, or you write your own. Each has an input and a right answer. You read them one at a time, fix what is wrong, and approve them.
     </td>
   </tr>
   <tr>

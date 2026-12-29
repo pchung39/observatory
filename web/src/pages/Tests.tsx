@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { api, callText, type Call, type Draft, type DraftCase, type ExpectedCalls, type Frontier, type Keys, type Lab, type Preview, type Tool, type ToolInput } from "../api";
 import { arrows, Band, Desk, Foot, Note, Switch } from "../Desk";
 import { Engraving } from "../Engraving";
@@ -8,6 +8,10 @@ import { Icon, Logo, MistralMark, Spinner } from "../ui";
 
 /** Labs and OpenRouter spell versions differently: claude-sonnet-4-5 and claude-sonnet-4.5. */
 const dash = (s: string) => s.toLowerCase().replace(/\./g, "-");
+
+/** Whether the list and the chosen test take turns on the screen. */
+const phone = window.matchMedia("(max-width: 820px)");
+const onPhone = (f: () => void) => { phone.addEventListener("change", f); return () => phone.removeEventListener("change", f); };
 
 /** What the middle shows: the prompt, the current model, or one test by its place in the draft. */
 type At = "prompt" | "model" | number;
@@ -32,6 +36,7 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
   const [leaving, setLeaving] = useState(false);
   const [at, setAt] = useState<At>(0);
   const [open, setOpen] = useState(false); // on a phone the list and the chosen thing take turns
+  const small = useSyncExternalStore(onPhone, () => phone.matches);
   const show = (x: At) => { setAt(x); setOpen(true); window.scrollTo(0, 0); };
   // A prompt that couldn't be read is the first thing to put right. Otherwise the tests are.
   const begin = (d: Draft) => { setDraft(d); setAt(d.request.copied ? 0 : "prompt"); setOpen(false); };
@@ -47,6 +52,9 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
       if (guess) setCurrent(guess.model);
     }).catch(() => undefined);
   }, [root, id, call, hints]);
+
+  // Going on to the next test keeps its row in view on the left.
+  useEffect(() => { document.querySelector('.side-scroll [aria-current="true"]')?.scrollIntoView({ block: "nearest" }); }, [at]);
 
   const run = async () => {
     setBusy(true); setError(null);
@@ -105,7 +113,7 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
 
   // Every test sends the same inputs, so one named in the message after a test was written is filled in empty.
   const names = draft ? [...new Set([...draft.inputs, ...(draft.request.copied ? [] : placeholders(draft.user))])] : [];
-  const ready = draft ? draft.cases.map((c) => ({ ...c, input: Object.fromEntries(names.map((n) => [n, c.input[n] ?? ""])) })) : [];
+  const ready = draft ? draft.cases.map(({ ok: _, ...c }) => ({ ...c, input: Object.fromEntries(names.map((n) => [n, c.input[n] ?? ""])) })) : [];
   const undone = ready.map((c, i) => [c, unfinished(c, draft?.request.tools), i] as const).filter(([, why]) => why);
   const noKey = !!keys && !keys.OPENROUTER_API_KEY;
   const env = direct ? keyEnv : "OPENROUTER_API_KEY";
@@ -181,11 +189,17 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
   const add = () => {
     let n = cases.length + 1;
     while (cases.some((x) => x.id === `test-${n}`)) n++;
-    const c: DraftCase = { id: `test-${n}`, tags: [], why: "", critical: false,
+    const c: DraftCase = { ok: true, id: `test-${n}`, tags: [], why: "", critical: false,
       input: Object.fromEntries(draft.inputs.map((k) => [k, ""])), expect: draft.json_output || draft.request.tools ? {} : { contains: "" },
       ...(draft.request.tools ? { calls: { must: null, never: [], none: false } } : {}) };
     setDraft({ ...draft, cases: [...cases, c] }); show(cases.length);
   };
+  // A drafted test is a suggestion until the user has read it. One they wrote themselves needs no second look.
+  const checked = (c: DraftCase) => c.ok && !unfinished(c, draft.request.tools);
+  const own = draft.origin === "own", done = own ? cases.length : cases.filter(checked).length, here = typeof at === "number" ? order.indexOf(at) : -1;
+  const next = [...order.slice(here + 1), ...order.slice(0, here + 1)].find((i) => i !== at && !checked(cases[i]));
+  const reading = !!cur && (open || !small); // on a phone the list hides the test
+  const agree = () => { if (typeof at === "number") setDraft({ ...draft, cases: cases.map((c, i) => (i === at ? { ...c, ok: true } : c)) }); if (next !== undefined) show(next); };
   const row = (x: At) => ({ "aria-current": at === x || undefined, onClick: () => show(x) });
   const guessed = !draft.request.copied && draft.origin !== "own";
 
@@ -199,7 +213,7 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
           <li><button {...row("model")}><span className="art">{picked ? <Logo name={picked.provider} size={36} /> : <Icon name="target" size={18} />}</span><b>{picked?.name ?? "Your current model"}</b>
             <small className={`say ${picked ? "" : "red"}`}>{picked ? "Your model now, the one to beat" : "Choose it"}</small></button></li>
         </ul>
-        <h2 className="again">Tests<span>{cases.length}</span></h2>
+        <h2 className="again">Tests<span>{done < cases.length ? `${done} of ${cases.length} checked` : cases.length}</span></h2>
         <div className="side-scroll" onKeyDown={arrows}>
           {groups.map((g) => (
             <Fragment key={g.name}>
@@ -207,7 +221,7 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
               <ul>{g.tests.map(({ t: c, i }) => {
                 const todo = unfinished(c, draft.request.tools);
                 return (
-                  <li key={i}><button {...row(i)}><span className="art no">{order.indexOf(i) + 1}</span><b>{c.id}</b>{c.critical && <i className="red">Critical</i>}
+                  <li key={i}><button {...row(i)}><span className={`art no ${!own && checked(c) ? "yes" : ""}`}>{!own && checked(c) ? <Icon name="check" size={17} /> : order.indexOf(i) + 1}</span><b>{c.id}</b>{c.critical && <i className="red">Critical</i>}
                     <small className={todo ? "say red" : ""}>{todo ? `${todo[0].toUpperCase()}${todo.slice(1)} yet` : answerLine(c)}</small></button></li>
                 );
               })}</ul>
@@ -221,10 +235,13 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
       </>}
       foot={leaving
         ? <Foot say="Discard these tests?" more="They aren't saved anywhere yet."><button className="btn" onClick={() => setLeaving(false)}>Keep them</button><button className="btn red" onClick={restart}>Discard them</button></Foot>
-        : <Foot say={`${cases.length} test${cases.length === 1 ? "" : "s"}${critical ? `, ${critical} critical` : ""}`}
-            more={blocked ? <button className="todo" onClick={() => show(blocked[1])}>{blocked[0]}</button> : "Every model gets all of them. Fixed rules check the answers, never a model."}>
-            <button className="btn" disabled={busy || drafting} onClick={() => (draft === blank ? restart() : setLeaving(true))}>Start over</button>
-            <button className="btn go" onClick={save} disabled={busy || !!blocked}>Approve {cases.length === 1 ? "1 test" : `${cases.length} tests`}<Icon name="arrow" size={17} /></button></Foot>}>
+        : <Foot say={done < cases.length ? `${done} of ${cases.length} checked` : `${cases.length} test${cases.length === 1 ? "" : "s"}${blocked ? "" : " ready"}${critical ? `, ${critical} critical` : ""}`}
+            more={blocked ? <button className="todo" onClick={() => show(blocked[1])}>{blocked[0]}</button> : done < cases.length ? "A wrong test gives a wrong verdict, so read each one." : "Every model gets all of them. Fixed rules check the answers, never a model."}>
+            <button className="link over" disabled={busy || drafting} onClick={() => (draft === blank ? restart() : setLeaving(true))}>Start over</button>
+            {done < cases.length && <button className="btn" onClick={save} disabled={busy || !!blocked}>Approve all {cases.length}</button>}
+            {done === cases.length ? <button className="btn go" onClick={save} disabled={busy || !!blocked}>Approve {cases.length === 1 ? "1 test" : `${cases.length} tests`}<Icon name="arrow" size={17} /></button>
+              : reading && !checked(cur) ? <button className="btn go" onClick={agree} disabled={!!unfinished(cur, draft.request.tools)}>{next === undefined ? "Looks right" : "Looks right, next test"}<Icon name={next === undefined ? "check" : "arrow"} size={17} /></button>
+              : <button className="btn go" onClick={() => show(cur && !checked(cur) ? at : next!)}>{done ? "Next test" : "Check the tests"}<Icon name="arrow" size={17} /></button>}</Foot>}>
       {at === "prompt" ? <PromptPane draft={draft} setDraft={setDraft} art={art} error={error} />
         : at === "model" ? (
           <>
@@ -252,7 +269,8 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
               <p className="hint">A rough number is fine. It turns the price of a call into a cost a month.</p></div></section>
           </>
         ) : cur && typeof at === "number" ? <TestPane key={`${at}:${cases.length}`} c={cur} inputs={draft.inputs} tools={draft.request.tools} json={draft.json_output}
-              pos={`Test ${order.indexOf(at) + 1} of ${cases.length}`} group={groups.length > 1 ? groups.find((g) => g.tests.some((x) => x.i === at))?.name : undefined} art={art} error={error} onChange={(c) => update(at, c)} />
+              pos={`Test ${order.indexOf(at) + 1} of ${cases.length}`} group={groups.length > 1 ? groups.find((g) => g.tests.some((x) => x.i === at))?.name : undefined} art={art} error={error}
+              drafted={!own} fresh={own || !done} onChange={(c) => update(at, c)} />
           : <div className="empty"><h1>No tests yet</h1><p>Give each test an input and the right answer. Every model gets all of them.</p><button className="btn" onClick={add}><Icon name="plus" size={15} />Write one</button></div>}
     </Desk>
   );
@@ -334,34 +352,62 @@ function answerLine(c: DraftCase): string {
   return e.length ? e.map(([k, v]) => `${k} = ${typeof v === "string" ? v : JSON.stringify(v)}`).join(", ") : "no right answer yet";
 }
 
-/** The input, then the right answer, marked like the line of code it stands for. */
-function TestPane({ c, inputs, tools, json, pos, group, art, error, onChange }: {
-  c: DraftCase; inputs: string[]; tools?: Tool[] | null; json: boolean; pos: string; group?: string; art: ReactNode; error: string | null; onChange: (c: DraftCase | null) => void;
+/** Every exact value a right answer needs, to point it out in the input it should come from. */
+const wanted = (c: DraftCase) => [...Object.values(c.expect), ...Object.values(c.calls?.must?.arguments ?? {})]
+  .filter((v) => typeof v === "string" || typeof v === "number").map((v) => String(v).trim()).filter((v) => v.length > 1);
+
+/** Text to read first and edit second: it grows with what is in it, and points out the `marks` found there. */
+function Text({ value, onChange, label, placeholder, marks = [], line }: {
+  value: string; onChange: (v: string) => void; label: string; placeholder?: string; marks?: string[]; line?: boolean;
 }) {
-  const keys = inputs.length ? inputs : Object.keys(c.input);
+  const find = marks.length ? new RegExp(`(?<![\\w-])(${marks.map((m) => m.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\w-])`, "gi") : null;
+  return (
+    <span className="grow">
+      <span aria-hidden="true">{find ? value.split(find).map((x, i) => (i % 2 ? <mark key={i}>{x}</mark> : x)) : value || placeholder}{"\u200b"}</span>
+      <textarea rows={1} aria-label={label} placeholder={placeholder} value={value} onChange={(e) => onChange(line ? e.target.value.replace(/\n/g, " ") : e.target.value)} />
+    </span>
+  );
+}
+
+/** One decision: is this answer right for this input? What it is for comes first, what a miss costs comes last. */
+function TestPane({ c, inputs, tools, json, pos, group, art, error, drafted, fresh, onChange }: {
+  c: DraftCase; inputs: string[]; tools?: Tool[] | null; json: boolean; pos: string; group?: string; art: ReactNode; error: string | null;
+  drafted: boolean; fresh: boolean; onChange: (c: DraftCase | null) => void;
+}) {
+  const keys = inputs.length ? inputs : Object.keys(c.input), marks = wanted(c), step = !!tools?.length;
+  const stake = (critical: boolean, icon: string, name: string, text: string) => (
+    <button role="radio" aria-checked={c.critical === critical} onClick={() => onChange({ ...c, critical })}><Icon name={icon} size={18} /><span><b>{name}</b><small>{text}</small></span><i /></button>);
   return (
     <>
       <Band kicker={group ?? "Test"} title={<input aria-label="Test name" value={c.id} spellCheck={false} onChange={(e) => onChange({ ...c, id: e.target.value.replace(/\s+/g, "-") })} />} sub={pos} art={art} />
       {error && <Note title="That didn't work." tone="bad">{error}</Note>}
-      <div className="tools-bar">
-        <Switch tone="red" on={c.critical} onChange={(critical) => onChange({ ...c, critical })}><b>Critical</b> one miss rules a model out</Switch>
-        <TagInput tags={c.tags} onChange={(tags) => onChange({ ...c, tags })} />
-        <button className="link" onClick={() => onChange(null)} aria-label={`Delete ${c.id}`}><Icon name="trash" size={15} />Delete</button>
+      <header className="ask">
+        <h2>{drafted ? `Is this the right ${step ? "first step" : "answer"}?` : `What is the right ${step ? "first step" : "answer"}?`}</h2>
+        <Text line value={c.why ?? ""} label="Why this test matters" placeholder="Say why this test matters (optional)" onChange={(why) => onChange({ ...c, why })} />
+        {fresh && <p><Icon name="pen" size={14} />{drafted ? "Read the input, then the answer. Click any text to change it." : "Fill in both sides with an example you already know the answer to."}</p>}
+      </header>
+      <div className={`pair ${step ? "even" : ""}`}>
+        <section className="slip"><h3>Your app sends</h3>
+          {keys.length === 0 && <p className="hint">Your message has no {"{inputs}"} yet, so every test would send the same thing.</p>}
+          {keys.map((k) => (
+            <div key={k} className={(c.input[k] ?? "").length > 400 ? "long" : ""}>{keys.length > 1 && <code>{k}</code>}
+              <Text value={c.input[k] ?? ""} label={k} marks={marks} placeholder={`An example ${k.replace(/_/g, " ")}`} onChange={(v) => onChange({ ...c, input: { ...c.input, [k]: v } })} /></div>
+          ))}
+        </section>
+        <span className="to" aria-hidden="true"><Icon name="arrow" size={18} /></span>
+        <section className="slip key"><h3>{step ? "The model should" : "The model must answer"}</h3>
+          {step ? <CallsEditor c={c} tools={tools!} json={json} onChange={onChange} />
+            : <AnswerEditor expect={c.expect} onChange={(expect) => onChange({ ...c, expect })} />}
+        </section>
       </div>
-      <section className="sec"><h2>Input</h2><div>
-        {keys.length === 0 && <p className="hint">Your message has no {"{inputs}"} yet, so every test would send the same thing.</p>}
-        {keys.map((k) => (
-          <label key={k} className="stackv"><code>{k}</code>
-            <textarea className="field" rows={Math.min(10, Math.max(2, Math.ceil((c.input[k] ?? "").length / 90) + (c.input[k] ?? "").split("\n").length - 1))}
-              value={c.input[k] ?? ""} onChange={(e) => onChange({ ...c, input: { ...c.input, [k]: e.target.value } })} /></label>
-        ))}
-      </div></section>
-      <section className="sec key"><h2>Right answer</h2>
-        {tools?.length ? <CallsEditor c={c} tools={tools} json={json} onChange={onChange} />
-          : <AnswerEditor expect={c.expect} onChange={(expect) => onChange({ ...c, expect })} />}</section>
-      <section className="sec"><h2>Why it matters</h2><div>
-        <textarea className="field" rows={2} value={c.why ?? ""} aria-label="Why it matters" placeholder="What goes wrong in the app if a model gets this one wrong"
-          onChange={(e) => onChange({ ...c, why: e.target.value })} /></div></section>
+      <section className="stakes"><h2 id="stakes">If a model gets it wrong</h2>
+        <div role="radiogroup" aria-labelledby="stakes">
+          {stake(false, "rule", "It loses a point", "Counts like any other test")}
+          {stake(true, "target", "It's ruled out", "Critical: for mistakes you can't afford")}
+        </div>
+      </section>
+      <footer className="tidy"><span>Tags</span><TagInput tags={c.tags} onChange={(tags) => onChange({ ...c, tags })} />
+        <button className="link" onClick={() => onChange(null)} aria-label={`Delete ${c.id}`}><Icon name="trash" size={15} />Delete this test</button></footer>
     </>
   );
 }
@@ -399,7 +445,7 @@ function CallsEditor({ c, tools, json, onChange }: { c: DraftCase; tools: Tool[]
   return (
     <div>
       <div className="seg" role="group" aria-label="What the model should do">
-        {([["must", "Calls a tool"], ["never", "Must not call"], ["none", "Answers without a tool"]] as const).map(([m, label]) => <button key={m} aria-pressed={mode === m} onClick={() => pick(m)}>{label}</button>)}
+        {([["must", "Call a tool"], ["never", "Avoid a tool"], ["none", "Just answer"]] as const).map(([m, label]) => <button key={m} aria-pressed={mode === m} onClick={() => pick(m)}>{label}</button>)}
       </div>
       {mode === "must" && (
         <>
@@ -454,33 +500,38 @@ function ArgField({ name, input, value, onChange }: { name: string; input: ToolI
   );
 }
 
+/** Keeps what was typed while it still means the same value, so "1.0" can become "1.05". */
+function Value({ v, label, onChange }: { v: unknown; label: string; onChange: (v: unknown) => void }) {
+  const [text, setText] = useState(show(v));
+  const same = JSON.stringify(read(text)) === JSON.stringify(v);
+  return <Text line value={same ? text : show(v)} label={label} placeholder="value" onChange={(s) => { setText(s); onChange(read(s)); }} />;
+}
+
 function AnswerEditor({ expect, onChange }: { expect: Record<string, unknown>; onChange: (e: Record<string, unknown>) => void }) {
   const mode = "contains" in expect ? "contains" : "fields";
-  const rows = Object.entries(expect);
+  const rows = Object.entries(expect).length ? Object.entries(expect) : [["", ""] as [string, unknown]];
   const set = (i: number, k: string, v: unknown) => onChange(Object.fromEntries(rows.map((r, j) => (j === i ? [k, v] : r))));
   return (
-    <div>
-      <div className="seg" role="group" aria-label="How the answer is checked">
-        <button aria-pressed={mode === "contains"} onClick={() => mode !== "contains" && onChange({ contains: "" })}>Answer contains</button>
-        <button aria-pressed={mode === "fields"} onClick={() => mode !== "fields" && onChange({})}>JSON fields equal</button>
-      </div>
+    <div className="ans">
       {mode === "contains" ? (
-        <input className="field" aria-label="Text the answer must contain" value={String(expect.contains ?? "")} placeholder="Text the answer must contain"
-          onChange={(e) => onChange({ contains: e.target.value })} />
+        <div className="want"><p>Text that contains</p>
+          <Text line value={String(expect.contains ?? "")} label="Text the answer must contain" placeholder="The words that make it right" onChange={(v) => onChange({ contains: v })} /></div>
       ) : (
-        <div className="frows">
+        <>
           {rows.map(([k, v], i) => (
-            <div key={i} className="frow">
-              <input className="field code" aria-label="Field" value={k} placeholder="field.path" onChange={(e) => set(i, e.target.value, v)} />
-              <span>is</span>
-              <input className="field code" aria-label={`Value of ${k}`} value={show(v)} placeholder="value" onChange={(e) => set(i, k, read(e.target.value))} />
-              <button className="link" aria-label={`Remove ${k}`} onClick={() => onChange(Object.fromEntries(rows.filter((_, j) => j !== i)))}><Icon name="x" size={13} /></button>
+            <div key={i} className="want">
+              <p><input aria-label="Field" value={k} size={Math.max(6, k.length)} placeholder="field" spellCheck={false} onChange={(e) => set(i, e.target.value, v)} />is
+                {rows.length > 1 && <button className="link" aria-label={`Remove ${k || "this field"}`} onClick={() => onChange(Object.fromEntries(rows.filter((_, j) => j !== i)))}><Icon name="x" size={13} /></button>}</p>
+              <Value v={v} label={`Value of ${k}`} onChange={(x) => set(i, k, x)} />
             </div>
           ))}
-          <button className="link" onClick={() => onChange({ ...expect, "": "" })} disabled={"" in expect}><Icon name="plus" size={14} />Add a field</button>
-          {rows.length === 0 && <p className="hint">Add the fields a right answer must have.</p>}
-        </div>
+          <button className="link" onClick={() => onChange({ ...expect, "": "" })} disabled={rows.some(([k]) => !k)}><Icon name="plus" size={14} />Add a field</button>
+        </>
       )}
+      <div className="by" role="group" aria-label="How the answer is checked"><span>Check by</span>
+        <button aria-pressed={mode === "fields"} onClick={() => mode !== "fields" && onChange({ "": expect.contains ?? "" })}>JSON fields</button>
+        <button aria-pressed={mode === "contains"} onClick={() => mode !== "contains" && onChange({ contains: show(rows[0][1]) })}>Text it contains</button>
+      </div>
     </div>
   );
 }
