@@ -98,7 +98,7 @@ summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-s
 .band.tally { gap: 40px; justify-content: space-between; } .band.tally > div { flex: none; max-width: 60%; } .band.tally > span { position: static; flex: 0 1 480px; height: 80px; -webkit-mask: none; mask: none; }
 .band.tall { min-height: 176px; padding: 26px 24px; } .band.tall > div { max-width: 60%; } .band.tall h1 { margin-top: 4px; font-size: 42px; line-height: 1.04; letter-spacing: -.034em; text-wrap: balance; }
 .band .sub { margin-top: 10px; max-width: 56ch; font-size: 15.5px; color: #1f4d40; text-wrap: pretty; }
-.band input { width: min(100%, 22ch); padding: 0; border: 0; border-bottom: 1px dashed transparent; background: none; font: inherit; letter-spacing: inherit; } .band input:hover { border-color: #0d3f3380; } .band input:focus { outline: 0; border-bottom: 1px solid var(--orange); }
+.band input { width: min(100%, 22ch); height: 1.32em; margin: -.1em 0; padding: 0; border: 0; border-bottom: 1px dashed transparent; background: none; font: inherit; letter-spacing: inherit; } .band input:hover { border-color: #0d3f3380; } .band input:focus { outline: 0; border-bottom: 1px solid var(--orange); }
 
 .note { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 11px 24px; background: var(--bench); border-bottom: 1px solid var(--line); font-size: 14px; }
 .note.warn { background: var(--warn-wash); border-color: #ead49d; } .note.bad { background: var(--bad-wash); border-color: #ecc4bb; color: var(--ink); overflow-wrap: anywhere; white-space: pre-wrap; }
