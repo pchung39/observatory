@@ -116,18 +116,6 @@ export function Provider({ name }: { name: string }) {
   return <span className="prov"><Logo name={name} size={16} />{name}</span>;
 }
 
-/** How sure discovery is of a fact: seen in the code, inferred from it, or unknown. */
-export function Sure({ status }: { status: string }) {
-  const label = status === "observed" ? "seen in code" : status;
-  return (
-    <svg width="9" height="9" viewBox="0 0 10 10" role="img" aria-label={label} style={{ flex: "none" }}>
-      {status === "observed" ? <circle cx="5" cy="5" r="4" fill="currentColor" />
-        : status === "inferred" ? <circle cx="5" cy="5" r="3.3" fill="none" stroke="currentColor" strokeWidth="1.4" />
-          : <path d="M1.5 5h7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />}
-    </svg>
-  );
-}
-
 /** What became of one answer. A shape as well as a colour, so neither is needed alone. */
 export const OUTCOME: Record<string, string> = { pass: "Right", wrong: "Wrong", format: "Wrong format", cutoff: "Cut off", error: "No answer", missing: "No result" };
 const GLYPH: Record<string, ReactNode> = {

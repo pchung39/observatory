@@ -42,7 +42,7 @@ export default function App() {
     <div className="app">
       <Top demo={demo} steps={STEPS} step={step} reached={reached} project={project} onStep={visit} onProject={leave} />
       <div className="main fade" key={step}>
-        {step === 0 && scan && <Project scan={scan} onClose={leave}
+        {step === 0 && scan && <Project scan={scan} chosen={call?.id ?? null}
           onChoose={(c) => { setCall(c); work(c.id); go(1); }}
           onSaved={(w) => { work(w); go(2); }} />}
         {step === 1 && call && <Tests root={root} call={call} demo={demo} onSaved={(w) => { work(w); go(2); }} />}

@@ -34,7 +34,11 @@ export type AppRequest = {
   copied: boolean; fill_system: boolean; prefill: string | null; settings: Record<string, unknown>; max_tokens: number | null;
   parsing: { code_fence: boolean; prepend: string }; files: string[]; not_copied: string[];
 };
-export type Call = { id: string; agent: string | null; unsupported: string | null; request: AppRequest; workload: Workload; harness: Harness | null; snippet: { path: string; start: number; focus: number; lines: string[] } };
+/** What a call gives back: data the app reads, text, or tool calls. */
+export type Kind = "data" | "text" | "tools";
+/** One line of what happens around a call. `lead` is the part to read first, `rest` follows it as it is. */
+export type CallStep = { label: string; lead: string; rest: string; state: "seen" | "model" | "unsure"; full: string | null; cite: string | null };
+export type Call = { id: string; agent: string | null; unsupported: string | null; kind: Kind; steps: CallStep[]; request: AppRequest; workload: Workload; harness: Harness | null; snippet: { path: string; start: number; focus: number; lines: string[] } };
 export type Scan = {
   root: string; files_read: number; calls: Call[]; other_calls: CallSite[]; possible: { path: string; line: number; why: string }[];
   notes: string[]; project: { workloads?: { id: string }[]; cases?: Record<string, unknown[]>; error?: string } | null;
