@@ -13,7 +13,8 @@ const RANK = { replace: 0, close: 1, not_yet: 2, unclear: 2 } as const;
 const ordered = (models: ModelResult[]) => [...models].sort((x, y) => Number(y.current) - Number(x.current)
   || RANK[x.verdict ?? "unclear"] - RANK[y.verdict ?? "unclear"] || y.passed - x.passed);
 type Filter = "all" | "differ" | "critical";
-type Jump = (test: string) => void;
+type Jump = (test: string, who?: string) => void;
+const PICKED = "Side by side"; // the models you picked, as a choice in the test breakdown
 
 export default function Assessment({ kind, root, runId, onGo }: { kind: Kind; root: string; runId: string; onGo: (step: number) => void }) {
   const [a, setA] = useState<A | null>(null);
@@ -21,6 +22,7 @@ export default function Assessment({ kind, root, runId, onGo }: { kind: Kind; ro
   const [method, setMethod] = useState(false);
   const [open, setOpen] = useState(-1); // none chosen yet: the first in the list
   const [filter, setFilter] = useState<Filter>("all");
+  const [set, setSet] = useState(PICKED); // whose answers the test breakdown shows
   const [at, setAt] = useState("verdict"); // the section being read
 
   const load = useCallback(() => api<A>(`/api/assessment/${runId}?${q({ path: root })}`).then((x) => setA({ ...x, models: ordered(x.models) })).catch((e) => setError(e.message)), [root, runId]);
@@ -35,7 +37,7 @@ export default function Assessment({ kind, root, runId, onGo }: { kind: Kind; ro
   const cur = a.models.find((m) => m.current)!;
   const best = a.models.find((m) => m.id === a.best);
   const visit = (id: string) => { document.getElementById(id)?.scrollIntoView({ behavior: "smooth" }); setAt(id); };
-  const jump: Jump = (test) => { setFilter("all"); setOpen(Math.max(0, a.tests.findIndex((t) => t.id === test))); visit("every-test"); };
+  const jump: Jump = (test, who = PICKED) => { setSet(who); setFilter("all"); setOpen(Math.max(0, a.tests.findIndex((t) => t.id === test))); visit("every-test"); };
   const critCount = a.tests.filter((t) => t.critical).length;
   // the models you picked, and any other size that turned out to be the one to use; the rest are under "The right size"
   const fits = new Set(fit.sizes?.families.map((f) => f.fit));
@@ -43,7 +45,7 @@ export default function Assessment({ kind, root, runId, onGo }: { kind: Kind; ro
   const many = main.length > 1;
   const matches = main.filter((m) => m.verdict === "replace" || m.verdict === "close").length;
   /** Who the test breakdown shows at a time: all of them at once would be too many columns to read. */
-  const sets: [string, ModelResult[]][] = [["Side by side", main], ...(a.models.length > main.length ? fit.sizes?.families ?? [] : [])
+  const sets: [string, ModelResult[]][] = [[PICKED, main], ...(a.models.length > main.length ? fit.sizes?.families ?? [] : [])
     .map((f): [string, ModelResult[]] => [f.name, [cur, ...f.rows.flatMap((r) => a.models.find((m) => m.id === r.id) ?? [])]])];
   const right = fit.sizes?.families.filter((f) => f.fit).map((f) => f.rows.find((r) => r.id === f.fit)!.name) ?? [];
   const differ = a.tests.filter((t) => new Set(main.map((m) => a.grid[m.id]?.[t.id]?.kind === "pass")).size > 1).length;
@@ -93,10 +95,10 @@ export default function Assessment({ kind, root, runId, onGo }: { kind: Kind; ro
           <Compare a={{ ...a, models: main }} cur={cur} critCount={critCount} />
         </section>
       )}
-      <SizeFit a={a} {...fit} />
+      <SizeFit a={a} {...fit} show={(family, test) => { if (test) return jump(test, family); setSet(family); setFilter("differ"); setOpen(-1); visit("every-test"); }} />
       {a.out.length > 0 && <WentOut a={a} root={root} onDone={load} />}
       {many && <Timing models={main} note={a.speed_note} />}
-      <EveryTest a={a} sets={sets} open={open} setOpen={setOpen} filter={filter} setFilter={setFilter} />
+      <EveryTest a={a} sets={sets} set={set} setSet={setSet} open={open} setOpen={setOpen} filter={filter} setFilter={setFilter} />
       <Next a={a} onGo={onGo} jump={jump} />
     </Desk>
   );
@@ -338,8 +340,7 @@ function Compare({ a, cur, critCount }: { a: A; cur: ModelResult; critCount: num
 const excerpt = (input: Record<string, string>) => (Object.values(input).find((v) => v?.trim()) ?? "").replace(/\s+/g, " ").trim().slice(0, 140) || "Empty input";
 
 /** The tests on the left with a mark for each model, and the chosen one in full on the right. */
-function EveryTest({ a: whole, sets, open, setOpen, filter, setFilter }: { a: A; sets: [string, ModelResult[]][]; open: number; setOpen: (i: number) => void; filter: Filter; setFilter: (f: Filter) => void }) {
-  const [set, setSet] = useState(sets[0][0]);
+function EveryTest({ a: whole, sets, set, setSet, open, setOpen, filter: wanted, setFilter }: { a: A; sets: [string, ModelResult[]][]; set: string; setSet: (name: string) => void; open: number; setOpen: (i: number) => void; filter: Filter; setFilter: (f: Filter) => void }) {
   const [shownSet, models] = sets.find(([name]) => name === set) ?? sets[0];
   const a = { ...whole, models };
   const kind = (m: ModelResult, id: string) => a.grid[m.id]?.[id]?.kind ?? "missing";
@@ -349,6 +350,7 @@ function EveryTest({ a: whole, sets, open, setOpen, filter, setFilter }: { a: A;
     all, critical: all.filter(({ t }) => t.critical),
     differ: all.filter(({ t }) => new Set(a.models.map((m) => kind(m, t.id) === "pass")).size > 1),
   };
+  const filter = views[wanted].length ? wanted : "all"; // these models may agree on every test
   const list = views[filter];
   const at = Math.max(0, list.findIndex((x) => x.i === open));
   const cur = list[at];
