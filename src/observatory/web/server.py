@@ -14,7 +14,7 @@ from observatory.contracts import ContractError, load_project
 from observatory.contracts.workload import Priority
 from observatory.plan import PlanError
 
-from . import demo, recent
+from . import demo, recent, sizecheck
 from . import workspace as ws
 from .assess import assess
 
@@ -38,6 +38,10 @@ def _guard(fn, *args, **kw) -> Any:
 
 class Open(BaseModel):
     source: str
+
+
+class Where(BaseModel):
+    path: str
 
 
 class Entry(BaseModel):
@@ -176,6 +180,17 @@ def run_final(run_id: str, body: Final) -> dict:
 @app.post("/api/run/{run_id}/full")
 def run_full(run_id: str, body: Full) -> dict:
     _guard(ws.full_test, _root(body.path), run_id, body.model)
+    return {"run_id": run_id}
+
+
+@app.get("/api/run/{run_id}/sizes")
+def run_sizes(run_id: str, path: str) -> dict:
+    return _guard(sizecheck.size_check, _root(path), run_id)
+
+
+@app.post("/api/run/{run_id}/sizes")
+def run_sizes_start(run_id: str, body: Where) -> dict:
+    _guard(sizecheck.start, _root(body.path), run_id)
     return {"run_id": run_id}
 
 

@@ -78,6 +78,7 @@ def assess(project: Project, run_id: str) -> dict:
         trials = view.trials[d]
         median = statistics.median(times) if times else None
         entry = {"id": d, "name": rep.names[d], "current": d == inc,
+                 "size_only": d in view.sizes,
                  "passed": row.passed, "total": row.cases, "errors": row.errors,
                  "cutoff": sum(c["kind"] == "cutoff" for c in cells.values()),
                  "cap": w.request.max_tokens,

@@ -205,3 +205,24 @@ def test_a_demo_saved_with_a_model_we_no_longer_list_still_opens(
     ws.save_tests(repo, call, draft, current, 2000)
     assert (ws.obs_dir(repo) / "offline" / "llama-3-1-8b.yaml").exists()
     assert ws.candidates(repo, call)["picks"]
+
+
+def test_the_demo_tests_the_other_sizes_of_its_finalists(repo: Path, offline: None) -> None:
+    call = ws.scan(repo)["calls"][0]["id"]
+    current = {"model": "openai/gpt-4.1", "name": "GPT-4.1", "input_per_mtok": 2.0,
+               "output_per_mtok": 8.0, "direct": None}
+    ws.save_tests(repo, call, ws.draft_tests(repo, call), current, 1000)
+    three = ("openai/gpt-oss-120b", "qwen/qwen3.5-9b", "ibm-granite/granite-4.2-8b")
+    picks = [p["deployment"] for p in ws.candidates(repo, call)["picks"] if p["model"] in three]
+    ws.use_models(repo, picks, call, "cost")
+    rid = ws.start_run(repo, call, 1.0)
+    _go_on(repo, rid)
+    client = TestClient(app)
+    c = client.get(f"/api/run/{rid}/sizes", params={"path": str(repo)}).json()
+    assert c["families"] and c["offer"]["sizes"] == sum(
+        r["state"] == "ready" for f in c["families"] for r in f["rows"])
+    assert client.post(f"/api/run/{rid}/sizes", json={"path": str(repo)}).status_code == 200
+    assert _go_on(repo, rid)["error"] is None
+    c = client.get(f"/api/run/{rid}/sizes", params={"path": str(repo)}).json()
+    assert c["offer"] is None and all(f["title"] for f in c["families"])
+    assert client.post(f"/api/run/{rid}/sizes", json={"path": str(repo)}).status_code == 400

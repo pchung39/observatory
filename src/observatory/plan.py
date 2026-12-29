@@ -202,6 +202,17 @@ def load_plan(path: Path) -> Plan:
         raise PlanError(f"no plan at {path}") from e
 
 
+def with_more(plan: Plan, project: Project, deployment_ids: list[str]) -> Plan:
+    """A new plan with more models, which take every test. What was agreed before stays as it is,
+    and so does the plan it was agreed in."""
+    more = build_plan(project, plan.workload, split=plan.split, deployment_ids=deployment_ids,
+                      repeats=plan.repeats, max_output_tokens=plan.max_output_tokens,
+                      budget_usd=plan.budget_usd or 0.0, case_ids=plan.case_ids)
+    return plan.model_copy(update={
+        "id": more.id, "created_at": more.created_at,
+        "deployments": [*plan.deployments, *more.deployments]})
+
+
 def rest_of(plan: Plan, deployment_id: str, *, with_current: bool) -> tuple[int, float]:
     """The calls, and the most they could cost, for a model that went out in the tryout to take the
     other tests. The current model needs them too when nobody went on."""

@@ -92,6 +92,7 @@ class RunView:
     lost_tests: int = 0  # tests an older run used that are no longer in the project
     tryout: tuple[str, ...] = ()  # the tests every model took first
     finalists: tuple[str, ...] | None = None  # who went on, best first; None: no tryout, or not yet
+    sizes: tuple[str, ...] = ()  # added later by the size check, so never in the tryout
 
     def went_out(self, dep_id: str) -> bool:
         """It took the tryout and no more."""
@@ -186,14 +187,16 @@ def _load(project: Project, run_id: str) -> RunView:
         results[d] = {cid: _case_result(per_case[cid]) for cid in case_ids if cid in per_case}
     return RunView(project, run_id, run.workload_id, cases, by_dep, results, uncertain,
                    case_ids, run.workload is not None, len(run.case_ids) - len(case_ids),
-                   tuple(run.tryout), None if run.finalists is None else tuple(run.finalists))
+                   tuple(run.tryout), None if run.finalists is None else tuple(run.finalists),
+                   tuple(run.sizes))
 
 
 def tryout_of(project: Project, run_id: str) -> Decision:
     """Who goes on from a run's tryout, and why the others do not, from its graded answers."""
     view = _load(project, run_id)
     w = view.project.workload(view.workload_id)
-    return decide([view.cases[c] for c in view.tryout], set(w.critical_errors), view.results,
+    took = {d: r for d, r in view.results.items() if d not in view.sizes}
+    return decide([view.cases[c] for c in view.tryout], set(w.critical_errors), took,
                   view.project.incumbent.id, w.priority,
                   {d.id: d.public_score for d in view.project.deployments
                    if d.public_score is not None})
@@ -208,7 +211,7 @@ def why_out(project: Project, run_id: str) -> dict[str, Out]:
     view, by_rule = _load(project, run_id), tryout_of(project, run_id)
     on = by_rule.finalists if view.finalists is None else view.finalists
     return {d: by_rule.out.get(d, LEFT_OUT) for d in view.trials
-            if d not in on and d != view.project.incumbent.id}
+            if d not in (*on, *view.sizes) and d != view.project.incumbent.id}
 
 
 def _median(values: list[float | None]) -> float | None:
@@ -427,8 +430,16 @@ def _next_steps(view: RunView, row: ScreenRow, dep: str) -> list[tuple[str, str]
     return steps
 
 
+def _whole(view: RunView) -> RunView:
+    """Without the sizes that have not taken every test yet: half the answers are not a result.
+    The size check says which those are."""
+    half = {d for d in view.sizes if len(view.results.get(d, {})) < len(view.run_case_ids)}
+    return replace(view, trials={d: t for d, t in view.trials.items() if d not in half},
+                   results={d: r for d, r in view.results.items() if d not in half})
+
+
 def build(project: Project, run_id: str) -> Report:
-    view = _load(project, run_id)
+    view = _whole(_load(project, run_id))
     project = view.project
     store = Store(project.root / "runs" / "observatory.db")
     try:

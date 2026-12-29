@@ -8,7 +8,7 @@
 """
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date
 
@@ -72,15 +72,16 @@ def _alike(a: Size, b: Size) -> bool:
         max(a.total_b, b.total_b) <= SAME_SIZE * min(a.total_b, b.total_b)
 
 
-def siblings(m: CatalogModel, models: Iterable[CatalogModel]) -> list[CatalogModel]:
+def siblings(m: CatalogModel, models: Iterable[CatalogModel],
+             rank: Callable[[str], int] = lambda _: 0) -> list[CatalogModel]:
     """Every size of this model, itself included, smallest first. The newest stands for each size,
-    except for the size of `m`, which is `m`."""
+    except for the size of `m`, which is `m`, unless `rank` puts another one's id higher."""
     key = family(m)
     if key is None or not size(m).total_b:
         return [m]
     out = [m]
     for x in sorted((x for x in models if x.id != m.id and family(x) == key and size(x).total_b),
-                    key=lambda x: (x.released or date.min, x.id), reverse=True):
+                    key=lambda x: (rank(x.id), x.released or date.min, x.id), reverse=True):
         if not any(_alike(size(x), size(y)) for y in out):
             out.append(x)
     return sorted(out, key=lambda x: (size(x).total_b or 0, x.id))
