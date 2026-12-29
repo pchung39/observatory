@@ -45,7 +45,7 @@ def remember(root: Path, source: str, calls: int) -> None:
 
 def _shown(root: Path, source: str, before: str | None) -> str:
     """How a person would write it: a repo's link, an example's name, or a folder under ~."""
-    source = source.strip()
+    source = ws.full_link(source)
     if ws.GITHUB.match(source):
         link = source.rstrip("/").removesuffix(".git")
         return link.removeprefix("https://").removeprefix("git@").replace(":", "/")

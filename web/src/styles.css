@@ -332,6 +332,7 @@ ul.plain { margin: 0; padding-left: 16px; font-size: 13.5px; line-height: 1.6; c
 .entry form:focus-within { box-shadow: 0 0 0 4px #17181612; }
 .entry form button:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
 .entry form > svg { flex: none; margin: auto 0 auto 16px; color: var(--quiet); }
+.entry form > svg { animation: en-icon .2s ease-out; } @keyframes en-icon { from { opacity: 0; scale: .8; } }
 .entry input { flex: 1; min-width: 0; height: 56px; padding: 0 12px; border: 0; outline: 0; background: none; font-size: 16px; }
 .entry input::placeholder { color: #6d6f68; }
 .entry form button { display: flex; align-items: center; gap: 9px; padding: 0 28px; border: 0; background: var(--ink); color: var(--paper); font-weight: 500; cursor: pointer; transition: background .2s; }
@@ -470,7 +471,7 @@ ul.plain { margin: 0; padding-left: 16px; font-size: 13.5px; line-height: 1.6; c
 .notes .info svg { color: var(--faint); }
 .switch.on-accent input:checked + .track { background: var(--accent); }
 
-@media (prefers-reduced-motion: reduce) { .strip span { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .strip span, .entry form > svg { animation: none !important; } }
 
 /* --- outcomes: one set of colours and shapes, wherever an answer is shown ------------------ */
 :root { --k-pass: #2a9150; --k-wrong: #d9512f; --k-warn: #d99a1c; --k-none: #a9b0be; --k-wait: #e4e7ee; }

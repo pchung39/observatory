@@ -165,3 +165,21 @@ def test_each_project_says_where_you_left_off(client: TestClient, repo: Path,
         store.update_run(run)
         assert _recent(client)[0]["stage"] == stage
     store.close()
+
+
+# links ----------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("link", [
+    "https://github.com/acme/notes", "github.com/acme/notes", "www.github.com/acme/notes.git",
+    "http://github.com/acme/notes/", "git@github.com:acme/notes.git"])
+def test_a_github_link_opens_however_it_is_written(client: TestClient, link: str) -> None:
+    (ws.HOME / "repos" / "notes").mkdir(parents=True)  # cloned before, so no network
+    assert client.post("/api/open", json={"source": link}).status_code == 200
+    assert _recent(client)[0]["shown"] == "github.com/acme/notes"
+
+
+@pytest.mark.parametrize("link", ["https://example.com/acme/notes", "https://github.com/acme",
+                                  "github.com/acme", "git@gitlab.com:acme/notes.git"])
+def test_any_other_link_gets_a_plain_answer(client: TestClient, link: str) -> None:
+    r = client.post("/api/open", json={"source": link})
+    assert r.status_code == 400 and "github.com/org/repo" in r.json()["detail"]

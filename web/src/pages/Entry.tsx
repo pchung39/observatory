@@ -1,11 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, type Recent, type Scan, type Start } from "../api";
-import { DemoNote, Icon, LogoMark, Spinner } from "../ui";
+import { DemoNote, GitHubMark, Icon, LogoMark, Spinner } from "../ui";
 
 const STAGE: Record<Recent["stage"], string> = {
   calls: "", tests: "Tests ready", running: "Running now", choose: "Choose who goes on", results: "Results ready", stopped: "Run stopped early",
 };
 const calls = (n: number) => (n === 0 ? "No AI calls found" : `${n} AI call${n === 1 ? "" : "s"} found`);
+
+const LINK = /^\s*(https?:|git@|www\.|github\.com)/i; // what is typed is a link, not a folder
 
 /** "2 hours ago" or "yesterday" for a week, then the date. */
 function ago(iso: string | null): string {
@@ -46,7 +48,7 @@ export default function Entry({ demo, onOpen }: { demo: boolean; onOpen: (scan: 
       <main>
         <h1>Open a project</h1>
         <form onSubmit={submit}>
-          <Icon name="folder" size={19} />
+          {LINK.test(source) ? <GitHubMark size={19} /> : <Icon name="folder" size={19} />}
           <input aria-label="Folder or GitHub link" placeholder="Folder or GitHub link" value={source} onChange={(e) => setSource(e.target.value)}
             autoComplete="off" autoCapitalize="off" spellCheck={false} autoFocus />
           <button disabled={busy !== null}>{busy !== null && busy === source.trim() ? <><Spinner />Reading</> : "Open"}</button>

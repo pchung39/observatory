@@ -50,6 +50,7 @@ HOME = Path.home() / ".observatory"  # what Observatory keeps outside your proje
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples"
 EXAMPLE_ABOUT = {"receipts": "An expense app that reads receipts",
                  "support-logs": "A support tool that finds an ID in logs"}
+LINK = re.compile(r"^(https?://|git@|(www\.)?github\.com/)", re.I)
 GITHUB = re.compile(r"^(https://github\.com/|git@github\.com:)[\w.-]+/[\w.-]+?(\.git)?/?$")
 
 
@@ -80,9 +81,15 @@ def _open_example(name: str) -> Path:
     return dest
 
 
+def full_link(source: str) -> str:
+    """A GitHub link as git needs it, however it was written: github.com/org/repo works too."""
+    return re.sub(r"^(https?://)?(www\.)?github\.com/", "https://github.com/", source.strip(),
+                  flags=re.I)
+
+
 def open_source(source: str) -> Path:
     """A local folder as it is, a GitHub repo cloned (shallow) once and reused, or an example."""
-    source = source.strip()
+    source = full_link(source)
     if source.startswith("example:"):
         return _open_example(source.removeprefix("example:"))
     if GITHUB.match(source):
@@ -97,6 +104,8 @@ def open_source(source: str) -> Path:
             if r.returncode != 0:
                 raise WorkspaceError(f"git clone failed: {r.stderr.strip()[-300:]}")
         return dest
+    if LINK.match(source):
+        raise WorkspaceError("Observatory opens GitHub repos, with a link like github.com/org/repo")
     path = Path(source).expanduser().resolve()
     if not path.is_dir():
         raise WorkspaceError(f"There is no folder at {source}")
