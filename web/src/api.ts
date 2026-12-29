@@ -40,6 +40,13 @@ export type Scan = {
   notes: string[]; project: { workloads?: { id: string }[]; cases?: Record<string, unknown[]>; error?: string } | null;
 };
 
+/** A project opened before, and where it was left. */
+export type Recent = {
+  name: string; path: string; shown: string; opened: string | null; calls: number;
+  stage: "calls" | "tests" | "running" | "choose" | "results" | "stopped"; run_id: string | null; workload: string | null;
+};
+export type Start = { recent: Recent[]; examples: { name: string; about: string; source: string }[] };
+
 export type DraftCase = { id: string; tags: string[]; why?: string; input: Record<string, string>; expect: Record<string, unknown>; critical: boolean; calls?: ExpectedCalls | null };
 export type Draft = {
   summary: string; system: string; user: string; inputs: string[]; json_output: boolean; critical: string[]; cases: DraftCase[];

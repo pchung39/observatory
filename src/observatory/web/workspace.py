@@ -99,7 +99,7 @@ def open_source(source: str) -> Path:
         return dest
     path = Path(source).expanduser().resolve()
     if not path.is_dir():
-        raise WorkspaceError(f"not a folder: {path}")
+        raise WorkspaceError(f"There is no folder at {source}")
     return path
 
 
