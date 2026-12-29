@@ -78,8 +78,8 @@ export default function Assessment({ kind, root, runId, onGo }: { kind: Kind; ro
 
       {many && (
         <section className="part" id="compare">
-          <header><h2>Side by side</h2><p>{a.out.length ? "The finalists took every test." : "Every model took the same tests."} Red marks where one falls behind yours.</p>
-            {a.brought_back.map((b) => <p key={b.id}><b>{b.name}</b> is here because you chose it. The tryout had put it out: {b.why.charAt(0).toLowerCase() + b.why.slice(1)}.</p>)}</header>
+          <Head icon="scale" title="Side by side"><p>{a.out.length ? "The finalists took every test." : "Every model took the same tests."} Red marks where one falls behind yours.</p>
+            {a.brought_back.map((b) => <p key={b.id}><b>{b.name}</b> is here because you chose it. The tryout had put it out: {b.why.charAt(0).toLowerCase() + b.why.slice(1)}.</p>)}</Head>
           <Compare a={a} cur={cur} critCount={critCount} />
         </section>
       )}
@@ -89,6 +89,11 @@ export default function Assessment({ kind, root, runId, onGo }: { kind: Kind; ro
       <Next a={a} onGo={onGo} jump={jump} />
     </Desk>
   );
+}
+
+/** The bar that opens each section, with the icon it has in the list on the left. */
+function Head({ icon, title, legend, children }: { icon: string; title: string; legend?: ReactNode; children: ReactNode }) {
+  return <header><span className="art"><Icon name={icon} size={18} /></span><div><h2>{title}</h2>{children}</div>{legend}</header>;
 }
 
 /** The models that went no further than the tryout. Three tests can be bad luck, so any of them can take the rest. */
@@ -115,7 +120,7 @@ function WentOut({ a, root, onDone }: { a: A; root: string; onDone: () => Promis
 
   return (
     <section className="part outs" id="outs">
-      <header><h2>Out in the tryout</h2><p>These took {a.tryout.length} tests and went no further. Three tests can be bad luck, so you can give any of them the rest.</p></header>
+      <Head icon="rule" title="Out in the tryout"><p>These took {a.tryout.length} tests and went no further. Three tests can be bad luck, so you can give any of them the rest.</p></Head>
       {error && <Note title="That didn't work." tone="bad">{error}</Note>}
       {a.out.map((o) => {
         const cells = a.tryout.map((t) => [t, a.grid[o.id]?.[t]] as const);
@@ -162,7 +167,8 @@ function Next({ a, onGo, jump }: { a: A; onGo: (step: number) => void; jump: Jum
     const [label, go] = step.action === "models" ? ["Pick open models", () => onGo(2)] as const : ["Open the first one", () => jump(failed)] as const;
     return (
       <section className="part nx" id="next">
-        <div className="nx-say"><h2>{step.title}</h2><p>{step.text}</p><button className="btn sm" onClick={go}>{label}<Icon name="arrow" size={14} /></button></div>
+        <Head icon="arrow" title={step.title}><p>{step.text}</p></Head>
+        <div className="nx-say"><button className="btn sm" onClick={go}>{label}<Icon name="arrow" size={14} /></button></div>
       </section>
     );
   }
@@ -176,8 +182,8 @@ function Next({ a, onGo, jump }: { a: A; onGo: (step: number) => void; jump: Jum
   ];
   return (
     <section className={`part nx ${s.code ? "with-code" : ""}`} id="next">
+      <Head icon="arrow" title={step.title}><p>{step.text}</p></Head>
       <div className="nx-say">
-        <h2>{step.title}</h2><p>{step.text}</p>
         <dl>{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
       </div>
       {s.code && (
@@ -253,10 +259,9 @@ function Timing({ models, note }: { models: ModelResult[]; note?: string | null 
   const hidden = models.some((m) => m.time?.hidden);
   return (
     <section className="part tm" id="timing">
-      <header>
-        <div><h2>Where the time goes</h2><p>{note ?? "A typical answer from each model, on the same time scale."}</p></div>
-        <div className="tm-key"><span><i className="wait" />Waiting</span>{thought && <span><i className="think" />Thinking</span>}<span><i className="write" />Writing</span></div>
-      </header>
+      <Head icon="clock" title="Where the time goes" legend={<div className="tm-key"><span><i className="wait" />Waiting</span>{thought && <span><i className="think" />Thinking</span>}<span><i className="write" />Writing</span></div>}>
+        <p>{note ?? "A typical answer from each model, on the same time scale."}</p>
+      </Head>
       <div className="tm-scroll">
         <table>
           <thead><tr><th scope="col">Model</th><th scope="col">A typical answer</th><th scope="col">First word</th>{speed && <th scope="col">Writing speed</th>}<th scope="col">Cost of 1,000 right</th></tr></thead>
@@ -345,10 +350,9 @@ function EveryTest({ a, open, setOpen, filter, setFilter }: { a: A; open: number
   const cols = { gridTemplateColumns: `minmax(0, 1fr) repeat(${a.models.length}, 44px)` };
   return (
     <section className="part" id="every-test">
-      <header>
-        <h2>Test breakdown</h2>
-        <div className="mk-key">{used.map((k) => <span key={k}><Mark kind={k} size={16} />{OUTCOME[k]}</span>)}</div>
-      </header>
+      <Head icon="check" title="Test breakdown" legend={<div className="mk-key">{used.map((k) => <span key={k}><Mark kind={k} size={16} />{OUTCOME[k]}</span>)}</div>}>
+        <p>Every answer to every test. Choose one to read what each model said.</p>
+      </Head>
       <div className="seg" role="group" aria-label="Filter tests">
         {([["all", "All"], ["differ", "Models disagree"], ["critical", "Critical"]] as const).filter(([k]) => k === "all" || views[k].length > 0).map(([k, label]) => (
           <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}>{label} <i>{views[k].length}</i></button>
