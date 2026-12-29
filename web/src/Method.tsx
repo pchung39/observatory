@@ -94,7 +94,7 @@ function Picks({ c }: { c?: Considered | null }) {
     [c ? `${c.picked} to try out` : "Eight to try out", "Big and small, so you learn how small you can go."],
   ];
   return (
-    <header className="night mt-hero" id="mt-picks">
+    <header className="mt-hero" id="mt-picks">
       <div className="mt-wrap">
         <h1>How Observatory picks and grades</h1>
         <p className="mt-lede">Your real call, the same tests for every model, and fixed rules from start to finish. No AI model ever judges another.</p>
@@ -311,7 +311,7 @@ const couldFail = (n: number) => Math.round((1 - 0.05 ** (1 / n)) * 100);
 
 function Limits() {
   return (
-    <footer className="night mt-limits" id="mt-limits">
+    <footer className="mt-limits" id="mt-limits">
       <div className="mt-wrap">
         <h2>A perfect score is not proof</h2>
         <p className="mt-lede">Say a model gets every test right. Out of 100 real requests, it could still be getting this many wrong.</p>

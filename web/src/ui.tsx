@@ -1,4 +1,4 @@
-// Shared pieces: the logo, the top bar, the page bar, icons and the marks for right and wrong.
+// Shared pieces: the logo, the top bar, icons and the marks for right and wrong.
 
 import type { CSSProperties, ReactNode } from "react";
 
@@ -21,7 +21,7 @@ export function Top({ steps, step, reached, project, demo, onStep, onProject }: 
   steps: string[]; step: number; reached: number; project: string | null; demo: boolean; onStep: (n: number) => void; onProject: () => void;
 }) {
   return (
-    <header className="top paper">
+    <header className="top">
       <span className="en-logo"><LogoMark size={22} />Observatory<span>by Throughput</span></span>
       <nav aria-label="Steps">
         {steps.map((s, i) => <button key={s} disabled={i > reached} onClick={() => onStep(i)} aria-current={i === step ? "step" : undefined}>{s}</button>)}
@@ -32,11 +32,6 @@ export function Top({ steps, step, reached, project, demo, onStep, onProject }: 
       </div>
     </header>
   );
-}
-
-/** The sticky bar at the top of every page: where you are, and the one main action. */
-export function Bar({ crumb, children }: { crumb: ReactNode; children?: ReactNode }) {
-  return <div className="bar"><div className="crumb">{crumb}</div><div className="row" style={{ flexWrap: "nowrap" }}>{children}</div></div>;
 }
 
 const PATHS: Record<string, ReactNode> = {
@@ -96,6 +91,7 @@ const MARKS: Record<string, [string, string]> = {
 const MAKERS: Record<string, string> = {
   "meta-llama": "Meta", mistralai: "Mistral", moonshotai: "Moonshot AI", "x-ai": "xAI", "z-ai": "Z.ai", qwen: "Qwen",
   deepseek: "DeepSeek", google: "Google", openai: "OpenAI", anthropic: "Anthropic", nvidia: "NVIDIA", cohere: "Cohere", microsoft: "Microsoft",
+  "ibm-granite": "IBM", inclusionai: "inclusionAI",
 };
 /** The lab behind a model id like "deepseek/deepseek-v4.1", by its usual name. */
 export const maker = (model: string) => { const org = model.split("/")[0]; return MAKERS[org] ?? org.charAt(0).toUpperCase() + org.slice(1); };
@@ -109,11 +105,7 @@ export function Logo({ name, size = 18 }: { name: string; size?: number }) {
     const h = [...n].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7);
     bg = `hsl(${h} 42% 46%)`; letter = name.trim().charAt(0).toUpperCase() || "?";
   }
-  return <i className="pmark" aria-hidden="true" style={{ background: bg, width: size, height: size, fontSize: size * 0.56, borderRadius: size * 0.3 }}>{letter}</i>;
-}
-
-export function Provider({ name }: { name: string }) {
-  return <span className="prov"><Logo name={name} size={16} />{name}</span>;
+  return <i className="pmark" aria-hidden="true" style={{ background: bg, width: size, height: size, fontSize: size * 0.56, }}>{letter}</i>;
 }
 
 /** What became of one answer. A shape as well as a colour, so neither is needed alone. */

@@ -1,9 +1,12 @@
-import { Fragment, type ReactNode, useCallback, useEffect, useState } from "react";
-import { api, callText, q, type Assessment as A, type Cell, type ModelResult, type Out, type RunStatus, secs, times, type TimeSplit, usd } from "../api";
+import { Fragment, type ReactNode, type UIEvent, useCallback, useEffect, useState } from "react";
+import { api, callText, q, type Assessment as A, type Cell, type Kind, type ModelResult, type Out, type RunStatus, secs, times, type TimeSplit, usd } from "../api";
+import { arrows, Band, Desk, Foot, Note } from "../Desk";
+import { Engraving } from "../Engraving";
+import { grouped, type Listed } from "../groups";
 import Method from "../Method";
-import { Bar, Icon, Logo, Mark, OUTCOME, Spinner, Tile } from "../ui";
+import { Icon, Logo, Mark, OUTCOME, Spinner, Tile } from "../ui";
 
-const VERDICT = { replace: ["Match", "accent"], close: ["Match", "accent"], not_yet: ["Not ready", "bad"], unclear: ["No verdict", "none"] } as const;
+const VERDICT = { replace: ["Match", "good"], close: ["Match", "good"], not_yet: ["Not ready", "bad"], unclear: ["No verdict", "none"] } as const;
 const RANK = { replace: 0, close: 1, not_yet: 2, unclear: 2 } as const;
 /** Yours first, then the best verdict, then the most tests right. The same order everywhere on the page. */
 const ordered = (models: ModelResult[]) => [...models].sort((x, y) => Number(y.current) - Number(x.current)
@@ -11,77 +14,80 @@ const ordered = (models: ModelResult[]) => [...models].sort((x, y) => Number(y.c
 type Filter = "all" | "differ" | "critical";
 type Jump = (test: string) => void;
 
-export default function Assessment({ root, runId, onGo }: { root: string; runId: string; onGo: (step: number) => void }) {
+export default function Assessment({ kind, root, runId, onGo }: { kind: Kind; root: string; runId: string; onGo: (step: number) => void }) {
   const [a, setA] = useState<A | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [method, setMethod] = useState(false);
   const [open, setOpen] = useState(-1); // none chosen yet: the first in the list
   const [filter, setFilter] = useState<Filter>("all");
+  const [at, setAt] = useState("verdict"); // the section being read
 
   const load = useCallback(() => api<A>(`/api/assessment/${runId}?${q({ path: root })}`).then((x) => setA({ ...x, models: ordered(x.models) })).catch((e) => setError(e.message)), [root, runId]);
   useEffect(() => { load(); }, [load]);
 
-  if (!a) return (<><Bar crumb={<b>Assessment</b>} /><div className="content">{error ? <p className="problem" role="alert">{error}</p> : <p className="row muted"><Spinner />Grading the answers</p>}</div></>);
+  if (!a) return (
+    <Desk phone="only" side={<h2>In this assessment</h2>} foot={<Foot say={error ? "Nothing to show" : <span className="live"><Spinner />Grading the answers</span>} />}>
+      <Band kicker="Assessment" title={error ? "This run can't be opened" : "Grading the answers"} />{error && <Note title="That didn't work." tone="bad">{error}</Note>}</Desk>
+  );
 
   const cur = a.models.find((m) => m.current)!;
   const best = a.models.find((m) => m.id === a.best);
-  const jump: Jump = (test) => {
-    setFilter("all");
-    setOpen(Math.max(0, a.tests.findIndex((t) => t.id === test)));
-    document.getElementById("every-test")?.scrollIntoView({ behavior: "smooth" });
-  };
+  const visit = (id: string) => { document.getElementById(id)?.scrollIntoView({ behavior: "smooth" }); setAt(id); };
+  const jump: Jump = (test) => { setFilter("all"); setOpen(Math.max(0, a.tests.findIndex((t) => t.id === test))); visit("every-test"); };
   const critCount = a.tests.filter((t) => t.critical).length;
+  const many = a.models.length > 1;
+  const matches = a.models.filter((m) => m.verdict === "replace" || m.verdict === "close").length;
+  const differ = a.tests.filter((t) => new Set(a.models.map((m) => a.grid[m.id]?.[t.id]?.kind === "pass")).size > 1).length;
+  const faster = best && times(best.median_ms, cur.median_ms, "faster", "the wait");
+
+  /** Every section, with what it found, so the list on the left is a summary too. */
+  const parts: [id: string, icon: string, name: string, found: string][] = [
+    ["verdict", "target", "Verdict", best ? `${best.name}` : a.health ? "Fix the tests first" : "No match yet"],
+    ...(many ? [["compare", "scale", "Side by side", `${matches} of ${a.models.length - 1} open model${a.models.length === 2 ? "" : "s"} match${matches === 1 ? "es" : ""}`] as [string, string, string, string]] : []),
+    ...(a.out.length ? [["outs", "rule", "Out in the tryout", `${a.out.length} went no further`] as [string, string, string, string]] : []),
+    ...(many && a.models.some((m) => m.time) ? [["timing", "clock", "Where the time goes", faster ? `${best.name}: ${faster.text}` : `${a.models.length} models timed`] as [string, string, string, string]] : []),
+    ["every-test", "check", "Test breakdown", differ ? `Models disagree on ${differ} of ${a.tests.length}` : `${a.tests.length} tests, all agree`],
+    ["next", "arrow", "What to do next", a.next.title],
+  ];
+  const follow = (e: UIEvent<HTMLDivElement>) => { // mark the section being read, and the last one at the very end
+    const box = e.currentTarget, line = box.getBoundingClientRect().top + box.clientHeight / 3;
+    const read = parts.filter(([id]) => (document.getElementById(id)?.getBoundingClientRect().top ?? Infinity) <= line).pop()?.[0] ?? "verdict";
+    setAt(box.scrollTop + box.clientHeight >= box.scrollHeight - 4 ? "next" : read);
+  };
 
   return (
-    <>
-      <Bar crumb={<><span>Assessment</span><Icon name="chev" size={12} /><b>{a.workload}</b><span className="faint">· {a.tests.length} tests{a.offline && " · made-up answers"}</span></>}>
-        <button className="btn ghost" onClick={() => setMethod(true)}><Icon name="info" size={14} />How grading works</button>
-      </Bar>
+    <Desk phone="only" onScroll={follow}
+      side={<>
+        <h2>In this assessment</h2>
+        <div className="side-scroll"><ul onKeyDown={arrows}>{parts.map(([id, icon, name, found]) => (
+          <li key={id}><button aria-current={at === id || undefined} onClick={() => visit(id)}><span className="art"><Icon name={icon} size={18} /></span><b>{name}</b><small className="say" title={found}>{found}</small></button></li>))}</ul></div>
+      </>}
+      foot={
+        <Foot say={a.workload} more={`${a.tests.length} tests, graded by fixed rules.${a.offline ? " Demo mode: the answers are made up." : ""}`}>
+          <button className="btn" onClick={() => setMethod(true)}>How grading works</button>
+          <button className="btn go" onClick={() => visit("next")}>{a.switch ? "Try this call" : "What to do next"}<Icon name="arrow" size={17} /></button>
+        </Foot>}>
       <Method open={method} onClose={() => setMethod(false)} start="grades" />
-      <div className="content">
-        {a.fidelity && (
-          <div className="callout warn"><Icon name="info" size={18} />
-            <div className="stack" style={{ gap: 2 }}><b>Not exactly your app's call</b><span>{a.fidelity}</span></div></div>
-        )}
+      <section id="verdict">
+        <Band tall kicker={`Assessment of ${a.workload}`} title={a.headline} art={<Engraving kind={kind} id={a.workload} wide />}><p className="sub">{a.subline}</p></Band>
+        {best && <Swap a={a} best={best} cur={cur} jump={jump} />}
+        {a.fidelity && <Note title="Not exactly your app's call." tone="warn">{a.fidelity}</Note>}
+        {a.old_tests && <Note title="An older run." tone="warn">{a.old_tests} Run it again for a result that won't change.</Note>}
+        {a.first_step && <Note title="First step only.">These tests check each model's first reply, before any tool has run. What your app does after that wasn't tested.</Note>}
+      </section>
 
-        {a.old_tests && (
-          <div className="callout warn"><Icon name="info" size={18} />
-            <div className="stack" style={{ gap: 2 }}><b>An older run</b><span>{a.old_tests} Run it again for a result that won't change.</span></div></div>
-        )}
-
-        {a.first_step && (
-          <div className="callout info"><Icon name="info" size={18} />
-            <div className="stack" style={{ gap: 2 }}><b>First step only</b><span>These tests check each model's first reply, before any tool has run. What your app does after that wasn't tested.</span></div></div>
-        )}
-
-        <section className="night verdict">
-          <div className="v-main">
-            <div className="v-say">
-              <h1>{a.headline}</h1>
-              <p className="lede">{a.subline}</p>
-              <button className="btn on-night" onClick={() => document.getElementById("next")?.scrollIntoView({ behavior: "smooth" })}>{a.switch ? "Try this call" : "What to do next"}<Icon name="arrow" size={14} /></button>
-            </div>
-            {best && <Swap a={a} best={best} cur={cur} jump={jump} />}
-          </div>
+      {many && (
+        <section className="part" id="compare">
+          <header><h2>Side by side</h2><p>{a.out.length ? "The finalists took every test." : "Every model took the same tests."} Red marks where one falls behind yours.</p>
+            {a.brought_back.map((b) => <p key={b.id}><b>{b.name}</b> is here because you chose it. The tryout had put it out: {b.why.charAt(0).toLowerCase() + b.why.slice(1)}.</p>)}</header>
+          <Compare a={a} cur={cur} critCount={critCount} />
         </section>
-
-        {a.models.length > 1 && (
-          <section className="stack" style={{ gap: 14 }}>
-            <div className="sec-h"><h2>Side by side</h2><p>{a.out.length ? "The finalists took every test." : "Every model took the same tests."} Red marks where one falls behind yours.</p>
-              {a.brought_back.map((b) => <p key={b.id}><b>{b.name}</b> is here because you chose it. The tryout had put it out: {b.why.charAt(0).toLowerCase() + b.why.slice(1)}.</p>)}</div>
-            <Compare a={a} cur={cur} critCount={critCount} />
-          </section>
-        )}
-
-        {a.out.length > 0 && <WentOut a={a} root={root} onDone={load} />}
-
-        {a.models.length > 1 && <Timing models={a.models} note={a.speed_note} />}
-
-        <EveryTest a={a} open={open} setOpen={setOpen} filter={filter} setFilter={setFilter} />
-
-        <Next a={a} onGo={onGo} jump={jump} />
-      </div>
-    </>
+      )}
+      {a.out.length > 0 && <WentOut a={a} root={root} onDone={load} />}
+      {many && <Timing models={a.models} note={a.speed_note} />}
+      <EveryTest a={a} open={open} setOpen={setOpen} filter={filter} setFilter={setFilter} />
+      <Next a={a} onGo={onGo} jump={jump} />
+    </Desk>
   );
 }
 
@@ -108,35 +114,35 @@ function WentOut({ a, root, onDone }: { a: A; root: string; onDone: () => Promis
   };
 
   return (
-    <section className="panel outs">
-      <div className="ph"><div className="stack"><h2>Out in the tryout</h2><p>These took {a.tryout.length} tests and went no further. Three tests can be bad luck, so you can give any of them the rest.</p></div></div>
-      {error && <p className="problem" role="alert" style={{ margin: 16 }}>{error}</p>}
+    <section className="part outs" id="outs">
+      <header><h2>Out in the tryout</h2><p>These took {a.tryout.length} tests and went no further. Three tests can be bad luck, so you can give any of them the rest.</p></header>
+      {error && <Note title="That didn't work." tone="bad">{error}</Note>}
       {a.out.map((o) => {
         const cells = a.tryout.map((t) => [t, a.grid[o.id]?.[t]] as const);
         const wrong = cells.filter(([, c]) => c && c.kind !== "pass");
         return (
           <details key={o.id}>
             <summary>
-              <span className="o-name"><Logo name={o.name} size={22} />{o.name}</span>
-              <span className="o-marks" role="img" aria-label={`${o.passed} of ${o.total} right`}>{cells.map(([t, c]) => <Mark key={t} kind={c?.kind ?? "missing"} size={18} />)}</span>
-              <span className="o-why">{o.why}</span>
-              <Icon name="chev" size={16} />
+              <Logo name={o.name} size={26} /><b>{o.name}</b>
+              <span className="marks" role="img" aria-label={`${o.passed} of ${o.total} right`}>{cells.map(([t, c]) => <Mark key={t} kind={c?.kind ?? "missing"} size={20} />)}</span>
+              <span className="because">{o.why}</span>
+              <Icon name="chev" size={15} />
             </summary>
             <div className="o-body">
               {wrong.length > 0 && (
                 <ul>
                   {wrong.map(([t, c]) => (
                     <li key={t}><Mark kind={c!.kind} size={18} />
-                      <div><b>{t}</b> <span className="muted">· {t === o.test ? "critical, " : ""}{(OUTCOME[c!.kind] ?? c!.kind).toLowerCase()}</span>
-                        <span className="excerpt">{c!.calls?.length ? c!.calls.map((x) => callText(x.name, x.arguments)).join(", ") : c!.answer || "(no answer)"}</span></div></li>
+                      <div><b>{t}</b> {t === o.test ? "critical, " : ""}{(OUTCOME[c!.kind] ?? c!.kind).toLowerCase()}
+                        <code>{c!.calls?.length ? c!.calls.map((x) => callText(x.name, x.arguments)).join(", ") : c!.answer || "(no answer)"}</code></div></li>
                   ))}
                 </ul>
               )}
               {o.rest_calls > 0 && (
-                <span className="row">
-                  <button className="btn ghost" disabled={going !== null} onClick={() => give(o)}>{going === o.id ? <><Spinner />{left ? `${left} to go` : "Grading"}</> : "Give it the full test"}</button>
-                  <span className="muted">{o.rest_calls} more calls{a.models.length === 1 ? ", half of them to your model" : ""}{o.rest_usd > 0 ? `, at most ${usd(o.rest_usd)}` : ""}</span>
-                </span>
+                <p className="give">
+                  <button className="btn sm" disabled={going !== null} onClick={() => give(o)}>{going === o.id ? <><Spinner />{left ? `${left} to go` : "Grading"}</> : "Give it the full test"}</button>
+                  {o.rest_calls} more calls{a.models.length === 1 ? ", half of them to your model" : ""}{o.rest_usd > 0 ? `, at most ${usd(o.rest_usd)}` : ""}
+                </p>
               )}
             </div>
           </details>
@@ -155,8 +161,8 @@ function Next({ a, onGo, jump }: { a: A; onGo: (step: number) => void; jump: Jum
     const failed = best?.broken?.[0] ?? a.tests.find((t) => a.grid[cur.id]?.[t.id]?.kind !== "pass")?.id ?? a.tests[0].id;
     const [label, go] = step.action === "models" ? ["Pick open models", () => onGo(2)] as const : ["Open the first one", () => jump(failed)] as const;
     return (
-      <section className="panel nx" id="next">
-        <div className="nx-say"><h2>{step.title}</h2><p>{step.text}</p><button className="btn" onClick={go}>{label}<Icon name="arrow" size={14} /></button></div>
+      <section className="part nx" id="next">
+        <div className="nx-say"><h2>{step.title}</h2><p>{step.text}</p><button className="btn sm" onClick={go}>{label}<Icon name="arrow" size={14} /></button></div>
       </section>
     );
   }
@@ -169,7 +175,7 @@ function Next({ a, onGo, jump }: { a: A; onGo: (step: number) => void; jump: Jum
       <small>{step.read.length === 1 ? "The one test" : "The tests"} {cur.name} got right and {s.name} didn't.</small></span>] as [string, ReactNode]] : []),
   ];
   return (
-    <section className={`panel nx ${s.code ? "with-code" : ""}`} id="next">
+    <section className={`part nx ${s.code ? "with-code" : ""}`} id="next">
       <div className="nx-say">
         <h2>{step.title}</h2><p>{step.text}</p>
         <dl>{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
@@ -190,10 +196,10 @@ const paint = (code: string) => code.split(/("(?:[^"\\]|\\.)*"|(?:#|\/\/).*)/).m
 function Copy({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   const copy = () => navigator.clipboard?.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1400); });
-  return <button className="nx-copy" onClick={copy}><Icon name={done ? "check" : "copy"} size={13} />{done ? "Copied" : "Copy code"}</button>;
+  return <button className="btn sm" onClick={copy}><Icon name={done ? "check" : "copy"} size={13} />{done ? "Copied" : "Copy code"}</button>;
 }
 
-/** The swap as a spec sheet: today's model beside the open one, a line for each thing that changes. */
+/** What changes if every call moved: the four figures to decide on, each beside today's. */
 function Swap({ a, best, cur, jump }: { a: A; best: ModelResult; cur: ModelResult; jump: Jump }) {
   const crit = new Set(a.tests.filter((t) => t.critical).map((t) => t.id));
   const broken = [...(best.broken ?? [])].sort((x, y) => Number(crit.has(y)) - Number(crit.has(x)));
@@ -201,26 +207,25 @@ function Swap({ a, best, cur, jump }: { a: A; best: ModelResult; cur: ModelResul
   const monthly = best.monthly_cost != null && cur.monthly_cost != null;
   const cost = (m: ModelResult) => (monthly ? m.monthly_cost : m.cost_per_call);
   const money = (m: ModelResult) => usd(cost(m), !monthly ? 4 : (cost(m) ?? 0) >= 1000 ? 0 : 2);
-  const cheaper = times(cost(best), cost(cur), "cheaper", "the cost"), faster = times(best.median_ms, cur.median_ms, "faster", "the wait");
-  const q = best.passed - cur.passed;
-  const rows: { k: string; sub: string; was: string; now: string; d: { text: string; tone: string } | null; bars?: boolean }[] = [
-    { k: "Tests right", sub: `of ${best.total}`, was: `${cur.passed}`, now: `${best.passed}`, d: { text: q === 0 ? "same" : `${Math.abs(q)} ${q > 0 ? "more" : "fewer"}`, tone: q > 0 ? "good" : q < 0 ? "bad" : "same" } },
-    { k: monthly ? "Cost a month" : "Cost a call", sub: monthly && a.calls_per_month ? `${a.calls_per_month.toLocaleString()} ${a.first_step ? "first steps" : "calls"}` : "", was: money(cur), now: money(best), d: cheaper },
-    ...(a.priority === "first_word" ? [{ k: "First word", sub: "median", was: secs(cur.first_word_ms), now: secs(best.first_word_ms), d: times(best.first_word_ms, cur.first_word_ms, "faster", "the wait") }] : []),
-    { k: "Answer time", sub: "median", was: secs(cur.median_ms), now: secs(best.median_ms), d: faster, bars: true },
+  const more = best.passed - cur.passed, slowest = Math.max(cur.median_ms ?? 0, best.median_ms ?? 0);
+  const figs: { k: string; was: ReactNode; now: string; d: { text: string; tone: string } | null; bars?: boolean }[] = [
+    { k: "Tests right", was: cur.passed, now: `${best.passed}/${best.total}`, d: { text: more === 0 ? "the same" : `${Math.abs(more)} ${more > 0 ? "more" : "fewer"}`, tone: more > 0 ? "good" : more < 0 ? "bad" : "same" } },
+    { k: monthly ? "Cost a month" : "Cost a call", was: money(cur), now: money(best), d: times(cost(best), cost(cur), "cheaper", "the cost") },
+    ...(a.priority === "first_word" ? [{ k: "First word", was: secs(cur.first_word_ms), now: secs(best.first_word_ms), d: times(best.first_word_ms, cur.first_word_ms, "faster", "the wait") }] : []),
+    { k: "Answer time", was: secs(cur.median_ms), now: secs(best.median_ms), d: times(best.median_ms, cur.median_ms, "faster", "the wait"), bars: true },
   ];
-  const slowest = Math.max(cur.median_ms ?? 0, best.median_ms ?? 0);
   return (
-    <table className="swap">
-      <thead><tr><td>{a.first_step ? "If every first step moved" : "If every call moved"}</td><th scope="col"><span><Logo name={cur.name} size={20} />{cur.name}</span></th><th scope="col" className="to"><span><Logo name={best.name} size={20} />{best.name}</span></th></tr></thead>
-      <tbody>
-        {rows.map((x) => (
-          <tr key={x.k}><th scope="row">{x.k}{x.sub && <small>{x.sub}</small>}</th><td>{x.was}{x.bars && <TimeBar m={cur} max={slowest} />}</td><td className="to"><b>{x.now}</b>{x.d && <small className={x.d.tone}>{x.d.text}</small>}{x.bars && <TimeBar m={best} max={slowest} />}</td></tr>
+    <>
+      <dl className="figs swap">
+        {figs.map((x) => (
+          <div key={x.k}><dt>{x.k}</dt><dd>{x.now}{x.d && <em className={x.d.tone}>{x.d.text}</em>}<small>{cur.name}: {x.was}</small>
+            {x.bars && <span className="bars"><TimeBar m={best} max={slowest} /><TimeBar m={cur} max={slowest} /></span>}</dd></div>
         ))}
-        <tr><th scope="row">New mistakes<small>right today, wrong after</small></th><td>–</td>
-          <td className="to"><b>{broken.length}</b>{broken.length > 0 ? <button onClick={() => jump(broken[0])}>{critBroken ? `${critBroken} critical` : broken.length === 1 ? "See it" : "See them"}<Icon name="arrow" size={13} /></button> : <small className="good">nothing breaks</small>}</td></tr>
-      </tbody>
-    </table>
+        <div><dt>New mistakes</dt><dd>{broken.length}{broken.length === 0 && <em className="good">nothing breaks</em>}<small>right today, wrong after</small>
+          {broken.length > 0 && <button className="link red" onClick={() => jump(broken[0])}>{critBroken ? `${critBroken} critical` : broken.length === 1 ? "See it" : "See them"}<Icon name="arrow" size={13} /></button>}</dd></div>
+      </dl>
+      <p className="fine">Figures are for {best.name}, if every {a.first_step ? "first step" : "call"} moved to it{monthly && a.calls_per_month ? `: ${a.calls_per_month.toLocaleString()} a month` : ""}. Answer time is the median.</p>
+    </>
   );
 }
 
@@ -247,11 +252,11 @@ function Timing({ models, note }: { models: ModelResult[]; note?: string | null 
   const thought = models.some((m) => (m.time?.thinking_ms ?? 0) > 0);
   const hidden = models.some((m) => m.time?.hidden);
   return (
-    <section className="panel tm">
-      <div className="ph">
-        <div><h2>Where the time goes</h2><p className="small muted">{note ?? "A typical answer from each model, on the same time scale."}</p></div>
+    <section className="part tm" id="timing">
+      <header>
+        <div><h2>Where the time goes</h2><p>{note ?? "A typical answer from each model, on the same time scale."}</p></div>
         <div className="tm-key"><span><i className="wait" />Waiting</span>{thought && <span><i className="think" />Thinking</span>}<span><i className="write" />Writing</span></div>
-      </div>
+      </header>
       <div className="tm-scroll">
         <table>
           <thead><tr><th scope="col">Model</th><th scope="col">A typical answer</th><th scope="col">First word</th>{speed && <th scope="col">Writing speed</th>}<th scope="col">Cost of 1,000 right</th></tr></thead>
@@ -273,7 +278,7 @@ function Timing({ models, note }: { models: ModelResult[]; note?: string | null 
           </tbody>
         </table>
       </div>
-      <p className="tm-note small muted">Waiting is the network, the host's queue and reading your prompt. They can't be told apart from here.{hidden && " Where thinking is joined to waiting, the host didn't show when it began."} The cost of right answers includes what the wrong ones cost.</p>
+      <p className="fine">Waiting is the network, the host's queue and reading your prompt. They can't be told apart from here.{hidden && " Where thinking is joined to waiting, the host didn't show when it began."} The cost of right answers includes what the wrong ones cost.</p>
     </section>
   );
 }
@@ -322,25 +327,6 @@ function Compare({ a, cur, critCount }: { a: A; cur: ModelResult; critCount: num
 /** The first thing the test sends, on one line. */
 const excerpt = (input: Record<string, string>) => (Object.values(input).find((v) => v?.trim()) ?? "").replace(/\s+/g, " ").trim().slice(0, 140) || "Empty input";
 
-/** The four kinds of test, in the order they are read. Other tags follow, as their own groups. */
-const KINDS: Record<string, [string, string]> = {
-  "common-path": ["Common path", "What your app sees most days"], "edge-case": ["Edge cases", "Unusual, but valid"],
-  ambiguous: ["Ambiguous", "Unclear, or could mean two things"], adversarial: ["Adversarial", "Made to trick the model"],
-};
-type Listed = { t: A["tests"][number]; i: number };
-
-/** Tests sorted into groups by tag. A tag only one test has says nothing about a group, so those go last, together. */
-function grouped(tests: A["tests"]): { name: string; about: string; tests: Listed[] }[] {
-  const shared = (g: string) => tests.filter((t) => t.tags.includes(g)).length > 1;
-  const kindOf = (t: Listed["t"]) => t.tags.find((g) => g in KINDS) ?? t.tags.find(shared) ?? "";
-  const found = [...new Set(tests.map(kindOf))].filter((g) => g && !(g in KINDS));
-  return [...Object.keys(KINDS), ...found, ""].map((g) => {
-    const name = g.replace(/[-_]+/g, " ");
-    const [label, about] = KINDS[g] ?? [name ? name[0].toUpperCase() + name.slice(1) : "Other", ""];
-    return { name: label, about, tests: tests.map((t, i) => ({ t, i })).filter((x) => kindOf(x.t) === g) };
-  }).filter((g) => g.tests.length > 0);
-}
-
 /** The tests on the left with a mark for each model, and the chosen one in full on the right. */
 function EveryTest({ a, open, setOpen, filter, setFilter }: { a: A; open: number; setOpen: (i: number) => void; filter: Filter; setFilter: (f: Filter) => void }) {
   const kind = (m: ModelResult, id: string) => a.grid[m.id]?.[id]?.kind ?? "missing";
@@ -354,18 +340,18 @@ function EveryTest({ a, open, setOpen, filter, setFilter }: { a: A; open: number
   const at = Math.max(0, list.findIndex((x) => x.i === open));
   const cur = list[at];
   const used = Object.keys(OUTCOME).filter((k) => a.models.some((m) => a.tests.some((t) => kind(m, t.id) === k)));
-  const right = (m: ModelResult, tests: Listed[]) => tests.filter(({ t }) => kind(m, t.id) === "pass").length;
+  const right = (m: ModelResult, tests: Listed<A["tests"][number]>[]) => tests.filter(({ t }) => kind(m, t.id) === "pass").length;
   const crit = filter === "critical" ? [] : list.filter(({ t }) => t.critical);
   const cols = { gridTemplateColumns: `minmax(0, 1fr) repeat(${a.models.length}, 44px)` };
   return (
-    <section className="panel" id="every-test">
-      <div className="ph">
+    <section className="part" id="every-test">
+      <header>
         <h2>Test breakdown</h2>
         <div className="mk-key">{used.map((k) => <span key={k}><Mark kind={k} size={16} />{OUTCOME[k]}</span>)}</div>
-      </div>
-      <div className="filters" role="group" aria-label="Filter tests">
+      </header>
+      <div className="seg" role="group" aria-label="Filter tests">
         {([["all", "All"], ["differ", "Models disagree"], ["critical", "Critical"]] as const).filter(([k]) => k === "all" || views[k].length > 0).map(([k, label]) => (
-          <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}>{k === "critical" && <span className="cdot" />}{label} <i>{views[k].length}</i></button>
+          <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}>{label} <i>{views[k].length}</i></button>
         ))}
       </div>
       <div className="et">
@@ -402,7 +388,7 @@ function EveryTest({ a, open, setOpen, filter, setFilter }: { a: A; open: number
         {cur && <TestDetail a={a} index={cur.i} pos={`${at + 1} of ${list.length}`} onPrev={at > 0 ? () => setOpen(list[at - 1].i) : undefined}
           onNext={at < list.length - 1 ? () => setOpen(list[at + 1].i) : undefined} />}
       </div>
-      <p className="raw small muted">Raw requests and responses are saved in <span className="mono">{a.raw}</span></p>
+      <p className="fine">Raw requests and responses are saved in <code>{a.raw}</code></p>
     </section>
   );
 }
@@ -411,20 +397,15 @@ function TestDetail({ a, index, pos, onPrev, onNext }: { a: A; index: number; po
   const t = a.tests[index];
   return (
     <div className="et-detail fade" key={t.id}>
-      <div className="row between" style={{ flexWrap: "nowrap", alignItems: "flex-start" }}>
-        <div className="stack" style={{ gap: 8, minWidth: 0 }}>
-          <h3>{t.id}</h3>
-          <span className="row" style={{ gap: 6 }}>{t.critical && <span className="badge bad">Critical</span>}{t.tags.map((g) => <span key={g} className="badge">{g}</span>)}</span>
-        </div>
-        <div className="row" style={{ gap: 4, flexWrap: "nowrap" }}>
-          <span className="small muted num">{pos}</span>
-          <button className="btn quiet icon" disabled={!onPrev} onClick={onPrev} aria-label="Previous test"><Icon name="prev" size={15} /></button>
-          <button className="btn quiet icon" disabled={!onNext} onClick={onNext} aria-label="Next test"><Icon name="chev" size={15} /></button>
-        </div>
+      <div className="et-top">
+        <div><h3>{t.id}</h3><p>{t.critical && <em>Critical</em>}{t.tags.join(", ").replace(/-/g, " ")}</p></div>
+        <span>{pos}</span>
+        <button className="turn" disabled={!onPrev} onClick={onPrev} aria-label="Previous test"><Icon name="prev" size={15} /></button>
+        <button className="turn" disabled={!onNext} onClick={onNext} aria-label="Next test"><Icon name="chev" size={15} /></button>
       </div>
       <dl className="et-ask">
-        {Object.entries(t.input).map(([k, v]) => <div key={k}><dt>{Object.keys(t.input).length > 1 ? k : "Input"}</dt><dd>{v || <span className="faint">(empty)</span>}</dd></div>)}
-        <div><dt>Right answer</dt><dd>{t.expect.map((e, i) => <span key={i} className="et-want"><Icon name="check" size={13} />{describe(e)}</span>)}</dd></div>
+        {Object.entries(t.input).map(([k, v]) => <div key={k}><dt>{Object.keys(t.input).length > 1 ? k : "Input"}</dt><dd>{v || <i>(empty)</i>}</dd></div>)}
+        <div className="key"><dt>Right answer</dt><dd>{t.expect.map((e, i) => <span key={i}>{describe(e)}</span>)}</dd></div>
       </dl>
       <ul className="et-answers">{a.models.map((m) => <Answer key={m.id} name={m.name} current={m.current} cell={a.grid[m.id]?.[t.id]} />)}</ul>
     </div>
@@ -439,18 +420,18 @@ function Answer({ name, current, cell }: { name: string; current: boolean; cell?
   return (
     <li>
       <div className="ea-head">
-        <Logo name={name} size={22} /><b>{name}</b>{current && <span className="small muted">your model now</span>}
+        <Logo name={name} size={22} /><b>{name}</b>{current && <small>your model now</small>}
         <span className={`ea-kind ${k}`}><Mark kind={k} size={16} />{OUTCOME[k]}</span>
-        {cell?.ms != null && <span className="small muted num">{secs(cell.ms)}{cell.cost != null ? ` · ${usd(cell.cost, 4)}` : ""}</span>}
+        {cell?.ms != null && <small>{secs(cell.ms)}{cell.cost != null ? `, ${usd(cell.cost, 4)}` : ""}</small>}
       </div>
-      {k !== "pass" && cell?.detail && <p className="small ea-why">{cell.detail.replace(/^[^:]+:\s*/, "")}</p>}
+      {k !== "pass" && cell?.detail && <p className="ea-why">{cell.detail.replace(/^[^:]+:\s*/, "")}</p>}
       {calls.map((c, i) => <Called key={i} name={c.name} raw={c.arguments} />)}
       {text ? (
         <>
           <pre className={`ans-text ${long && !full ? "clip" : ""}`}>{text}</pre>
-          {long && <button className="btn quiet" style={{ alignSelf: "flex-start" }} onClick={() => setFull((f) => !f)}>{full ? "Show less" : "Show the whole answer"}</button>}
+          {long && <button className="link" onClick={() => setFull((f) => !f)}>{full ? "Show less" : "Show the whole answer"}</button>}
         </>
-      ) : calls.length > 0 ? null : <span className="small muted">{k === "cutoff" ? "The model used all its room thinking and wrote no answer." : "It sent back no text."}</span>}
+      ) : calls.length > 0 ? null : <p className="ea-why">{k === "cutoff" ? "The model used all its room thinking and wrote no answer." : "It sent back no text."}</p>}
     </li>
   );
 }

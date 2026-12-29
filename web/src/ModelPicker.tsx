@@ -75,12 +75,12 @@ export default function ModelPicker({ models, value, onChange, hints }: {
 
   let lastProv = "";
   return (
-    <div className="pop inline">
+    <div className="pop">
       <div className="pop-search">
         <Icon name="search" size={16} />
         <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={keys} spellCheck={false}
           placeholder={`Search ${groups.length} models`} aria-label="Search models" aria-controls="model-list" />
-        {q && <button className="btn quiet icon" onClick={() => setQ("")} aria-label="Clear search"><Icon name="x" size={13} /></button>}
+        {q && <button className="link" onClick={() => setQ("")} aria-label="Clear search"><Icon name="x" size={13} /></button>}
       </div>
       <div className="pop-body">
         <nav className="pop-rail" aria-label="Providers">
@@ -94,7 +94,7 @@ export default function ModelPicker({ models, value, onChange, hints }: {
         </nav>
         <div className="pop-list" id="model-list" role="listbox" ref={listRef} aria-label="Models">
           <div className="mrow mhead" aria-hidden="true"><span>Model</span><span className="mprice">In</span><span className="mprice">Out</span><span>Price</span><span /></div>
-          {shown.length === 0 && <p className="small muted" style={{ padding: 20 }}>No model matches “{q}”.</p>}
+          {shown.length === 0 && <p className="hint">No model matches “{q}”.</p>}
           {shown.map((g, i) => {
             const head = (prov === null || q) && g.provider !== lastProv ? g.provider : null;
             lastProv = g.provider;
@@ -112,8 +112,8 @@ export default function ModelPicker({ models, value, onChange, hints }: {
                         onClick={(e) => { e.stopPropagation(); pick(v.m); }}>{v.label}</button>
                     ))}
                   </span>
-                  <span className="mprice num">{money(g.base.input_per_mtok)}</span>
-                  <span className="mprice num">{money(g.base.output_per_mtok)}</span>
+                  <span className="mprice">{money(g.base.input_per_mtok)}</span>
+                  <span className="mprice">{money(g.base.output_per_mtok)}</span>
                   <span className="ruler" aria-hidden="true"><span style={{ width: `${ruler(g.base.output_per_mtok)}%` }} /></span>
                   <span className="check">{on && <Icon name="check" size={14} />}</span>
                 </div>
@@ -122,7 +122,7 @@ export default function ModelPicker({ models, value, onChange, hints }: {
           })}
         </div>
       </div>
-      <div className="pop-foot small muted"><span>Prices per million tokens. The bar shows the output price, from 10¢ to $100.</span></div>
+      <div className="pop-foot">Prices per million tokens.<span> The bar shows the output price, from 10¢ to $100.</span></div>
     </div>
   );
 }

@@ -62,3 +62,16 @@ export function Engraving({ kind, id, wide = false }: { kind: Kind; id: string; 
     </svg>
   );
 }
+
+/** One tick for each thing counted, so the drawing is also the number. Filled from left to right. */
+export function Tally({ parts }: { parts: [count: number, look: "out" | "in" | "now"][] }) {
+  const all = parts.flatMap(([n, look]) => Array<string>(Math.max(0, n)).fill(look));
+  const rows = all.length > 260 ? 7 : all.length > 120 ? 5 : all.length > 72 ? 4 : 3, cols = Math.ceil(all.length / rows);
+  const w = 480, h = 80, gap = h / rows, step = Math.min(20, w / Math.max(1, cols)), left = w - step * cols;
+  const path = (look: string) => all.map((x, i) => (x === look ? `M${n(left + step * (Math.floor(i / rows) + 0.5))} ${n((i % rows) * gap + gap * 0.17)}v${n(gap * 0.66)}` : "")).join("");
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="xMaxYMid meet" fill="none" stroke="currentColor" strokeWidth={Math.min(4, step * 0.36)} aria-hidden="true">
+      <path d={path("out")} opacity={0.26} /><path d={path("in")} /><path d={path("now")} stroke="#e2430f" strokeWidth={Math.min(5, step * 0.5)} />
+    </svg>
+  );
+}

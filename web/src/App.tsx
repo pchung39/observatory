@@ -34,6 +34,7 @@ export default function App() {
   const root = scan?.root ?? link.get("path") ?? "";
   const project = root ? root.split("/").filter(Boolean).pop() ?? root : null;
 
+  const kind = scan?.calls.find((c) => c.id === workload)?.kind ?? "data"; // each call keeps its drawing through every step
   const start = step === 0 && !scan; // the first page stands alone, without the steps
 
   if (start) return <Entry demo={demo} onOpen={open} />;
@@ -46,9 +47,9 @@ export default function App() {
           onChoose={(c) => { setCall(c); work(c.id); go(1); }}
           onSaved={(w) => { work(w); go(2); }} />}
         {step === 1 && call && <Tests root={root} call={call} demo={demo} onSaved={(w) => { work(w); go(2); }} />}
-        {step === 2 && workload && <Models root={root} workload={workload} onUsed={() => { setLive(null); go(3); }} onOpen={(id) => { setLive(id); go(3); }} />}
-        {step === 3 && workload && <Run root={root} workload={workload} runId={live} onStarted={setLive} onDone={(id) => { setLive(null); setRunId(id); go(4); }} />}
-        {step === 4 && runId && <Assessment root={root} runId={runId} onGo={setStep} />}
+        {step === 2 && workload && <Models kind={kind} root={root} workload={workload} onUsed={() => { setLive(null); go(3); }} onOpen={(id) => { setLive(id); go(3); }} />}
+        {step === 3 && workload && <Run kind={kind} root={root} workload={workload} runId={live} onStarted={setLive} onDone={(id) => { setLive(null); setRunId(id); go(4); }} />}
+        {step === 4 && runId && <Assessment kind={kind} root={root} runId={runId} onGo={setStep} />}
       </div>
     </div>
   );

@@ -40,7 +40,7 @@ export default function Entry({ demo, onOpen }: { demo: boolean; onOpen: (scan: 
   const end = (from: string) => (busy === from ? <Spinner /> : <Icon name="arrow" size={17} />);
 
   return (
-    <div className="entry paper">
+    <div className="entry">
       <header>
         <span className="en-logo"><LogoMark size={28} />Observatory<span>by Throughput</span></span>
         {demo && <DemoNote />}
