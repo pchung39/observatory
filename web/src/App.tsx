@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { api, type Call, type Scan } from "./api";
+import { api, type Call, type Recent, type Scan } from "./api";
 import Assessment from "./pages/Assessment";
+import Entry from "./pages/Entry";
 import Models from "./pages/Models";
 import Project from "./pages/Project";
 import Run from "./pages/Run";
@@ -21,6 +22,12 @@ export default function App() {
 
   const go = (n: number) => { setStep(n); setReached((r) => Math.max(r, n)); window.scrollTo(0, 0); };
   const work = (w: string) => { setWorkload(w); setLive(null); };
+  const open = (s: Scan, left?: Recent) => { // a project from the list goes on where it was left
+    setScan(s); setCall(s.calls.find((c) => c.id === left?.workload) ?? null); setReached(0); setWorkload(left?.workload ?? null); setLive(null); setRunId(null);
+    if (left?.stage === "results") { setRunId(left.run_id); go(4); }
+    else if (left?.stage === "running" || left?.stage === "choose") { setLive(left.run_id); go(3); }
+  };
+  const visit = (n: number) => setStep(n === 1 && !call ? 0 : n); // tests are written for a call, so choose one first
   const root = scan?.root ?? link.get("path") ?? "";
   const project = root ? root.split("/").filter(Boolean).pop() ?? root : null;
 
@@ -34,11 +41,13 @@ export default function App() {
     { label: "Assessment", sub: runId ? "Verdict ready" : "What you can switch" },
   ];
 
+  if (start) return <Entry demo={demo} onOpen={open} />;
+
   return (
-    <div className={`app ${start ? "is-start" : ""}`}>
-      {!start && <Sidebar demo={demo} steps={steps} step={step} reached={reached} project={project} onStep={setStep} onHome={() => setStep(0)} />}
+    <div className="app">
+      <Sidebar demo={demo} steps={steps} step={step} reached={reached} project={project} onStep={visit} onHome={() => setStep(0)} />
       <div className="main fade" key={step}>
-        {step === 0 && <Project demo={demo} scan={scan} onScan={(s) => { setScan(s); setCall(null); setReached(0); }}
+        {step === 0 && scan && <Project scan={scan} onClose={() => setScan(null)}
           onChoose={(c) => { setCall(c); work(c.id); go(1); }}
           onSaved={(w) => { work(w); go(2); }} />}
         {step === 1 && call && <Tests root={root} call={call} demo={demo} onSaved={(w) => { work(w); go(2); }} />}

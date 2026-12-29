@@ -52,8 +52,8 @@ uv sync
 OBSERVATORY_DEMO=1 uv run observatory
 ```
 
-Your browser opens at `http://127.0.0.1:8765`. Point it at one of your own projects, or at
-`examples/receipts` in this repo. Reading the code and grading are real; the tests, model lists and
+Your browser opens at `http://127.0.0.1:8765`. Open one of your own projects, or pick one of the
+examples on the first page. Next time, your recent projects are there too. Reading the code and grading are real; the tests, model lists and
 answers are made up.
 
 **Then run it for real.** It uses [OpenRouter](https://openrouter.ai) to draft tests and to reach the

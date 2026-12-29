@@ -14,7 +14,7 @@ from observatory.contracts import ContractError, load_project
 from observatory.contracts.workload import Priority
 from observatory.plan import PlanError
 
-from . import demo
+from . import demo, recent
 from . import workspace as ws
 from .assess import assess
 
@@ -77,10 +77,18 @@ class Full(BaseModel):
     model: str
 
 
+@app.get("/api/start")
+def start() -> dict:
+    """What the first page offers: the projects opened before, and examples to try."""
+    return {"recent": recent.listing(), "examples": ws.examples()}
+
+
 @app.post("/api/open")
 def open_project(body: Open) -> dict:
     root = _guard(ws.open_source, body.source)
-    return _guard(ws.scan, root)
+    found = _guard(ws.scan, root)
+    recent.remember(root, body.source, len(found["calls"]))
+    return found
 
 
 @app.post("/api/tests/preview")

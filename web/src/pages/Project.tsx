@@ -1,66 +1,14 @@
 import { useState } from "react";
-import { api, type Call, type Fact, type Scan } from "../api";
-import { Sky } from "../Sky";
-import { Bar, DemoNote, Icon, Logo, LogoMark, Spinner, Sure } from "../ui";
+import { type Call, type Fact, type Scan } from "../api";
+import { Bar, Icon, Logo, Sure } from "../ui";
 
-type Props = { demo: boolean; scan: Scan | null; onScan: (s: Scan) => void; onChoose: (c: Call) => void; onSaved: (workload: string) => void };
-
-const HOW = [
-  ["Find", "Every AI call in your code, read without running it."],
-  ["Test", "Ten tests for the call you choose. You approve them."],
-  ["Pick", "Up to eight cheaper open models, big and small."],
-  ["Run", "A quick tryout. You approve who takes every test."],
-  ["Decide", "What you can switch, and what should stay."],
-];
+type Props = { scan: Scan; onClose: () => void; onChoose: (c: Call) => void; onSaved: (workload: string) => void };
 
 /** The model a call names, or that it is chosen in code while the app runs. */
 const modelName = (f: Fact) => (/^[\w./:-]+$/.test(f.value) && !/^(unknown|None)$/.test(f.value) ? f.value : "model chosen at runtime");
 
-export default function Project({ demo, scan, onScan, onChoose, onSaved }: Props) {
-  const [source, setSource] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+export default function Project({ scan, onClose, onChoose, onSaved }: Props) {
   const [sel, setSel] = useState(0);
-  const [changing, setChanging] = useState(false);
-
-  const open = async () => {
-    setBusy(true); setError(null);
-    try { onScan(await api<Scan>("/api/open", { source })); setSel(0); setChanging(false); }
-    catch (e) { setError(String((e as Error).message)); }
-    finally { setBusy(false); }
-  };
-
-  const box = (
-    <form className="stack" style={{ gap: 10 }} onSubmit={(e) => { e.preventDefault(); open(); }}>
-      <div className="omni">
-        <span className="muted"><Icon name="folder" size={18} /></span>
-        <label htmlFor="src" style={{ position: "absolute", left: -9999 }}>A local folder or a GitHub URL</label>
-        <input id="src" value={source} onChange={(e) => setSource(e.target.value)} autoComplete="off" spellCheck={false} autoFocus
-          placeholder="~/code/my-app or https://github.com/org/repo" />
-        <button className="btn accent lg" disabled={!source.trim() || busy}>{busy ? <><Spinner />Reading</> : <>Find AI calls<Icon name="arrow" /></>}</button>
-      </div>
-      {error && <p className="problem" role="alert">{error}</p>}
-    </form>
-  );
-
-  if (!scan) {
-    return (
-      <div className="landing night">
-        <Sky />
-        <header className="land-top"><span className="logo"><LogoMark size={22} /><span>Observatory</span></span>{demo && <DemoNote />}</header>
-        <section className="land-hero">
-          <h1 className="hero">Can an open model do your frontier model's job?</h1>
-          <p className="lede">Observatory finds the AI calls in your app, tests cheaper open models on the exact job each one does,
-            and shows you what you can switch.</p>
-          {box}
-          <p className="land-fine">Runs on your machine. You see everything before it is sent.</p>
-        </section>
-        <ol className="land-steps" aria-label="How it works">
-          {HOW.map(([k, v]) => <li key={k}><h2>{k}</h2><p>{v}</p></li>)}
-        </ol>
-      </div>
-    );
-  }
 
   const call = scan.calls[sel];
   const name = scan.root.split("/").filter(Boolean).pop() ?? scan.root;
@@ -80,9 +28,8 @@ export default function Project({ demo, scan, onScan, onChoose, onSaved }: Props
             {scan.calls.length > 0 && <p className="lede">{ready} can be tested now.{tools > 0 && ` ${tools} can't be yet, because ${tools === 1 ? "its" : "their"} tools couldn't be read.`}
               {scan.possible.length > 0 && ` ${scan.possible.length} more ${scan.possible.length === 1 ? "is" : "are"} listed below with the reason ${scan.possible.length === 1 ? "it" : "they"} can't be tested.`}</p>}
             <span className="mono faint">{scan.root} · {scan.files_read} files read, none run</span></div>
-          <button className="btn ghost" onClick={() => setChanging((c) => !c)}>{changing ? "Cancel" : "Change project"}</button>
+          <button className="btn ghost" onClick={onClose}>Change project</button>
         </section>
-        {changing && box}
 
         {scan.calls.length === 0 ? (
           <section className="panel"><div className="pb stack">
