@@ -1,4 +1,4 @@
-// Shared pieces: the logo, the sidebar, the page bar, icons and the marks for right and wrong.
+// Shared pieces: the logo, the top bar, the page bar, icons and the marks for right and wrong.
 
 import type { CSSProperties, ReactNode } from "react";
 
@@ -11,34 +11,26 @@ export function LogoMark({ size = 40, alive = false }: { size?: number; alive?: 
   );
 }
 
-export type NavStep = { label: string; sub: string };
-
 /** Demo mode, said once and quietly, where it never covers anything. */
 export function DemoNote() {
   return <div className="demo-note" role="status"><b>Demo mode</b><span>Everything here is made up. Nothing is sent and nothing costs money.</span></div>;
 }
 
-export function Sidebar({ steps, step, reached, project, demo, onStep, onHome }: {
-  steps: NavStep[]; step: number; reached: number; project: string | null; demo: boolean; onStep: (n: number) => void; onHome: () => void;
+/** The frame around every page: the steps across the top, and the project that is open. */
+export function Top({ steps, step, reached, project, demo, onStep, onProject }: {
+  steps: string[]; step: number; reached: number; project: string | null; demo: boolean; onStep: (n: number) => void; onProject: () => void;
 }) {
   return (
-    <aside className="side">
-      <button className="logo" onClick={onHome} aria-label="Observatory, back to the start"><LogoMark size={20} /><span>Observatory</span></button>
-      {project && <div className="side-proj"><span className="k">Project</span><span className="v">{project}</span></div>}
-      <nav className="nav" aria-label="Steps">
-        {steps.map((s, i) => {
-          const state = i === step ? "on" : i < reached || (i < step) ? "done" : "";
-          return (
-            <button key={s.label} className={`ni ${state}`} disabled={i > reached} onClick={() => onStep(i)}
-              aria-current={i === step ? "step" : undefined} aria-label={`Step ${i + 1}: ${s.label}`}>
-              <span className="n" aria-hidden="true" />
-              <span style={{ minWidth: 0, display: "flex", flexDirection: "column" }}><span className="l">{s.label}</span><span className="s">{s.sub}</span></span>
-            </button>
-          );
-        })}
+    <header className="top paper">
+      <span className="en-logo"><LogoMark size={22} />Observatory<span>by Throughput</span></span>
+      <nav aria-label="Steps">
+        {steps.map((s, i) => <button key={s} disabled={i > reached} onClick={() => onStep(i)} aria-current={i === step ? "step" : undefined}>{s}</button>)}
       </nav>
-      {demo ? <DemoNote /> : <p className="side-foot">Runs on this machine. Nothing is sent until you approve it.</p>}
-    </aside>
+      <div className="top-end">
+        {demo && <span className="top-demo" title="Everything here is made up. Nothing is sent and nothing costs money.">Demo mode</span>}
+        {project && <button className="top-project" onClick={onProject} title="Open another project"><b>{project}</b><span>Change</span></button>}
+      </div>
+    </header>
   );
 }
 
