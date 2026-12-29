@@ -82,7 +82,7 @@ export type Candidates = {
 };
 
 export const FINALISTS = 3; // the same number the run uses: selection/tryout.py
-export type Estimate = { requests: number; typical_usd: number; ceiling_usd: number; destinations: string[]; hosts: string[] };
+export type Estimate = { requests: number; typical_usd: number; ceiling_usd: number; destinations: string[]; hosts: string[]; names: Record<string, string> };
 export type RunStatus = { run_id: string; tryout: string[]; finalists: string[] | null; out: Record<string, string>; planned: number | null; finished: number; done: boolean; error: string | null;
   /** The tryout is over and the user has to say who goes on. `seconds` is time spent on calls, not on waiting. */
   waiting: boolean; lineup: Lineup | null; seconds: number; models: string[]; tests: string[];
