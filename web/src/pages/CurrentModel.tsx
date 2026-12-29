@@ -30,6 +30,11 @@ function Setting({ v }: { v: unknown }) {
   return <button aria-expanded={open} title={open ? "Fold it" : "Show all of it"} onClick={() => setOpen(!open)}>{open ? JSON.stringify(v, null, 2).replace(/\n/g, "\n  ") : short}</button>;
 }
 
+/** One part of the request: what it is in plain words, beside the exact line it stands for. */
+function Line({ name, control, say, more, tone, children }: { name: string; control?: ReactNode; say: ReactNode; more?: ReactNode; tone?: "warn"; children: ReactNode }) {
+  return <section className={`ln ${tone ?? ""}`}><div><h4>{name}</h4>{control}<p>{say}</p>{more}</div><pre>{children}</pre></section>;
+}
+
 export default function CurrentModel({ call, draft, models, failed, onRetry, picked, onPick, hints, lab, keys, way, usual, onWay, native, onNative, perDay, onPerDay, onPrompt, art, error }: {
   call: Call; draft: Draft; models: Frontier[]; failed: boolean; onRetry: () => void; picked?: Frontier; onPick: (model: string) => void; hints: string[];
   lab: Lab | null; keys: Keys | null; way: Way; usual: Way; onWay: (w: Way) => void; native: string; onNative: (s: string) => void;
@@ -52,7 +57,8 @@ export default function CurrentModel({ call, draft, models, failed, onRetry, pic
   const cite = named.cite[0], why = named.note ? named.note[0].toUpperCase() + named.note.slice(1) : null;
   const direct = way === "direct" && !!lab, anthropic = direct && lab.id === "anthropic";
   const env = direct ? lab.key_env : OPENROUTER.key, unset = !!keys && !keys[env];
-  const other: Way | null = !lab ? null : direct ? "openrouter" : "direct", otherKey = direct ? OPENROUTER.key : lab?.key_env;
+  const other: Way | null = !lab ? null : direct ? "openrouter" : "direct";
+  const swap = lab && keys?.[direct ? OPENROUTER.key : lab.key_env] ? (direct ? OPENROUTER.name : lab.name) : null; // the way that has a key when this one doesn't
   const url = direct ? lab.base_url.replace(/\/$/, "") + (anthropic ? "/v1/messages" : "/chat/completions") : OPENROUTER.url;
   // Anthropic words these two differently, so they are left out rather than shown wrongly.
   const settings = Object.entries(draft.request.settings).filter(([k]) => !anthropic || (k !== "tool_choice" && k !== "parallel_tool_calls"));
@@ -73,42 +79,39 @@ export default function CurrentModel({ call, draft, models, failed, onRetry, pic
           : <p className="wait">{failed ? <>The list of models didn't load. <button className="link" onClick={onRetry}><Icon name="refresh" size={14} />Try again</button></> : <><Spinner />Getting the list of models</>}</p>}</div>
       ) : (
         <>
-          <div className="pair even">
-            <section className="slip now"><h3>{found ? "Found in your code" : "You picked"}</h3>
-              <p className="who"><Logo name={picked.provider} size={46} /><span><b>{picked.name}</b><small>{picked.provider}</small></span></p>
+          <article className="letter">
+            <header>
+              <Logo name={picked.provider} size={52} />
+              <div><h3>{picked.name}</h3><p>{found ? <>Found in your code{cite && <> at <code>{cite}</code></>}</> : <>You picked this. Your code names <code>{named.value}</code></>}</p></div>
               <dl>
-                <dt>Input</dt><dd>{money(picked.input_per_mtok)} <small>per million tokens</small></dd>
-                <dt>Output</dt><dd>{money(picked.output_per_mtok)} <small>per million tokens</small></dd>
-                {!!picked.context && <><dt>Context</dt><dd>{size(picked.context)} <small>tokens</small></dd></>}
-                {found ? cite && <><dt>Seen at</dt><dd><code>{cite}</code></dd></> : <><dt>Your code</dt><dd><code>{named.value}</code></dd></>}
+                <div title="Price of a million tokens sent to it"><dt>In / 1M</dt><dd>{money(picked.input_per_mtok)}</dd></div>
+                <div title="Price of a million tokens it writes"><dt>Out / 1M</dt><dd>{money(picked.output_per_mtok)}</dd></div>
+                {!!picked.context && <div><dt>Context</dt><dd>{size(picked.context)}</dd></div>}
               </dl>
-              {found && why && <p className="but"><Icon name="info" size={15} /><span>{why}.{why.includes("nvironment variable") && " If yours is set to something else, change it here."}</span></p>}
               <button ref={change} className="btn sm" onClick={() => setChanging(true)}>Change model<kbd>/</kbd></button>
-            </section>
-            <span className="to" aria-hidden="true"><Icon name="arrow" size={18} /></span>
-            <section className="slip wire">
-              <header><h3>Each test is sent as</h3>
-                {lab && <div className="seg" role="group" aria-label="Where to send it">
-                  {([["direct", lab.name], ["openrouter", OPENROUTER.name]] as const).map(([w, name]) => <button key={w} aria-pressed={way === w} onClick={() => onWay(w)}>{name}</button>)}
-                </div>}</header>
-              <pre>
-                <b>POST</b> {url.split(/(?<=\/)/).map((x, i) => <Fragment key={i}>{x}<wbr /></Fragment>)}{"\n"}
-                {anthropic ? "x-api-key: " : "Authorization: Bearer "}<span className="env">${env}</span> <span className={unset ? "red" : "ok"}>{keys && (unset ? "not set" : "✓ set")}</span>{"\n\n"}
-                {"{\n"}
-                {'  "model": '}{direct ? <span className="str">"<input value={native} style={{ width: `${Math.max(4, native.length)}ch` }} aria-label={`Model name at ${lab.name}`} spellCheck={false} onChange={(e) => onNative(e.target.value)} />"</span> : <span className="str">"{picked.model}"</span>},{"\n"}
-                {settings.map(([k, v]) => <span key={k}>{`  "${k}": `}<Setting v={v} />{",\n"}</span>)}
-                {`  "max_tokens": ${draft.request.max_tokens ?? LIMIT},\n`}
-                {step && <>{'  "tools": ['}<i>{draft.request.tools!.length} from your code</i>{"],\n"}</>}
-                {'  "messages": ['}<button onClick={onPrompt}>your app's prompt</button>{"]\n}"}
-              </pre>
-              {unset ? (
-                <div className="need"><p><b>{env} isn't set.</b> {other && keys?.[otherKey!] ? `You have a key for ${direct ? OPENROUTER.name : lab!.name}, so you can send it there.` : "Set it in the terminal that starts Observatory, then restart. These tests aren't saved yet, so a restart clears them."}</p>
-                  {other && keys?.[otherKey!] ? <button className="btn sm" onClick={() => onWay(other)}>Use {direct ? OPENROUTER.name : lab!.name}</button> : <code>export {env}=…</code>}</div>
-              ) : <p className="hint">{!lab ? `${picked.provider} has no API Observatory can call, so this goes through OpenRouter.`
-                  : !found ? (direct ? `Straight to ${lab.name}.` : "One key for every model. Speed can differ from your app.")
-                  : way === usual ? `This looks like how your app calls it, so its speed should match too.` : direct ? `Your code seems to use OpenRouter. Speed can differ from your app.` : `Your code seems to call ${lab.name} itself. Speed can differ from your app.`}</p>}
-            </section>
-          </div>
+            </header>
+            {found && why && <p className="but"><Icon name="info" size={15} /><span>{why}.{why.includes("nvironment variable") && " If yours is set to something else, change it here."}</span></p>}
+            <Line name="Sent to" say={!lab ? `${picked.provider} has no API Observatory can call.`
+                : !found ? (direct ? "Straight to the lab." : "One key for every model. Speed can differ from your app.")
+                : way === usual ? "How your app seems to call it, so its speed should match."
+                : `Your app seems to call ${direct ? OPENROUTER.name : `${lab.name} itself`}. Speed can differ.`}
+              control={lab ? <div className="seg" role="group" aria-label="Where to send it">
+                {([["direct", lab.name], ["openrouter", OPENROUTER.name]] as const).map(([w, name]) => <button key={w} aria-pressed={way === w} onClick={() => onWay(w)}>{name}</button>)}
+              </div> : <b>{OPENROUTER.name}</b>}>
+              <b>POST</b> {url.split(/(?<=\/)/).map((x, i) => <Fragment key={i}>{x}<wbr /></Fragment>)}</Line>
+            <Line name="Your key" tone={unset ? "warn" : undefined} control={keys && (unset ? <b className="red">Not set</b> : <b className="ok"><Icon name="check" size={14} />Set</b>)}
+              say={!unset ? "Read from your terminal. Never shown or saved." : swap ? `You have a key for ${swap}, so you can send it there.`
+                : "Set it in the terminal that starts Observatory, then restart. These tests aren't saved yet, so a restart clears them."}
+              more={unset && (swap ? <button className="btn sm" onClick={() => onWay(other!)}>Use {swap}</button> : <code>export {env}=…</code>)}>
+              {anthropic ? "x-api-key: " : "Authorization: Bearer "}<span className="env">${env}</span></Line>
+            <Line name="Model" say={direct ? `The name ${lab.name} knows it by. Click it to edit.` : "The name OpenRouter knows it by."}>
+              {'{\n  "model": '}{direct ? <span className="str">"<input value={native} style={{ width: `${Math.max(4, native.length)}ch` }} aria-label={`Model name at ${lab.name}`} spellCheck={false} onChange={(e) => onNative(e.target.value)} />"</span> : <span className="str">"{picked.model}"</span>},</Line>
+            <Line name="Settings" say={`${settings.length || draft.request.max_tokens ? "Copied from your code." : "Your code sets none."}${draft.request.max_tokens ? "" : ` It has no limit on length, so ${LIMIT.toLocaleString("en-US")} is used.`}`}>
+              {settings.map(([k, v]) => <Fragment key={k}>{`  "${k}": `}<Setting v={v} />{",\n"}</Fragment>)}{`  "max_tokens": ${draft.request.max_tokens ?? LIMIT},`}</Line>
+            {step && <Line name="Tools" say="From your code. Observatory never runs them.">{'  "tools": ['}<i>{draft.request.tools!.map((t) => t.function.name).join(", ")}</i>],</Line>}
+            <Line name="Prompt" say={draft.request.copied ? "Copied from your code, filled in with each test." : "Filled in with each test."}>
+              {'  "messages": ['}<button onClick={onPrompt}>your app's prompt</button>{"]\n}"}</Line>
+          </article>
           <section className="volume">
             <div><h2><label htmlFor="per-day">{step ? "How many first steps a day?" : "How many calls a day?"}</label></h2>
               <div className="dial"><input id="per-day" className="field" type="number" min={1} value={perDay || ""} onChange={(e) => onPerDay(Math.max(0, Math.round(Number(e.target.value))))} />
