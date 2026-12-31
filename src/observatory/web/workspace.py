@@ -267,7 +267,7 @@ You get the code around the call and what static analysis found. Return JSON onl
   "cases": [
     {"id": "short-kebab-id", "tags": ["edge-case"], "why": "what this tests and why it matters",
      "input": {"placeholder": "value"},
-     "expect": {"field.path": "expected value"} for JSON answers, or {"contains": "text"},
+     "expect": {"name_of_a_field": "expected value"} for JSON answers, or {"contains": "text"},
      "critical": false}
   ]
 }
@@ -278,7 +278,15 @@ Write exactly the number of cases asked for: the common path, edge cases, inputs
 plausible wrong answer, missing or ambiguous information, and the mistakes in "critical".
 Expected answers must follow from the input alone. Prefer realistic inputs. A "contains" check
 must name something only a correct answer would include (a specific value, id or conclusion),
-never a generic word such as the name of the format."""
+never a generic word such as the name of the format.
+
+Check a value only when every correct model has to give exactly that value:
+- The model being tested sees only the request, never the rest of the code. If the request does \
+not say which words a field may use, two correct models can word it differently. Leave that field \
+out of "expect" and check the others, even when a comment or a type in the code lists the words.
+- Copy names and ids from the input exactly as they are written, capitals and punctuation included.
+- If the rules allow two answers for an input, change the input until they allow only one.
+- Use only the fields and tools of this call, even when the same file holds others."""
 
 DRAFT_TOOLS = """
 

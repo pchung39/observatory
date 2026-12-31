@@ -52,6 +52,16 @@ def test_mistral_5_nano_drafts_with_room_to_think_on_hosts_that_keep_no_data(
     assert body["response_format"] == {"type": "json_object"}
 
 
+def test_the_drafter_is_told_to_check_only_what_a_model_must_answer_exactly() -> None:
+    """In a trial, Nano's bad tests fell from 35 of 90 to 2 of 90 with these rules."""
+    told = " ".join(ws.DRAFT_SYSTEM.split())
+    assert "only when every correct model has to give exactly that value" in told
+    assert "Leave that field out" in told
+    assert "exactly as they are written" in told
+    assert "Use only the fields and tools of this call" in told
+    assert '"field.path"' not in told  # a model copied this placeholder into its tests
+
+
 def test_the_preview_is_exactly_what_gets_sent(
         repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     sent = _reply(monkeypatch, json.dumps(DRAFT))
