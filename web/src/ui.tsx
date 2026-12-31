@@ -13,7 +13,7 @@ export function LogoMark({ size = 40, alive = false }: { size?: number; alive?: 
 
 /** Demo mode, said once and quietly, where it never covers anything. */
 export function DemoNote() {
-  return <div className="demo-note" role="status"><b>Demo mode</b><span>Everything here is made up. Nothing is sent and nothing costs money.</span></div>;
+  return <div className="demo-note" role="status">Demo mode</div>;
 }
 
 /** The frame around every page: the steps across the top, and the project that is open. */
@@ -27,7 +27,7 @@ export function Top({ steps, step, reached, project, demo, onStep, onProject }: 
         {steps.map((s, i) => <button key={s} disabled={i > reached} onClick={() => onStep(i)} aria-current={i === step ? "step" : undefined}>{s}</button>)}
       </nav>
       <div className="top-end">
-        {demo && <span className="top-demo" title="Everything here is made up. Nothing is sent and nothing costs money.">Demo mode</span>}
+        {demo && <span className="top-demo">Demo mode</span>}
         {project && <button className="top-project" onClick={onProject} title="Open another project"><b>{project}</b><span>Change</span></button>}
       </div>
     </header>
