@@ -1,4 +1,12 @@
-# Observatory · Spec
+# Observatory · Early plan
+
+> [!NOTE]
+> **This is the original plan, not a description of Observatory today.** It was written when Observatory was
+> going to be a skill inside a coding agent, with its own commands. It became a local app you use in your
+> browser, so the skill, the commands in section 10 and some of the other parts were never built.
+> The [README](../README.md) says what it does now.
+>
+> Comments in the code such as `SPEC §5` point to the numbered sections below.
 
 Status: building the private alpha · Owner: Paul Chung · Last updated: 2026-12-20
 
