@@ -49,8 +49,8 @@ from observatory.web import demo, story
 
 HOME = Path.home() / ".observatory"  # what Observatory keeps outside your projects
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples"
-EXAMPLE_ABOUT = {"receipts": "An expense app that reads receipts",
-                 "support-logs": "A support tool that finds an ID in logs"}
+EXAMPLE_ABOUT = {"receipts": "Reads receipts for expenses",
+                 "support-logs": "Finds an ID in support logs"}
 LINK = re.compile(r"^(https?://|git@|(www\.)?github\.com/)", re.I)
 GITHUB = re.compile(r"^(https://github\.com/|git@github\.com:)[\w.-]+/[\w.-]+?(\.git)?/?$")
 

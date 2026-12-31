@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, type Recent, type Scan, type Start } from "../api";
+import { api, type Kind, type Recent, type Scan, type Start } from "../api";
+import { Engraving } from "../Engraving";
 import { Interlocked } from "../Interlocked";
 import { DemoNote, GitHubMark, Icon, LogoMark, Spinner } from "../ui";
 
@@ -23,6 +24,8 @@ function ago(iso: string | null): string {
   if (days < 7) return say.format(-days, "day");
   return then.toLocaleDateString("en", { month: "short", day: "numeric", ...(then.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) });
 }
+
+const PICTURE: Record<string, Kind> = { "support-logs": "text" }; // logs are lines of text; the rest are fields being filled
 
 const NEXT = [
   ["Find", "See each AI call and how your app uses it."],
@@ -67,7 +70,7 @@ export default function Entry({ demo, onOpen }: { demo: boolean; onOpen: (scan: 
 
           {offer && offer.recent.length > 0 && <section>
             <h2>Recent</h2>
-            <ul>{offer.recent.map((r) => (
+            <ul className="en-recent">{offer.recent.map((r) => (
               <li key={r.path}><button disabled={busy !== null} onClick={() => open(r.path, r)}>
                 <span className="en-name"><b>{r.name}</b><small title={r.path}>{r.shown}</small></span>
                 <span className="en-stage"><span className={r.stage === "choose" ? "you" : undefined}>{STAGE[r.stage] || calls(r.calls)}</span><small>{ago(r.opened)}</small></span>
@@ -77,8 +80,9 @@ export default function Entry({ demo, onOpen }: { demo: boolean; onOpen: (scan: 
 
           {offer && offer.recent.length === 0 && offer.examples.length > 0 && <section>
             <h2>Or try an example</h2>
-            <ul>{offer.examples.map((x) => (
+            <ul className="en-examples">{offer.examples.map((x) => (
               <li key={x.name}><button disabled={busy !== null} onClick={() => open(x.source)}>
+                <span className={`en-picture ${PICTURE[x.name] ?? "data"}`}><Engraving kind={PICTURE[x.name] ?? "data"} id={x.name} strip /></span>
                 <span className="en-name"><b>{x.name}</b><small>{x.about}</small></span>
                 {end(x.source)}
               </button></li>))}</ul>

@@ -28,7 +28,12 @@ def _files(root: Path) -> dict[str, bytes]:
 def test_the_first_page_offers_the_examples_in_this_repo(client: TestClient) -> None:
     examples = client.get("/api/start").json()["examples"]
     assert [e["name"] for e in examples] == ["receipts", "support-logs"]
-    assert all(e["about"] and e["source"] for e in examples)
+    assert all(e["source"] for e in examples)
+
+
+def test_each_example_says_what_it_does_in_a_few_words(client: TestClient) -> None:
+    about = [e["about"] for e in client.get("/api/start").json()["examples"]]
+    assert about == ["Reads receipts for expenses", "Finds an ID in support logs"]
 
 
 def test_an_example_opens_as_a_copy_so_the_repo_stays_as_it_is(
