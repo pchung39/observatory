@@ -3,7 +3,6 @@ Observatory is a local app that you use in your browser. It finds the AI calls i
 developer's code, tests open-weight models on them against the current model, and
 says which ones are a match, with the evidence.
 README.md says what it does today. Read it before planning.
-docs/early-plan.md is the original plan. Where it differs from the README or the code, it is out of date.
 
 How we work
 I am learning this domain. Explain your reasoning before you edit.

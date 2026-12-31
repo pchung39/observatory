@@ -1,4 +1,4 @@
-"""A plan freezes what a run will do, so the developer approves exactly that (SPEC §6).
+"""A plan freezes what a run will do, so the developer approves exactly that.
 
 It records the cases (with a fingerprint of each rendered prompt), the deployments
 (with a fingerprint of their settings), the workload template, repeats, output cap

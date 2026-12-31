@@ -1,4 +1,4 @@
-"""Cases and their checks (SPEC §5). Only confirmed cases count toward a decision."""
+"""Cases and their checks. Only confirmed cases count toward a decision."""
 
 from typing import Annotated, Any, Literal
 

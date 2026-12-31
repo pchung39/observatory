@@ -1,6 +1,6 @@
 """What is measured and when.
 
-Rules (SPEC §7, measurement):
+Rules:
 - Only client stamps from time.perf_counter_ns() are used here.
 - Server timings (Ollama eval_duration etc.) are ignored; they are stored
   separately and never added to client times.

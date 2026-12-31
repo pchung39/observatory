@@ -1,4 +1,4 @@
-"""A workload: one kind of model call in the developer's app (SPEC §5)."""
+"""A workload: one kind of model call in the developer's app."""
 
 from typing import Literal
 
@@ -65,7 +65,7 @@ class Constraints(Strict):
 
 
 class Acceptance(Strict):
-    """The bar a switch must clear, agreed before any holdout result is seen (SPEC §7)."""
+    """The bar a switch must clear, agreed before any holdout result is seen."""
 
     min_quality: float = Field(ge=0, le=1)  # pass rate on the holdout
     max_loss: float = Field(ge=0, le=1)  # how much worse than the current model, at most

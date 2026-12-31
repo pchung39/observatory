@@ -1,1 +1,1 @@
-"""Comparisons, statuses and dispositions (SPEC §7)."""
+"""Comparisons, statuses and dispositions."""
