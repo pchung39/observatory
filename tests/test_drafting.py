@@ -1,4 +1,5 @@
-"""How tests get written: drafted by Mistral 5 Nano, or started blank. Never the live network."""
+"""How tests get written: drafted by a model the user chose, or started blank. Never the live
+network."""
 
 import json
 import shutil
@@ -6,8 +7,11 @@ from pathlib import Path
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
+from observatory.contracts import load_project
 from observatory.web import workspace as ws
+from observatory.web.server import app
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "support-logs"
 CASE = {"id": "one", "tags": ["common-path"], "why": "w", "input": {"question": "q"},
@@ -71,6 +75,102 @@ def test_the_preview_is_exactly_what_gets_sent(
     assert "sk-test" not in json.dumps(preview)
 
 
+# --- choosing who writes them ------------------------------------------------------------------
+
+def _listed(model: str, **over: object) -> dict:
+    """One entry of OpenRouter's public list, able to write tests unless told otherwise."""
+    lab, name = model.split("/")
+    return {"id": model, "name": f"{lab.title()}: {name}", "context_length": 200_000,
+            "architecture": {"output_modalities": ["text"]},
+            "pricing": {"prompt": "0.000002", "completion": "0.00001"},
+            "top_provider": {"max_completion_tokens": 64_000},
+            "supported_parameters": ["max_tokens", "response_format"]} | over
+
+
+def _catalog(monkeypatch: pytest.MonkeyPatch, *models: dict) -> None:
+    monkeypatch.setattr(ws.httpx, "get", lambda url, **kw: httpx.Response(
+        200, json={"data": list(models)}, request=httpx.Request("GET", url)))
+
+
+@pytest.mark.parametrize(("over", "can"), [
+    ({}, True),
+    ({"supported_parameters": ["max_tokens"]}, False),  # cannot be held to JSON
+    ({"supported_parameters": None}, False),
+    ({"top_provider": {"max_completion_tokens": 16_000}}, False),  # too little room to answer
+    ({"top_provider": {"max_completion_tokens": None}}, True),  # no limit beyond its context
+    ({"context_length": 64_000}, False),  # the code around a call would not fit beside the answer
+    ({"architecture": {"output_modalities": ["text", "image"]}}, False),
+    ({"id": "lab/model:batch"}, False),  # answers hours later
+    ({"id": "lab/model:free"}, False),  # free hosts tend to keep what they are sent
+    ({"id": "~lab/model-latest"}, False),  # a pointer: which model wrote the tests would change
+])
+def test_only_models_that_can_return_a_whole_draft_are_offered(
+        monkeypatch: pytest.MonkeyPatch, over: dict, can: bool) -> None:
+    _catalog(monkeypatch, _listed("lab/model", **over))
+    assert [m["can_draft"] for m in ws.frontier_models()] == [can]
+
+
+def test_a_router_with_no_price_of_its_own_is_not_a_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    """OpenRouter lists its routers at -1, which showed as minus a million dollars."""
+    _catalog(monkeypatch, _listed("lab/model"),
+             _listed("openrouter/auto", pricing={"prompt": "-1", "completion": "-1"}))
+    assert [m["model"] for m in ws.frontier_models()] == ["lab/model"]
+
+
+def test_the_chosen_model_writes_the_tests_under_the_same_privacy_rule(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _catalog(monkeypatch, _listed("lab/model"))
+    sent = _reply(monkeypatch, json.dumps(DRAFT))
+    preview = ws.draft_preview(repo, "lookup", "lab/model")
+    draft = ws.draft_tests(repo, "lookup", drafter="lab/model")
+    assert sent[0]["model"] == "lab/model"
+    assert sent[0]["provider"] == {"require_parameters": True, "data_collection": "deny"}
+    assert preview["settings"] | {"messages": preview["messages"]} == sent[0]
+    assert [c["drafted_by"] for c in draft["cases"]] == ["lab/model"]
+
+
+def test_a_model_that_cannot_write_tests_is_refused_before_any_code_is_sent(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _catalog(monkeypatch, _listed("lab/model", supported_parameters=[]))
+    sent = _reply(monkeypatch, json.dumps(DRAFT))
+    for name in ("lab/model", "lab/gone"):
+        with pytest.raises(ws.WorkspaceError, match=f"{name} can't write tests.*Choose another"):
+            ws.draft_tests(repo, "lookup", drafter=name)
+    assert sent == []
+
+
+def test_no_private_host_says_so_and_does_not_loosen_the_rule(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _catalog(monkeypatch, _listed("lab/model"))
+    sent = _reply(monkeypatch, None, status=404, body={"error": {
+        "message": "No endpoints found matching your data policy"}})
+    with pytest.raises(ws.WorkspaceError, match="without collecting your code.*another model"):
+        ws.draft_tests(repo, "lookup", drafter="lab/model")
+    assert len(sent) == 1
+
+
+def test_the_saved_tests_say_which_model_wrote_them(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _reply(monkeypatch, json.dumps(DRAFT))
+    draft = ws.draft_tests(repo, "lookup")
+    mine = {**draft["cases"][0], "id": "mine"}
+    del mine["drafted_by"]
+    ws.save_tests(repo, "lookup", draft | {"cases": [*draft["cases"], mine]}, CURRENT, 100)
+    saved = load_project(ws.obs_dir(repo)).cases["lookup"].cases
+    assert [c.drafted_by for c in saved] == ["mistralai/mistral-5-nano", None]
+
+
+def test_the_chosen_model_arrives_over_the_api(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _catalog(monkeypatch, _listed("lab/model"))
+    sent = _reply(monkeypatch, json.dumps(DRAFT))
+    client = TestClient(app)
+    ask = {"path": str(repo), "call": "lookup", "drafter": "lab/model"}
+    assert client.post("/api/tests/preview", json=ask).json()["settings"]["model"] == "lab/model"
+    assert client.post("/api/tests/draft", json=ask).status_code == 200
+    assert sent[0]["model"] == "lab/model"
+
+
 @pytest.mark.parametrize(("content", "finish", "says"), [
     ("", "length", "ran out of room"),
     ('{"cases": [{"id": "on', "length", "ran out of room"),
@@ -110,7 +210,8 @@ def test_an_unfinished_test_is_kept_for_the_user_to_fix(
     got = ws.draft_tests(repo, "lookup")
     assert [c["id"] for c in got["cases"]] == ["one", "one-2", "test-3"]
     assert got["cases"][2] | {"input": None} == {
-        "id": "test-3", "tags": [], "why": "", "critical": False, "expect": {}, "input": None}
+        "id": "test-3", "tags": [], "why": "", "critical": False, "expect": {}, "input": None,
+        "drafted_by": ws.DRAFTER}
 
 
 # --- starting blank -------------------------------------------------------------------------------
@@ -151,9 +252,6 @@ def test_a_blank_start_never_invents_a_prompt_it_could_not_read(repo: Path,
 
 
 def test_a_blank_start_over_the_api(repo: Path, no_network: None) -> None:
-    from fastapi.testclient import TestClient
-
-    from observatory.web.server import app
     r = TestClient(app).post("/api/tests/blank", json={"path": str(repo), "call": "lookup"})
     assert r.status_code == 200 and len(r.json()["cases"]) == 1
 

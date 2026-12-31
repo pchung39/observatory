@@ -95,12 +95,16 @@ def open_project(body: Open) -> dict:
     return found
 
 
+class Drafted(Entry):
+    drafter: str = ws.DRAFTER
+
+
 @app.post("/api/tests/preview")
-def tests_preview(body: Entry) -> dict:
-    return _guard(ws.draft_preview, _root(body.path), body.call)
+def tests_preview(body: Drafted) -> dict:
+    return _guard(ws.draft_preview, _root(body.path), body.call, body.drafter)
 
 
-class More(Entry):
+class More(Drafted):
     count: int = ws.DRAFT_COUNT
     avoid: list[str] = []
 
@@ -108,7 +112,7 @@ class More(Entry):
 @app.post("/api/tests/draft")
 def tests_draft(body: More) -> dict:
     return _guard(ws.draft_tests, _root(body.path), body.call, min(max(body.count, 1), 30),
-                  body.avoid)
+                  body.avoid, body.drafter)
 
 
 @app.post("/api/tests/blank")
