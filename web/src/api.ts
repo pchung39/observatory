@@ -60,7 +60,9 @@ export type Draft = {
   origin?: "own";
 };
 export type Preview = { model: string; destination: string; settings: Record<string, unknown>; files: string[]; characters: number; messages: { role: string; content: string }[] };
-export type Frontier = { model: string; name: string; provider: string; input_per_mtok: number; output_per_mtok: number; context: number | null };
+export type Frontier = { model: string; name: string; provider: string; input_per_mtok: number; output_per_mtok: number; context: number | null;
+  /** Whether it can write tests: answers in JSON, with room for a whole draft. */
+  can_draft: boolean };
 
 export type Pick = {
   model: string; name: string; host: string; precision: string | null; context: number | null;

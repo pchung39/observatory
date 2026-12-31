@@ -4,8 +4,9 @@ import { arrows, Band, Desk, Foot, Note, Switch } from "../Desk";
 import { Engraving } from "../Engraving";
 import { grouped } from "../groups";
 import { means, plain } from "../ModelPicker";
-import { Icon, Logo, MistralMark, Spinner } from "../ui";
+import { Icon, Logo, Spinner } from "../ui";
 import CurrentModel, { type Way } from "./CurrentModel";
+import Writer, { NANO, saved } from "./Writer";
 
 /** Whether the list and the chosen test take turns on the screen. */
 const phone = window.matchMedia("(max-width: 820px)");
@@ -30,6 +31,10 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
   const [nativeEdit, setNativeEdit] = useState<string | null>(null);
   const [drafting, setDrafting] = useState(false);
   const [way, setWay] = useState<"ai" | "own">("ai");
+  const [chosen, setChosen] = useState(saved.get); // who writes the tests, kept for next time
+  const writers = useMemo(() => frontier.filter((m) => m.can_draft), [frontier]);
+  // One picked earlier may have left the list since.
+  const writer = writers.length && !writers.some((m) => m.model === chosen) ? NANO : chosen;
   const [blank, setBlank] = useState<Draft | null>(null);  // the untouched blank start, to know if anything was typed
   const [leaving, setLeaving] = useState(false);
   const [at, setAt] = useState<At>(0);
@@ -54,15 +59,19 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
   useEffect(() => {
     api<Keys>("/api/keys").then(setKeys).catch(() => undefined);
     api<Lab[]>("/api/labs").then(setLabs).catch(() => undefined);
-    api<Preview>("/api/tests/preview", { path: root, call: id }).then(setPreview).catch((e) => setError(e.message));
-  }, [root, id, call]);
+  }, []);
+  useEffect(() => {
+    let on = true;
+    api<Preview>("/api/tests/preview", { path: root, call: id, drafter: writer }).then((p) => { if (on) setPreview(p); }).catch((e) => { if (on) setError(e.message); });
+    return () => { on = false; };
+  }, [root, id, call, writer]);
 
   // Going on to the next test keeps its row in view on the left.
   useEffect(() => { document.querySelector('.side-scroll [aria-current="true"]')?.scrollIntoView({ block: "nearest" }); }, [at]);
 
   const run = async () => {
     setBusy(true); setError(null);
-    try { begin(await api<Draft>("/api/tests/draft", { path: root, call: id })); }
+    try { begin(await api<Draft>("/api/tests/draft", { path: root, call: id, drafter: writer })); }
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };
@@ -80,7 +89,7 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
     if (!draft) return;
     setDrafting(true); setError(null);
     try {
-      const got = await api<Draft>("/api/tests/draft", { path: root, call: id, count, avoid: draft.cases.map((c) => c.id) });
+      const got = await api<Draft>("/api/tests/draft", { path: root, call: id, drafter: writer, count, avoid: draft.cases.map((c) => c.id) });
       const taken = new Set(draft.cases.map((c) => c.id));
       const fresh = got.cases.map((c) => { let n = c.id, i = 2; while (taken.has(n)) n = `${c.id}-${i++}`; taken.add(n); return { ...c, id: n }; });
       setDraft({ ...draft, cases: [...draft.cases, ...fresh] });
@@ -132,13 +141,14 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
   const art = <Engraving kind={call.kind} id={id} wide />;
 
   if (!draft) {
-    const ai = way === "ai";
+    const ai = way === "ai", shown = preview?.settings.model === writer; // what is sent is on the page before it can go
+    const name = writers.find((m) => m.model === writer)?.name ?? (writer === NANO ? "Mistral 5 Nano" : writer);
     return (
       <Desk open={open} at={way} back="Both ways" onBack={() => setOpen(false)}
         side={<>
           <h2>Write your tests</h2>
           <ul role="radiogroup" aria-label="How to write your tests" onKeyDown={arrows}>
-            {([["ai", "spark", "Draft with AI", "Recommended", "Mistral 5 Nano writes 10 to check"], ["own", "pen", "Write your own", "", "Nothing is sent"]] as const).map(([w, icon, name, tag, text]) => (
+            {([["ai", "spark", "Draft with AI", "Recommended", `${name} writes 10 to check`], ["own", "pen", "Write your own", "", "Nothing is sent"]] as const).map(([w, icon, name, tag, text]) => (
               <li key={w}><button role="radio" aria-checked={way === w} tabIndex={way === w ? 0 : -1} disabled={busy} onClick={() => { setWay(w); setOpen(true); }}>
                 <span className="art"><Icon name={icon} size={18} /></span><b>{name}</b>{tag && <i>{tag}</i>}<small className="say">{text}</small></button></li>
             ))}
@@ -146,29 +156,21 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
         </>}
         foot={ai
           ? <Foot say={demo ? "Demo mode: nothing is sent" : "Nothing has been sent yet"} more={demo ? "The tests are made up." : "It leaves this machine only when you press the button."}>
-              <button className="btn go" onClick={run} disabled={busy || noKey || !preview}>{busy ? <><Spinner />Drafting, this can take a few minutes</> : <>Send and draft tests<Icon name="arrow" size={17} /></>}</button></Foot>
+              <button className="btn go" onClick={run} disabled={busy || noKey || !shown}>{busy ? <><Spinner />Drafting, this can take a few minutes</> : <>Send and draft tests<Icon name="arrow" size={17} /></>}</button></Foot>
           : <Foot say="Nothing is sent" more="Everything stays on this machine at this step.">
               <button className="btn go" onClick={start} disabled={busy}>{busy ? <><Spinner />Opening</> : <>Start with a blank test<Icon name="arrow" size={17} /></>}</button></Foot>}>
         <Band kicker={`Tests for ${id}`} title={ai ? "Draft with AI" : "Write your own"} art={art} />
         {error && <Note title="That didn't work." tone="bad">{error}</Note>}
         {ai && noKey && <Note title="Drafting needs a key." tone="warn">Run <code>export OPENROUTER_API_KEY=…</code> in the terminal that starts Observatory, then restart it.</Note>}
         {ai ? (
-          <section className="writer" aria-label="Who writes the tests">
-            <span><MistralMark size={52} /></span>
-            <div><small>Written by</small><h2>Mistral 5 Nano</h2>{preview && <code>{String(preview.settings.model)}</code>}</div>
-            <ul>
-              <li><Icon name="check" size={14} />Reads the code around your call and drafts 10 tests</li>
-              <li><Icon name="check" size={14} />You check every one before anything runs</li>
-              <li><Icon name="x" size={14} />Never grades an answer. Fixed rules do that</li>
-            </ul>
-            {demo && <p>In demo mode Mistral isn't called. The tests are made up.</p>}
-          </section>
+          <Writer models={writers} failed={noList} onRetry={list} name={name} value={writer} current={picked} preview={preview} demo={demo} busy={busy}
+            onPick={(m) => { saved.set(m); setChosen(m); setError(null); }} />
         ) : <p className="lead">Start with a blank test and fill in examples you already know the answer to. About 10 is a good start.</p>}
         {ai ? preview && (
           <>
             <section className="facts"><h2>What will be sent</h2><dl>
               <div><dt>Code</dt><dd>{preview.files.map((f) => <code key={f}>{f}</code>)}</dd></div>
-              <div><dt>Size</dt><dd>About {Math.ceil(preview.characters / 4).toLocaleString()} tokens <span>usually under 1 cent</span></dd></div>
+              <div><dt>Size</dt><dd>About {Math.ceil(preview.characters / 4).toLocaleString()} tokens</dd></div>
               <div><dt>Sent to</dt><dd>{demo ? <>Nowhere <span>in demo mode the tests are made up</span></> : <>OpenRouter <span>only to hosts it lists as not collecting your data</span></>}</dd></div>
             </dl></section>
             <details className="more"><summary><Icon name="chev" size={12} />Read exactly what is sent</summary>
@@ -235,7 +237,7 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
         </div>
         <div className="side-do">
           <button onClick={add}><Icon name="plus" size={14} />Write one</button>
-          {draft.origin !== "own" && <button onClick={() => more(5)} disabled={drafting}>{drafting ? <><Spinner />Drafting 5</> : <><Icon name="spark" size={14} />Draft 5 more</>}</button>}
+          {draft.origin !== "own" && <button onClick={() => more(5)} disabled={drafting} title={`Written by ${writers.find((m) => m.model === writer)?.name ?? writer}`}>{drafting ? <><Spinner />Drafting 5</> : <><Icon name="spark" size={14} />Draft 5 more</>}</button>}
         </div>
       </>}
       foot={leaving

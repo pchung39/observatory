@@ -1,10 +1,10 @@
 // The model the app uses now. Observatory has usually read it from the code, so the job here is to confirm it:
 // what was found on the left, the request every test becomes on the right, and what it costs a month below.
 
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Call, Draft, Frontier, Keys, Lab } from "../api";
 import { Band, Note } from "../Desk";
-import ModelPicker, { means, money } from "../ModelPicker";
+import ModelPicker, { means, money, useSlash } from "../ModelPicker";
 import { Icon, Logo, Spinner } from "../ui";
 
 export type Way = "direct" | "openrouter";
@@ -43,14 +43,7 @@ export default function CurrentModel({ call, draft, models, failed, onRetry, pic
   const [changing, setChanging] = useState(false);
   const change = useRef<HTMLButtonElement>(null), wasOpen = useRef(false);
   useEffect(() => { if (wasOpen.current && !changing) change.current?.focus(); wasOpen.current = changing; }, [changing]);
-  useEffect(() => { // "/" opens the search, as it does in most developer tools
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest("input, textarea, select")) return;
-      e.preventDefault(); setChanging(true);
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, []);
+  useSlash(useCallback(() => setChanging(true), []));
 
   const named = call.workload.call.model, step = !!draft.request.tools?.length;
   const found = !!picked && hints.some((h) => means(h, picked.model)), plainName = /^[\w./:-]+$/.test(named.value);

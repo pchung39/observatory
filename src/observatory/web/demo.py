@@ -131,7 +131,7 @@ def draft(call: dict, count: int, avoid: list[str]) -> dict:
 
 def _m(provider: str, name: str, slug: str, i: float, o: float) -> dict:
     return {"model": slug, "name": name, "provider": provider, "input_per_mtok": i,
-            "output_per_mtok": o, "context": 200_000}
+            "output_per_mtok": o, "context": 200_000, "can_draft": ":" not in slug}
 
 
 FRONTIER = [
@@ -147,6 +147,7 @@ FRONTIER = [
     _m("Google", "Gemini 3.1 Flash", "google/gemini-3.1-flash", 0.3, 2.5),
     _m("Google", "Gemini 3.1 Flash Lite", "google/gemini-3.1-flash-lite", 0.1, 0.4),
     _m("Meta", "Llama 4 Maverick", "meta-llama/llama-4-maverick", 0.2, 0.6),
+    _m("Mistral", "Mistral 5 Nano", "mistralai/mistral-5-nano", 0.042, 0.12),
     _m("Mistral", "Mistral Large 3", "mistralai/mistral-large-3", 2, 6),
     _m("Mistral", "Mistral Medium 3.2", "mistralai/mistral-medium-3.2", 0.4, 2),
     _m("MoonshotAI", "Kimi K2.7", "moonshotai/kimi-k2.7", 0.6, 2.5),

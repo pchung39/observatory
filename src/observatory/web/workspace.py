@@ -251,7 +251,8 @@ def project_state(root: Path) -> dict | None:
 
 # 3. tests -------------------------------------------------------------------------------------
 
-DRAFTER = "mistralai/mistral-5-nano"
+DRAFTER = "mistralai/mistral-5-nano"  # used until the user chooses another
+DRAFT_CONTEXT = 100_000  # the least a model must take in: the code, and the answer beside it
 DRAFT_LIMIT = 32_000  # it always thinks first, and thinking uses the same limit as the answer
 DRAFT_SYSTEM = """You design test cases for one AI call in a developer's app, to find out whether \
 a cheaper open-weight model can do the same job as the frontier model it uses now.
@@ -267,7 +268,7 @@ You get the code around the call and what static analysis found. Return JSON onl
   "cases": [
     {"id": "short-kebab-id", "tags": ["edge-case"], "why": "what this tests and why it matters",
      "input": {"placeholder": "value"},
-     "expect": {"field.path": "expected value"} for JSON answers, or {"contains": "text"},
+     "expect": {"name_of_a_field": "expected value"} for JSON answers, or {"contains": "text"},
      "critical": false}
   ]
 }
@@ -278,7 +279,15 @@ Write exactly the number of cases asked for: the common path, edge cases, inputs
 plausible wrong answer, missing or ambiguous information, and the mistakes in "critical".
 Expected answers must follow from the input alone. Prefer realistic inputs. A "contains" check
 must name something only a correct answer would include (a specific value, id or conclusion),
-never a generic word such as the name of the format."""
+never a generic word such as the name of the format.
+
+Check a value only when every correct model has to give exactly that value:
+- The model being tested sees only the request, never the rest of the code. If the request does \
+not say which words a field may use, two correct models can word it differently. Leave that field \
+out of "expect" and check the others, even when a comment or a type in the code lists the words.
+- Copy names and ids from the input exactly as they are written, capitals and punctuation included.
+- If the rules allow two answers for an input, change the input until they allow only one.
+- Use only the fields and tools of this call, even when the same file holds others."""
 
 DRAFT_TOOLS = """
 
@@ -336,6 +345,31 @@ def draft_preview(root: Path, call_id: str, drafter: str = DRAFTER) -> dict:
     return draft_request(root, call_id, drafter=drafter)
 
 
+def _can_draft(m: dict) -> bool:
+    """Whether a model on OpenRouter's list can return a whole draft: as JSON, with room for the
+    thinking and the answer beside the code it reads. Batch copies answer hours later, free ones
+    tend to keep what they are sent, and a "~" name can point to another model tomorrow."""
+    room = (m.get("top_provider") or {}).get("max_completion_tokens")
+    context = m.get("context_length") or 0
+    return (not re.search(r"^~|:", m["id"])
+            and ((m.get("architecture") or {}).get("output_modalities") or ["text"]) == ["text"]
+            and "response_format" in (m.get("supported_parameters") or [])
+            and context >= DRAFT_CONTEXT and (room or context) >= DRAFT_LIMIT)
+
+
+def _check_drafter(drafter: str) -> None:
+    """Refuse a model that cannot write tests before any code is sent to it."""
+    if drafter == DRAFTER:
+        return
+    try:
+        listed = frontier_models()
+    except httpx.HTTPError:
+        return  # the list is down; OpenRouter still refuses a model that can't take the settings
+    if not any(m["model"] == drafter and m["can_draft"] for m in listed):
+        raise WorkspaceError(f"{drafter} can't write tests: it is no longer listed, can't return "
+                             "JSON, or has too little room. Choose another model.")
+
+
 def draft_request(root: Path, call_id: str, count: int = DRAFT_COUNT,
                   avoid: list[str] | None = None, drafter: str = DRAFTER) -> dict:
     """The drafting request for `count` tests, steering clear of tests that already exist."""
@@ -384,6 +418,7 @@ def draft_tests(root: Path, call_id: str, count: int = DRAFT_COUNT,
     if demo.on():
         call = _call(root, call_id)
         return _with_request(demo.draft(call, count, avoid or []), call)
+    _check_drafter(drafter)
     preview = draft_request(root, call_id, count, avoid, drafter)
     try:
         r = httpx.post(f"{OPENROUTER_BASE}/chat/completions", timeout=300,
@@ -392,7 +427,10 @@ def draft_tests(root: Path, call_id: str, count: int = DRAFT_COUNT,
     except httpx.HTTPError as e:
         raise WorkspaceError(f"the drafting model did not answer ({type(e).__name__}). "
                              "Try again, or write your own tests.") from e
-    return _with_request(_read_draft(r), _call(root, call_id))
+    draft = _read_draft(r)
+    for c in draft["cases"]:
+        c["drafted_by"] = drafter
+    return _with_request(draft, _call(root, call_id))
 
 
 def _read_draft(r: httpx.Response) -> dict:
@@ -405,10 +443,13 @@ def _read_draft(r: httpx.Response) -> dict:
     choices = body.get("choices") or []
     if r.status_code != 200 or not choices:  # OpenRouter also sends errors with a 200
         why = (body.get("error") or {}).get("message") or r.text[:300]
+        if r.status_code == 404:
+            why += (". OpenRouter has no host that can run this model without collecting your "
+                    "code. Choose another model.")
         raise WorkspaceError(f"drafting failed: HTTP {r.status_code} {why}")
     if choices[0].get("finish_reason") == "length":
         raise WorkspaceError(f"the drafting model ran out of room ({DRAFT_LIMIT:,} tokens) before "
-                             "it finished. Try again, or write your own tests.")
+                             "it finished. Try again, or choose another model.")
     text = choices[0]["message"].get("content") or ""
     if not text.strip():
         raise WorkspaceError("the drafting model sent an empty answer. Try again.")
@@ -575,6 +616,7 @@ def save_tests(root: Path, workload_id: str, draft: dict, current: dict,
         del workload["request"]["system"]
     cases = [{"id": c["id"], "group": c["id"], "split": "dev",
               "origin": "written" if draft.get("origin") == "own" else "generated",
+              **({"drafted_by": c["drafted_by"]} if c.get("drafted_by") else {}),
               "critical": bool(c.get("critical")), "tags": c.get("tags", []),
               "input": {k: str(v) for k, v in c["input"].items()},
               "expect": _checks(c["expect"], bool(draft.get("json_output")),
@@ -630,12 +672,15 @@ def frontier_models() -> list[dict]:
             i, o = float(p.get("prompt") or 0) * 1e6, float(p.get("completion") or 0) * 1e6
         except ValueError:
             continue
+        if i < 0 or o < 0:
+            continue  # a router, which has no price of its own: it picks a model for each call
         full = m.get("name", m["id"])
         provider, _, name = full.partition(": ")
         if not name:  # no "Provider: " prefix; fall back to the id's organisation
             provider, name = m["id"].split("/")[0], full
         out.append({"model": m["id"], "name": name, "provider": provider, "input_per_mtok": i,
-                    "output_per_mtok": o, "context": m.get("context_length")})
+                    "output_per_mtok": o, "context": m.get("context_length"),
+                    "can_draft": _can_draft(m)})
     return sorted(out, key=lambda m: (m["provider"].lower(), m["name"].lower()))
 
 
