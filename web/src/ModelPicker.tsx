@@ -39,18 +39,32 @@ export const money = (n: number) => (n === 0 ? "free" : `$${n < 1 ? n.toFixed(2)
 /** Where the output price sits between 10¢ and $100 per M, on a log scale. */
 const ruler = (out: number) => Math.max(4, Math.min(100, ((Math.log10(Math.max(out, 0.1)) + 1) / 3) * 100));
 
-/** `start` is the lab to open on when the code names no model here. `focus` puts the cursor in the search. */
-export default function ModelPicker({ models, value, onChange, hints, start, focus, onClose }: {
-  models: Frontier[]; value: string; onChange: (model: string) => void; hints: string[]; start?: string; focus?: boolean; onClose?: () => void;
+/** "/" opens the search, as it does in most developer tools. */
+export function useSlash(open: () => void) {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest("input, textarea, select")) return;
+      e.preventDefault(); open();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [open]);
+}
+
+/** `start` is the lab to open on when the code names no model here. `focus` puts the cursor in the search. `tags` are the
+    models to suggest, best first, each with a word on why. `cost` shows one price for the whole job instead of two rates. */
+export default function ModelPicker({ models, value, onChange, hints = [], tags, cost, start, focus, onClose }: {
+  models: Frontier[]; value: string; onChange: (model: string) => void; hints?: string[]; tags?: [model: string, why: string][];
+  cost?: { head: string; foot: string; of: (m: Frontier) => string }; start?: string; focus?: boolean; onClose?: () => void;
 }) {
   const [q, setQ] = useState("");
-  const [prov, setProv] = useState<string | null>(() => models.find((m) => m.provider === start)?.provider ?? null);
+  const [prov, setProv] = useState<string | null>(() => tags?.length ? SUGGESTED : models.find((m) => m.provider === start)?.provider ?? null);
   const [hi, setHi] = useState(-1);
   const listRef = useRef<HTMLDivElement>(null);
 
   const groups = useMemo(() => group(models), [models]);
   const matches = (g: Group) => [g.base, ...g.variants.map((v) => v.m)].some((m) => hints.some((h) => means(h, m.model)));
-  const suggested = useMemo(() => groups.filter(matches), [groups, hints]); // eslint-disable-line react-hooks/exhaustive-deps
+  const suggested = useMemo(() => tags ? tags.flatMap(([id]) => groups.find((g) => g.base.model === id) ?? []) : groups.filter(matches), [groups, hints, tags]); // eslint-disable-line react-hooks/exhaustive-deps
   const providers = useMemo(() => {
     const m = new Map<string, number>();
     groups.forEach((g) => m.set(g.provider, (m.get(g.provider) ?? 0) + 1));
@@ -88,7 +102,7 @@ export default function ModelPicker({ models, value, onChange, hints, start, foc
       <div className="pop-body">
         <nav className="pop-rail" aria-label="Providers">
           {suggested.length > 0 && <button className={prov === SUGGESTED && !q ? "on" : ""} onClick={() => { setProv(SUGGESTED); setQ(""); }}>
-            <Icon name="spark" size={13} /><span>{SUGGESTED}</span><i>{suggested.length}</i></button>}
+            <Icon name="spark" size={13} /><span>{tags ? "Suggested" : SUGGESTED}</span><i>{suggested.length}</i></button>}
           <button className={prov === null && !q ? "on" : ""} onClick={() => { setProv(null); setQ(""); }}><span>All providers</span><i>{groups.length}</i></button>
           <span className="rail-h">A–Z</span>
           {providers.map(([p, n]) => (
@@ -96,7 +110,7 @@ export default function ModelPicker({ models, value, onChange, hints, start, foc
           ))}
         </nav>
         <div className="pop-list" id="model-list" role="listbox" ref={listRef} aria-label="Models">
-          <div className="mrow mhead" aria-hidden="true"><span>Model</span><span className="mprice">In</span><span className="mprice">Out</span><span>Price</span><span /></div>
+          <div className="mrow mhead" aria-hidden="true"><span>Model</span>{cost ? <span className="mprice job">{cost.head}</span> : <><span className="mprice">In</span><span className="mprice">Out</span></>}<span>{cost ? "" : "Price"}</span><span /></div>
           {shown.length === 0 && <p className="hint">No model matches “{q}”.</p>}
           {shown.map((g, i) => {
             const head = (prov === null || q) && g.provider !== lastProv ? g.provider : null;
@@ -110,22 +124,24 @@ export default function ModelPicker({ models, value, onChange, hints, start, foc
                   <span className="mname">
                     <span className="radio-dot" aria-hidden="true" />
                     <span className="pn">{g.name}</span>
+                    {tags?.filter(([id]) => id === g.base.model).map(([id, why]) => <em key={id}>{why}</em>)}
                     {g.variants.map((v) => (
                       <button key={v.label} className={`chip ${v.m.model === value ? "on" : ""}`} title={`${money(v.m.input_per_mtok)} in · ${money(v.m.output_per_mtok)} out`}
                         onClick={(e) => { e.stopPropagation(); pick(v.m); }}>{v.label}</button>
                     ))}
                   </span>
-                  <span className="mprice">{money(g.base.input_per_mtok)}</span>
-                  <span className="mprice">{money(g.base.output_per_mtok)}</span>
+                  {cost ? <span className="mprice job">{cost.of(g.base)}</span> : <><span className="mprice">{money(g.base.input_per_mtok)}</span>
+                    <span className="mprice">{money(g.base.output_per_mtok)}</span></>}
                   <span className="ruler" aria-hidden="true"><span style={{ width: `${ruler(g.base.output_per_mtok)}%` }} /></span>
                   <span className="check">{on && <Icon name="check" size={14} />}</span>
                 </div>
               </div>
             );
           })}
+          {tags && prov === SUGGESTED && !q && <p className="hint">Search for any other, or <button className="link" onClick={() => setProv(null)}>see all {groups.length}</button></p>}
         </div>
       </div>
-      <div className="pop-foot">Prices per million tokens.<span> The bar shows the output price, from 10¢ to $100.</span></div>
+      <div className="pop-foot">{cost ? cost.foot : <>Prices per million tokens.<span> The bar shows the output price, from 10¢ to $100.</span></>}</div>
     </div>
   );
 }
