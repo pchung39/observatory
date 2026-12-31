@@ -35,7 +35,7 @@ export default function Writer({ models, failed, onRetry, name, value, current, 
       <header>
         {value.startsWith("mistralai/") ? <span className="mis"><MistralMark size={38} /></span> : <Logo name={m?.provider ?? value} size={52} />}
         <div><small>Written by</small><h2>{name}</h2>
-          <p>{value === NANO ? "Recommended. It wrote few bad tests in a trial, and costs very little." : same ? "The model your code uses now." : `${m ? `By ${m.provider}. ` : ""}You picked it.`}</p></div>
+          <p>{value === NANO ? "Recommended." : same ? "The model your code uses now." : `${m ? `By ${m.provider}. ` : ""}You picked it.`}</p></div>
         {!changing && <button ref={change} className="btn sm" disabled={busy} onClick={() => setChanging(true)}>Change model<kbd>/</kbd></button>}
       </header>
       {changing ? (models.length && preview ? (
