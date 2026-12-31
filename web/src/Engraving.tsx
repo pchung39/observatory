@@ -12,11 +12,11 @@ const line = (points: [number, number][]) => points.map(([x, y], i) => `${i ? "L
 
 /** Data is rows of ticks, like fields being filled. The second path is the empty part of each row. */
 function ticks(next: () => number, w: number, h: number, wide: boolean) {
-  const rows = wide ? 6 : 4, gap = h / rows, bar = gap * 0.62;
+  const rows = h > 100 ? 6 : 4, gap = h / rows, bar = gap * 0.62, edge = h > 100 ? 0 : 4; // a small one keeps clear of its frame
   let full = "", empty = "";
   for (let i = 0; i < rows; i++) {
     const y = i * gap + (gap - bar) / 2, end = w * (0.45 + next() * 0.5);
-    for (let x = wide ? 0 : 4; x < w - (wide ? 0 : 3); x += wide ? 5 : 3) {
+    for (let x = edge; x < w - edge * 0.75; x += wide ? 5 : 3) {
       const tick = `M${n(x)} ${n(y)}v${n(bar)}`;
       if (x <= end) full += tick; else empty += tick;
     }
@@ -51,14 +51,14 @@ function rays(next: () => number, w: number, h: number, wide: boolean) {
 const DRAW = { data: ticks, text: waves, tools: rays };
 const STROKE = { data: [1.4, 2], text: [1, 1.1], tools: [0.9, 1] };
 
-/** A line drawing that says what a call returns. Small for the list, wide for the heading. */
-export function Engraving({ kind, id, wide = false }: { kind: Kind; id: string; wide?: boolean }) {
-  const w = wide ? 600 : 36, h = wide ? 112 : 36;
-  const [full, empty] = useMemo(() => DRAW[kind](seeded(id), w, h, wide), [kind, id, w, h, wide]);
+/** A line drawing that says what a call returns. Small for the list, wide for the heading, and a strip for the top of a card. */
+export function Engraving({ kind, id, wide = false, strip = false }: { kind: Kind; id: string; wide?: boolean; strip?: boolean }) {
+  const w = strip ? 260 : wide ? 600 : 36, h = strip ? 64 : wide ? 112 : 36, big = wide || strip;
+  const [full, empty] = useMemo(() => DRAW[kind](seeded(id), w, h, big), [kind, id, w, h, big]);
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} {...(wide ? { preserveAspectRatio: "xMaxYMid slice" } : { width: w, height: h })}
-      fill="none" stroke="currentColor" strokeWidth={STROKE[kind][wide ? 1 : 0]} aria-hidden="true">
-      <path d={full} />{empty && <path d={empty} opacity={wide ? 0.22 : 0.3} />}
+    <svg viewBox={`0 0 ${w} ${h}`} {...(big ? { preserveAspectRatio: strip ? "xMidYMid slice" : "xMaxYMid slice" } : { width: w, height: h })}
+      fill="none" stroke="currentColor" strokeWidth={STROKE[kind][big ? 1 : 0]} aria-hidden="true">
+      <path d={full} />{empty && <path d={empty} opacity={big ? 0.22 : 0.3} />}
     </svg>
   );
 }

@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, type Recent, type Scan, type Start } from "../api";
+import { api, type Kind, type Recent, type Scan, type Start } from "../api";
+import { Engraving } from "../Engraving";
+import { Interlocked } from "../Interlocked";
 import { DemoNote, GitHubMark, Icon, LogoMark, Spinner } from "../ui";
 
 const STAGE: Record<Recent["stage"], string> = {
@@ -23,6 +25,14 @@ function ago(iso: string | null): string {
   return then.toLocaleDateString("en", { month: "short", day: "numeric", ...(then.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) });
 }
 
+const PICTURE: Record<string, Kind> = { "support-logs": "text" }; // logs are lines of text; the rest are fields being filled
+
+const NEXT = [
+  ["Find", "See each AI call and how your app uses it."],
+  ["Test", "Approve 10 tests written for that call."],
+  ["Compare", "See which models match and what they cost."],
+];
+
 /** The way in: open a project, or go back to one where you left it. */
 export default function Entry({ demo, onOpen }: { demo: boolean; onOpen: (scan: Scan, left?: Recent) => void }) {
   const [source, setSource] = useState("");
@@ -41,40 +51,49 @@ export default function Entry({ demo, onOpen }: { demo: boolean; onOpen: (scan: 
 
   return (
     <div className="entry">
-      <header>
-        <span className="en-logo"><LogoMark size={28} />Observatory<span>by Throughput</span></span>
-        {demo && <DemoNote />}
-      </header>
-      <main>
-        <h1>Open a project</h1>
-        <form onSubmit={submit}>
-          {LINK.test(source) ? <GitHubMark size={19} /> : <Icon name="folder" size={19} />}
-          <input aria-label="Folder or GitHub link" placeholder="Folder or GitHub link" value={source} onChange={(e) => setSource(e.target.value)}
-            autoComplete="off" autoCapitalize="off" spellCheck={false} autoFocus />
-          <button disabled={busy !== null}>{busy !== null && busy === source.trim() ? <><Spinner />Reading</> : "Open"}</button>
-        </form>
-        {error && <p className="en-error" role="alert">{error}</p>}
+      <div className="en-desk">
+        <header>
+          <span className="en-logo"><LogoMark size={28} />Observatory<span>by Throughput</span></span>
+          {demo && <DemoNote />}
+        </header>
+        <main>
+          <h1>Start with your code<i>.</i></h1>
+          <p className="en-lead">Observatory finds the AI calls in your project, then tests whether an open model can do the same job.</p>
+          <label htmlFor="source">Your project</label>
+          <form onSubmit={submit}>
+            {LINK.test(source) ? <GitHubMark size={19} /> : <Icon name="folder" size={19} />}
+            <input id="source" placeholder="Folder or GitHub link" value={source} onChange={(e) => setSource(e.target.value)}
+              autoComplete="off" autoCapitalize="off" spellCheck={false} autoFocus />
+            <button disabled={busy !== null}>{busy !== null && busy === source.trim() ? <><Spinner />Reading</> : "Open"}</button>
+          </form>
+          {error && <p className="en-error" role="alert">{error}</p>}
 
-        {offer && offer.recent.length > 0 && <section>
-          <h2>Recent</h2>
-          <ul>{offer.recent.map((r) => (
-            <li key={r.path}><button disabled={busy !== null} onClick={() => open(r.path, r)}>
-              <span className="en-name"><b>{r.name}</b><small title={r.path}>{r.shown}</small></span>
-              <span className="en-stage"><span className={r.stage === "choose" ? "you" : undefined}>{STAGE[r.stage] || calls(r.calls)}</span><small>{ago(r.opened)}</small></span>
-              {end(r.path)}
-            </button></li>))}</ul>
-        </section>}
+          {offer && offer.recent.length > 0 && <section>
+            <h2>Recent</h2>
+            <ul className="en-recent">{offer.recent.map((r) => (
+              <li key={r.path}><button disabled={busy !== null} onClick={() => open(r.path, r)}>
+                <span className="en-name"><b>{r.name}</b><small title={r.path}>{r.shown}</small></span>
+                <span className="en-stage"><span className={r.stage === "choose" ? "you" : undefined}>{STAGE[r.stage] || calls(r.calls)}</span><small>{ago(r.opened)}</small></span>
+                {end(r.path)}
+              </button></li>))}</ul>
+          </section>}
 
-        {offer && offer.recent.length === 0 && offer.examples.length > 0 && <section>
-          <h2>Or try an example</h2>
-          <ul>{offer.examples.map((x) => (
-            <li key={x.name}><button disabled={busy !== null} onClick={() => open(x.source)}>
-              <span className="en-name"><b>{x.name}</b><small>{x.about}</small></span>
-              {end(x.source)}
-            </button></li>))}</ul>
-        </section>}
-      </main>
-      <footer>Runs on your machine. You see everything before it is sent.</footer>
+          {offer && offer.recent.length === 0 && offer.examples.length > 0 && <section>
+            <h2>Or try an example</h2>
+            <ul className="en-examples">{offer.examples.map((x) => (
+              <li key={x.name}><button disabled={busy !== null} onClick={() => open(x.source)}>
+                <span className={`en-picture ${PICTURE[x.name] ?? "data"}`}><Engraving kind={PICTURE[x.name] ?? "data"} id={x.name} strip /></span>
+                <span className="en-name"><b>{x.name}</b><small>{x.about}</small></span>
+                {end(x.source)}
+              </button></li>))}</ul>
+          </section>}
+        </main>
+        <footer>Runs on your machine. You see everything before it is sent.</footer>
+      </div>
+      <aside>
+        <div className="en-art"><Interlocked /></div>
+        <ol>{NEXT.map(([name, what], i) => <li key={name}><b>{i + 1}. {name}</b><span>{what}</span></li>)}</ol>
+      </aside>
     </div>
   );
 }
