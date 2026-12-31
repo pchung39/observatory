@@ -80,7 +80,7 @@ the run doesn't start.
     <td width="50%" valign="top">
       <img src="docs/assets/tests.jpg" alt="The Tests page: one test, with what the app sends beside the answer a model must give"><br>
       <b>2. Tests</b><br>
-      Mistral 5 Nano drafts 10 tests, or you write your own. Each has an input and a right answer. You read them one at a time, fix what is wrong, and approve them. You also confirm the model you use now, and see the exact request it will get.
+      An AI model drafts 10 tests, or you write your own. Mistral 5 Nano is recommended, and you can choose another. Each has an input and a right answer. You read them one at a time, fix what is wrong, and approve them. You also confirm the model you use now, and see the exact request it will get.
     </td>
   </tr>
   <tr>
@@ -229,8 +229,9 @@ nothing about the later ones, so don't switch a whole agent because of it.
 
 Observatory runs on your computer, but testing models means sending them text:
 
-- **Drafting tests** sends the code around the chosen call to Mistral 5 Nano through OpenRouter, only
-  to hosts it lists as not collecting your data. You can read the exact text before it goes.
+- **Drafting tests** sends the code around the chosen call through OpenRouter to the model you
+  choose (Mistral 5 Nano unless you change it), only to hosts it lists as not collecting your data.
+  If a model has no such host, nothing is drafted. You can read the exact text before it goes.
 - **Running tests** sends your prompt and the test inputs to each model's host. You see which
   companies those are before you start.
 - **API keys** are read from your shell. The app shows which ones are set, never their values.
