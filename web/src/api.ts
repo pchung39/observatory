@@ -68,10 +68,12 @@ export type Pick = {
   model: string; name: string; host: string; precision: string | null; context: number | null;
   input_per_mtok: number; output_per_mtok: number; monthly_cost: number | null; monthly_savings: number | null;
   /** The rule that gave it its place, and the fact behind it. The rest is true of it, but didn't decide. */
-  way: "yours" | "priority" | "size"; why: string; fact: string | null; score: number | null; size_b: number | null; hosts: number;
+  way: "added" | "yours" | "priority" | "size"; why: string; fact: string | null; score: number | null; size_b: number | null; hosts: number;
   risks: string[];
   deployment: Record<string, unknown>;
 };
+/** An open model the user can add by name. `why` says why it can't take the tests. `sizes` are the ids of every size it comes in that can, itself included. */
+export type OpenModel = { model: string; name: string; why: string | null; input_per_mtok: number | null; output_per_mtok: number | null; monthly_cost: number | null; sizes: string[] };
 /** What the user wants from a switch, once the answers are right. */
 export type Priority = "cost" | "first_word" | "full_answer" | "quality";
 export type Candidates = {
@@ -79,6 +81,8 @@ export type Candidates = {
   priority: Priority; speeds: string | null;
   current: { model: string; cost_per_call: number | null; monthly_cost: number | null };
   eligible: number; excluded: Record<string, number>; picks: Pick[]; shortfall: string[]; warnings: string[]; history?: string | null;
+  /** Models the user added that can't take the tests now. */
+  left_out: { model: string; name: string; why: string }[];
   /** The tests everyone takes first, or none when there are too few tests to need a tryout. */
   tryout: { id: string; critical: boolean }[];
   considered?: { models: number; fit: number; picked: number; runners_up: string[]; tested: { name: string; why: string }[]; out: { rule: string; label: string; count: number; examples: string[] }[] };
