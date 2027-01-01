@@ -14,7 +14,7 @@ Observatory finds the AI calls in your code, tests open models on them, and show
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-0d3f33)
 [![MIT license](https://img.shields.io/badge/license-MIT-0d3f33)](LICENSE)
 
-[Quick start](#quick-start) · [How it works](#how-it-works) · [What counts as a match](#what-counts-as-a-match) · [Your data](#your-data) · [Contributing](#contributing)
+[Docs](https://readthroughput.com/observatory/intro) · [Quick start](#quick-start) · [How it works](#how-it-works) · [What counts as a match](#what-counts-as-a-match) · [Your data](#your-data) · [Contributing](#contributing)
 
 </div>
 
@@ -45,6 +45,8 @@ uv sync
 (cd web && npm ci && npm run build)
 ```
 
+On Windows, use the PowerShell commands in [Getting started](https://readthroughput.com/observatory/getting-started).
+
 **Try the demo first.** It needs no keys and costs nothing:
 
 ```sh
@@ -53,6 +55,8 @@ OBSERVATORY_DEMO=1 uv run observatory
 
 Your browser opens at `http://127.0.0.1:8765`. Open one of your own projects, or try an example. In
 the demo, reading the code and grading are real. The tests, model list and answers are made up.
+[Your first test](https://readthroughput.com/observatory/getting-started#first-test) walks through it,
+screen by screen.
 
 **Then run it for real.** Observatory uses [OpenRouter](https://openrouter.ai) to draft tests and to
 reach the open models:
