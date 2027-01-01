@@ -142,3 +142,13 @@ def test_a_price_limit_of_the_users_own_still_holds(repo: Path) -> None:
     spec.write_text(yaml.safe_dump(data, sort_keys=False))
     assert ws.candidates(repo, CALL, also=["lux/grand-900b"])["left_out"][0]["why"] == \
         "over your price limit"
+
+
+def test_each_pick_lists_its_other_sizes_ready_to_test(repo: Path) -> None:
+    """Small to large, priced, and only sizes that can take the tests."""
+    c = ws.candidates(repo, CALL, also=["duo/pair-7b"])
+    pair = next(p for p in c["picks"] if p["model"] == "duo/pair-7b")
+    assert pair["size"] == "7B" and [x["model"] for x in pair["sizes"]] == ["duo/pair-70b"]
+    other = pair["sizes"][0]
+    assert other["size"] == "70B" and other["deployment"]["model"] == "duo/pair-70b"
+    assert all(p["sizes"] == [] for p in c["picks"] if p["model"] != "duo/pair-7b")
