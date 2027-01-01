@@ -45,7 +45,7 @@ from observatory.selection.eligibility import Eligibility, eligible
 from observatory.selection.picks import Pick, add, best_host, choose
 from observatory.selection.profile import Profile
 from observatory.selection.profile import profile as selection_profile
-from observatory.selection.sizes import family, siblings, size
+from observatory.selection.sizes import family, label, siblings, size
 from observatory.selection.tryout import FINALISTS, TESTS, telling
 from observatory.web import demo, story
 
@@ -704,7 +704,8 @@ def _pick(pick: Pick, prof: Profile) -> dict:
             "input_per_mtok": e.input_per_mtok, "output_per_mtok": e.output_per_mtok,
             "monthly_cost": pick.monthly_cost, "monthly_savings": pick.monthly_savings,
             "way": pick.way, "why": pick.why, "fact": pick.fact, "score": pick.score,
-            "size_b": size(pick.model).total_b, "hosts": pick.other_hosts + 1, "risks": pick.risks,
+            "size_b": size(pick.model).total_b, "size": label(size(pick.model)),
+            "hosts": pick.other_hosts + 1, "risks": pick.risks,
             "deployment": demo.offline(d) if demo.on() else d}
 
 
@@ -729,8 +730,7 @@ def candidates(root: Path, workload_id: str, refresh: bool = False,
         cat, warnings = _catalog(obs, now, refresh)
         resolved = resolve(cat, load_patches(obs / "catalog"))
         elig = eligible(resolved, prof, w.constraints, load_licenses(), now=now)
-        asked = eligible(resolved, _any_price(prof), w.constraints, load_licenses(), now=now) \
-            if also else elig
+        asked = eligible(resolved, _any_price(prof), w.constraints, load_licenses(), now=now)
         names = {m.id: m.name for m in resolved.catalog.models}
         warnings = warnings + staleness(cat, now)
         if all(e.latency_ms is None for e in cat.endpoints):
@@ -751,6 +751,12 @@ def candidates(root: Path, workload_id: str, refresh: bool = False,
         else:
             left_out.append({"model": mid, "name": names.get(mid, mid),
                              "why": why_not.get(mid, "no longer listed")})
+    able = {c.model.id: c.model for c in asked.eligible}
+    shown = {x["model"] for x in picks}
+    for x in picks:  # the other sizes it comes in that can take the tests, for the user to turn on
+        sizes = siblings(able[x["model"]], able.values(), lambda i: i in shown)
+        x["sizes"] = [_pick(extra, prof) for m in sizes if m.id != x["model"] and
+                      (extra := add(m.id, asked, prof, priority, fell_short.get(m.id)))]
     seen = considered(elig.excluded, [c.model.id for c in elig.eligible],
                       [pk.model.id for pk in sel.picks], names,
                       {s.model_id: s.why for s in sel.skipped})

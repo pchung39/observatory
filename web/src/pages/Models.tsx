@@ -49,6 +49,19 @@ const ways = (priority: Priority): { way: Pick["way"]; title: string; text: Reac
   { way: "size", title: "A mix of sizes", text: "Small to very large, so you learn how small you can go. For each size, we favor recent models that many hosts run. 8B means 8 billion parameters, the usual measure of size." },
 ];
 
+/** One row: a model, and every size of it that isn't a row of its own, smallest first. */
+type Row = { p: Pick; sizes: Pick[] };
+function rowsOf(picks: Pick[]): Row[] {
+  const ours = new Set(picks.filter((p) => p.way !== "added").map((p) => p.model)), seen = new Set<string>(), rows: Row[] = [];
+  for (const p of [...picks.filter((p) => p.way !== "added"), ...picks.filter((p) => p.way === "added")]) {
+    if (seen.has(p.model)) continue; // a size the user turned on, already under its model
+    const sizes = [p, ...(p.sizes ?? []).filter((x) => !ours.has(x.model) && !seen.has(x.model))].sort((a, b) => (a.size_b ?? 0) - (b.size_b ?? 0));
+    sizes.forEach((x) => seen.add(x.model));
+    rows.push({ p, sizes });
+  }
+  return rows;
+}
+
 const WORDS = ["None", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 const word = (n: number) => WORDS[n] ?? String(n);
 
@@ -80,7 +93,7 @@ export default function Models({ kind, root, workload, onUsed, onOpen }: { kind:
     const n = ++asked.current;
     setBusy(true); setError(null); setWant(priority);
     api<Candidates>(`/api/models?${q({ path: root, workload, refresh, ...(priority ? { priority } : {}) })}${added.current.map((m) => `&also=${encodeURIComponent(m)}`).join("")}`)
-      .then((d) => { if (n === asked.current) { setData(d); setOn((was) => Object.fromEntries(d.picks.map((p) => [p.model, keep ? was[p.model] ?? true : true]))); } })
+      .then((d) => { if (n === asked.current) { setData(d); setOn((was) => Object.fromEntries([...added.current.map((m) => [m, true]), ...d.picks.map((p) => [p.model, keep ? was[p.model] ?? true : true])])); } })
       .catch((e) => { if (n === asked.current) setError(e.message); }).finally(() => { if (n === asked.current) setBusy(false); });
   };
   useEffect(() => { added.current = kept(root, workload).get(); setAdding(false); load(false, null); }, [root, workload]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -97,17 +110,27 @@ export default function Models({ kind, root, workload, onUsed, onOpen }: { kind:
   }, [adding, root, workload, value]);
   const ready = !!data;
   useSlash(useCallback(() => { if (ready) setAdding(true); }, [ready]));
-  const change = (models: string[]) => { added.current = models; kept(root, workload).set(models); load(false, want, true); };
+  const keepAdded = (models: string[]) => { added.current = models; kept(root, workload).set(models); };
+  /** Turn sizes of one model on or off. The ones we didn't pick are kept as added, so they are still there next time. */
+  const turn = (row: Row, models: string[], v: boolean) => {
+    setOn((was) => ({ ...was, ...Object.fromEntries(models.map((m) => [m, v])) }));
+    const extra = models.filter((m) => m !== row.p.model);
+    if (extra.length) keepAdded(v ? [...new Set([...added.current, ...extra])] : added.current.filter((m) => !extra.includes(m)));
+  };
+  const change = (models: string[]) => { keepAdded(models); load(false, want, true); };
   const add = (models: string[]) => { setOn((was) => ({ ...was, ...Object.fromEntries(models.map((m) => [m, true])) })); change([...new Set([...added.current, ...models])]); };
+
+  const rows = useMemo(() => rowsOf(data?.picks ?? []), [data]);
+  const taking = rows.flatMap((r) => r.sizes).filter((p) => on[p.model]);
 
   const use = async () => {
     if (!data) return;
     setBusy(true);
-    try { await api("/api/models/use", { path: root, deployments: data.picks.filter((p) => on[p.model]).map((p) => p.deployment), workload, priority: data.priority }); onUsed(); }
+    try { await api("/api/models/use", { path: root, deployments: taking.map((p) => p.deployment), workload, priority: data.priority }); onUsed(); }
     catch (e) { setError((e as Error).message); setBusy(false); }
   };
 
-  const chosen = data?.picks.filter((p) => on[p.model]).length ?? 0;
+  const chosen = taking.length;
   const now = data?.current.monthly_cost ?? null;
   const tryout = !!data && data.tryout.length > 0 && chosen > FINALISTS;
   const c = data?.considered;
@@ -159,16 +182,16 @@ export default function Models({ kind, root, workload, onUsed, onOpen }: { kind:
               : chosen === 1 ? "It takes every test, next to your model." : `All ${word(chosen).toLowerCase()} take every test, next to your model.`}</p>
             {!adding && <button className="btn sm" onClick={() => setAdding(true)}><Icon name="plus" size={14} />Add a model<kbd>/</kbd></button>}</div>
           {adding && <section className="find" aria-label="Add a model">
-            {all ? <AddModel all={all} has={data.picks.map((p) => p.model)} onAdd={add} onClose={() => setAdding(false)} /> : <p className="wait"><Spinner />Getting every open model</p>}</section>}
+            {all ? <AddModel all={all} has={[...new Set([...rows.map((r) => r.p.model), ...taking.map((p) => p.model)])]} onAdd={add} onClose={() => setAdding(false)} /> : <p className="wait"><Spinner />Getting every open model</p>}</section>}
           {data.left_out.map((x) => <Note key={x.model} title={`${x.name} can't take these tests:`}>{x.why}. <button className="link" onClick={() => change(added.current.filter((m) => m !== x.model))}>Remove it</button></Note>)}
           {ways(data.priority).map(({ way, title, text }) => {
-            const picks = data.picks.filter((p) => p.way === way)
-              .sort((a, b) => way === "priority" && data.priority === "quality" ? (b.score ?? 0) - (a.score ?? 0) : way === "size" ? (a.size_b ?? Infinity) - (b.size_b ?? Infinity) : 0);
-            return picks.length > 0 && (
+            const here = rows.filter((r) => r.p.way === way)
+              .sort(({ p: a }, { p: b }) => way === "priority" && data.priority === "quality" ? (b.score ?? 0) - (a.score ?? 0) : way === "size" ? (a.size_b ?? Infinity) - (b.size_b ?? Infinity) : 0);
+            return here.length > 0 && (
               <section key={way} className="way">
                 <h2>{title}</h2><p>{text}</p>
-                <ul>{picks.map((p) => <ModelRow key={p.model} p={p} fast={data.priority !== "cost"} now={now} on={!!on[p.model]} onToggle={(v) => setOn({ ...on, [p.model]: v })}
-                  onRemove={way === "added" ? () => change(added.current.filter((m) => m !== p.model)) : undefined} />)}</ul>
+                <ul>{here.map((r) => <ModelRow key={r.p.model} row={r} fast={data.priority !== "cost"} now={now} on={on} onTurn={(models, v) => turn(r, models, v)}
+                  onRemove={way === "added" ? () => change(added.current.filter((m) => !r.sizes.some((x) => x.model === m))) : undefined} />)}</ul>
               </section>
             );
           })}
@@ -200,8 +223,14 @@ function AddModel({ all, has, onAdd, onClose }: { all: OpenModel[]; has: string[
     add={{ has: new Set(has), onSizes: onAdd, not: new Map(all.flatMap((m) => m.why ? [[m.model, m.why] as [string, string]] : [])), sizes: new Map(all.map((m) => [m.model, m.sizes])) }} />;
 }
 
-/** One model: whether it takes part, who runs it, why it's here and what it costs. The rest is one click away. */
-function ModelRow({ p, fast, now, on, onToggle, onRemove }: { p: Pick; fast: boolean; now: number | null; on: boolean; onToggle: (v: boolean) => void; onRemove?: () => void }) {
+const price = (p: Pick) => p.monthly_cost != null ? usd(p.monthly_cost) : `$${p.output_per_mtok.toFixed(2)}`;
+
+/** One model: whether it takes part, in which sizes, who runs it, why it's here and what it costs. The rest is one click away.
+    It describes the size we picked, or the smallest one that's on when that one is off. */
+function ModelRow({ row, fast, now, on: state, onTurn, onRemove }: { row: Row; fast: boolean; now: number | null; on: Record<string, boolean>; onTurn: (models: string[], v: boolean) => void; onRemove?: () => void }) {
+  const taking = row.sizes.filter((x) => state[x.model]), on = taking.length > 0;
+  const p = state[row.p.model] ? row.p : taking[0] ?? row.p, rest = row.sizes.filter((x) => !state[x.model]);
+  const total = (x: Pick) => x.size.split(",")[0], brief = (x: Pick) => row.sizes.filter((y) => total(y) === total(x)).length > 1 ? x.size : total(x);
   const [more, setMore] = useState(false);
   const change = now && p.monthly_cost != null ? p.monthly_cost / now - 1 : null;
   const notes = plain(p);
@@ -215,14 +244,24 @@ function ModelRow({ p, fast, now, on, onToggle, onRemove }: { p: Pick; fast: boo
   return (
     <li className={on ? "" : "off"}>
       <div className="model">
-        <Switch on={on} onChange={onToggle} label={`Include ${p.name}`} />
+        <Switch on={on} onChange={(v) => onTurn(v ? [row.p.model] : row.sizes.map((x) => x.model), v)} label={`Include ${p.name}`} />
         <Logo name={maker(p.model)} size={32} />
         <p><b>{p.name}</b><small>{maker(p.model)}, on {p.host}</small></p>
         <p className="why"><b>{p.why}</b><small>{also}</small></p>
-        <p className="cost"><b>{p.monthly_cost != null ? usd(p.monthly_cost) : `$${p.output_per_mtok.toFixed(2)}`}</b>
+        <p className="cost"><b>{price(p)}</b>
           <small>{p.monthly_cost == null ? "per M tokens out" : change != null ? <>a month, <em className={change <= 0 ? "good" : "bad"}>{share(change)} {change <= 0 ? "less" : "more"}</em></> : "a month"}</small></p>
         <button className="turn" onClick={() => setMore((m) => !m)} aria-expanded={more} aria-label={`Details of ${p.name}`}><Icon name="chev" size={15} /></button>
       </div>
+      {row.sizes.length > 1 && (
+        <div className="sizes" role="group" aria-label={`Sizes of ${row.p.name} to test`}>
+          {row.sizes.map((x) => (
+            <button key={x.model} aria-pressed={!!state[x.model]} onClick={() => onTurn([x.model], !state[x.model])}>
+              <Icon name={state[x.model] ? "check" : "plus"} size={13} /><b>{brief(x)}</b><span>{price(x)}</span>
+              {x.model === row.p.model && x.way !== "added" && <em>our pick</em>}{x.why.startsWith("Last time") && <em>fell short last time</em>}</button>
+          ))}
+          {row.sizes.length > 2 && rest.length > 1 && <button className="link" onClick={() => onTurn(rest.map((x) => x.model), true)}>Test every size</button>}
+        </div>
+      )}
       {more && (
         <dl className="spec">
           {notes.map((n) => <div key={n.label} className={n.tone}><dt>{n.label}</dt><dd>{n.tip}</dd></div>)}

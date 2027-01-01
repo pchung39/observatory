@@ -68,9 +68,11 @@ export type Pick = {
   model: string; name: string; host: string; precision: string | null; context: number | null;
   input_per_mtok: number; output_per_mtok: number; monthly_cost: number | null; monthly_savings: number | null;
   /** The rule that gave it its place, and the fact behind it. The rest is true of it, but didn't decide. */
-  way: "added" | "yours" | "priority" | "size"; why: string; fact: string | null; score: number | null; size_b: number | null; hosts: number;
+  way: "added" | "yours" | "priority" | "size"; why: string; fact: string | null; score: number | null; size_b: number | null; size: string; hosts: number;
   risks: string[];
   deployment: Record<string, unknown>;
+  /** The other sizes of the same model that can take the tests, smallest first. */
+  sizes?: Pick[];
 };
 /** An open model the user can add by name. `why` says why it can't take the tests. `sizes` are the ids of every size it comes in that can, itself included. */
 export type OpenModel = { model: string; name: string; why: string | null; input_per_mtok: number | null; output_per_mtok: number | null; monthly_cost: number | null; sizes: string[] };
