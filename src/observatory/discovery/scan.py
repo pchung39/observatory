@@ -9,19 +9,28 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from observatory.discovery import typescript
-from observatory.discovery.inventory import Fact, Inventory, Workload
+from observatory.discovery.inventory import Fact, Inventory, Workload, reaches
 from observatory.discovery.python import (
-    PROMPT_ARGS,
     Found,
     Frame,
     Module,
+    Modules,
     bind,
     call_site,
-    dotted,
-    enclosing,
     find_calls,
     load,
     possible,
+    unreached,
+)
+from observatory.discovery.shared import (
+    Call,
+    above,
+    calls_of,
+    flow,
+    handed_around,
+    is_shared,
+    passed,
+    prompts,
 )
 from observatory.discovery.walk import PYTHON, Walk, walk
 
@@ -31,17 +40,43 @@ MAX_DEPTH = 5
 
 
 @dataclass
+class Chain:
+    links: list[Link]  # the job first, the function that calls the model last
+    shared: int | None = None  # the first of them that only passes the prompt along
+    unsure: int = 0  # calls that may be of a shared function, when none surely is
+    loose: bool = False  # ends at a shared function that the code hands around as a value
+
+
+@dataclass
 class Entry:
     workload: Workload
     found: Found
-    chain: list[Link]
+    path: Chain
+
+    @property
+    def chain(self) -> list[Link]:
+        return self.path.links
+
+    @property
+    def asked(self) -> ast.Call:
+        """The call that holds the prompt: the one into a shared function, or the model call."""
+        i = self.path.shared
+        link = self.path.links[i][2] if i is not None else None
+        return link if link is not None else self.found.call
+
+    @property
+    def site(self) -> tuple[str, int]:
+        """Where the app asks: file and line."""
+        i = self.path.shared
+        mod = self.path.links[i - 1][0] if i else self.found.mod
+        return mod.path, self.asked.lineno
 
 
 @dataclass
 class Scan:
     root: Path
     walk: Walk
-    modules: dict[str, Module]
+    modules: Modules
     found: list[Found]
     entries: list[Entry] = field(default_factory=list)
     fallbacks: dict[int, list[Found]] = field(default_factory=dict)  # id(call) -> fallbacks
@@ -67,6 +102,7 @@ def scan(root: Path) -> Scan:
             notes.append(f"{rel} could not be parsed{line}; its calls are not in this inventory")
             continue
         modules[mod.name] = mod
+    modules = Modules(modules.values())
     repo_sdks = {p for m in modules.values() for p in m.sdk_imports()}
     found = [f for m in modules.values() for f in find_calls(m, modules, repo_sdks)]
     s = Scan(root, w, modules, found, notes=notes)
@@ -75,8 +111,9 @@ def scan(root: Path) -> Scan:
     for f in found:
         if f.mod.kind != "production" or f.provider is None or id(f.call) in backups:
             continue
-        for chain in chains(f.mod, f.func, f, modules, set()):
-            s.entries.append(Entry(workload(f, chain, modules, w.data), f, chain))
+        for path in chains(f, modules):
+            s.entries.append(Entry(workload(f, path, modules, w.data), f, path))
+    s.entries = one_each(s.entries)
     ts_files = [f for f in w.files if Path(f).suffix not in PYTHON]
     if ts_files:
         s.ts = typescript.scan(root, ts_files, lambda entry, ts_modules: evidence(
@@ -141,53 +178,65 @@ def discover(root: Path) -> Inventory:
                      possible=sorted(maybe, key=lambda p: (p.path, p.line)), notes=notes)
 
 
-def callers(func: Func, mod: Module, modules: dict[str, Module]
-            ) -> list[tuple[ast.Call, Module, Func | None]]:
-    """Production calls of `func` anywhere in the repo, by name, following imports."""
+def callers(func: Func, mod: Module, modules: Modules) -> list[Call]:
+    """Production calls of `func` anywhere in the repo, following imports and classes."""
+    return calls_of(func, mod, modules)[0]
+
+
+def chains(f: Found, modules: Modules) -> list[Chain]:
+    """Paths from each job down to the model call. A function that only passes a prompt along is
+    not a job: each of its callers is, up through as many shared functions as there are. A
+    private helper with one caller folds into that caller."""
+    def climb(mod: Module, func: Func | None, prompt: list[ast.expr], below: list[Link],
+              asks: int, settled: bool, seen: set[int]) -> list[Chain]:
+        size = len(below) + 1
+        here = Chain([(mod, func, None), *below], size - asks if asks else None)
+        if func is None or size > MAX_DEPTH or id(func) in seen:
+            return [here]
+        into = flow(prompt, mod, func, modules)
+        sure, maybe = calls_of(func, mod, modules)
+        callers = above(func, into, modules)
+        passes = not settled and is_shared(into, callers)
+        if not passes and not (func.name.startswith("_") and len(sure) == 1):
+            if into.params and not into.own and not settled:
+                here.unsure = len(maybe)
+                here.loose = any(c.loose for c in callers) or not sure and (
+                    func.name == "__call__" or handed_around(func, modules))
+            return [here]
+        found = [c for call, cmod, cfunc in sure for c in climb(
+            cmod, cfunc, passed(func, call, into), [(mod, func, call), *below],
+            size if passes else asks, not passes and (settled or into.own), seen | {id(func)})]
+        if passes and any(c.loose for c in found):
+            here.loose = True  # some callers only pass it along too, to who knows where
+            return [*(c for c in found if not c.loose), here]
+        return found
+
+    return climb(f.mod, f.func, prompts(f.call, f.func), [], 0, False, set())
+
+
+def reached(c: Chain, f: Found) -> bool:
+    """Whether this path can happen: no step is on the side of an if its caller never takes."""
+    call, frame = f.call, frames(c.links)
+    while True:
+        if frame.func is not None and id(call) in unreached(frame.func, frame):
+            return False
+        if frame.caller is None:
+            return True
+        call, frame = frame.caller
+
+
+def one_each(entries: list[Entry]) -> list[Entry]:
+    """One entry per job. A shared function that can reach several providers, or that has one
+    call for streaming and one without, gives several paths to the same job."""
+    jobs: dict[int, list[Entry]] = {}
+    for e in entries:
+        jobs.setdefault(id(e.asked), []).append(e)
     out = []
-    for m in modules.values():
-        if m.kind != "production":
-            continue
-        owners = enclosing(m)
-        for node in ast.walk(m.tree):
-            if not isinstance(node, ast.Call):
-                continue
-            name = dotted(node.func)
-            if name is None or name.rpartition(".")[2] != func.name:
-                continue
-            head = name.split(".")[0]
-            local = m is mod and (name == func.name or head in ("self", "cls"))
-            imported = m.imports.get(head, ("", 0))[0] in (f"{mod.name}.{func.name}", mod.name)
-            owner = owners.get(id(node))
-            if (local or imported) and owner is not func:
-                out.append((node, m, owner))
-    return out
-
-
-def generic_wrapper(f: Found, func: Func | None) -> bool:
-    """The function takes the whole prompt from its caller (messages=messages)."""
-    if func is None:
-        return False
-    params = {a.arg for a in [*func.args.posonlyargs, *func.args.args, *func.args.kwonlyargs]}
-    return any(kw.arg in PROMPT_ARGS and isinstance(kw.value, ast.Name) and kw.value.id in params
-               for kw in f.call.keywords)
-
-
-def chains(mod: Module, func: Func | None, f: Found, modules: dict[str, Module],
-           seen: set[int], depth: int = 0) -> list[list[Link]]:
-    """Paths from each entry function down to `func`. A generic wrapper is a workload for
-    each of its callers; a private helper with one caller folds into that caller."""
-    if func is None or depth >= MAX_DEPTH or id(func) in seen:
-        return [[(mod, func, None)]]
-    found = callers(func, mod, modules)
-    wrapper = generic_wrapper(f, func) if depth == 0 else False
-    private = func.name.startswith("_") and len(found) == 1
-    if not found or not (wrapper or private):
-        return [[(mod, func, None)]]
-    out = []
-    for call, cmod, cfunc in found:
-        for path in chains(cmod, cfunc, f, modules, seen | {id(func)}, depth + 1):
-            out.append([*path, (mod, func, call)])
+    for same in jobs.values():
+        live = [e for e in same if reached(e.path, e.found)] or same
+        first = live[0]
+        first.workload = reaches(first.workload, [e.workload for e in live[1:]])
+        out.append(first)
     return out
 
 
@@ -204,16 +253,21 @@ def frames(chain: list[Link]) -> Frame:
     return outer
 
 
-def workload(f: Found, chain: list[Link], modules: dict[str, Module],
+def workload(f: Found, path: Chain, modules: dict[str, Module],
              data: dict[str, int]) -> Workload:
+    chain = path.links
     entry_mod, entry_func, _ = chain[0]
     entry = entry_func.name if entry_func is not None else "(module level)"
     site = call_site(f, frames(chain), modules)
+    i = path.shared
+    asked = f"{chain[i - 1][0].path}:{chain[i][2].lineno}" if i else None  # type: ignore[union-attr]
     return Workload(
         name=entry.strip("_").replace("_", "-") or Path(entry_mod.path).stem,
         entry=entry, path=entry_mod.path,
         line=entry_func.lineno if entry_func is not None else f.call.lineno,
         call=site, via=[fn.name for _, fn, _ in chain[1:] if fn is not None],
+        asked=asked,
+        passes_on=path.loose or path.unsure > 0, maybe_used=path.unsure,
         evidence=evidence(entry, modules, data))
 
 

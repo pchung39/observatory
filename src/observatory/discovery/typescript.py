@@ -11,11 +11,20 @@ import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 import tree_sitter_typescript as tst
 from tree_sitter import Language, Node, Parser
 
-from observatory.discovery.inventory import CallSite, Fact, Kind, Possible, Workload
+from observatory.discovery import shared_ts
+from observatory.discovery.inventory import (
+    CallSite,
+    Fact,
+    Kind,
+    Possible,
+    Workload,
+    reaches,
+)
 from observatory.discovery.python import (
     EXAMPLE_PARTS,
     METHODS,
@@ -25,6 +34,7 @@ from observatory.discovery.python import (
     Prompt,
     add,
 )
+from observatory.discovery.shared import is_shared
 
 TS_LANG = Language(tst.language_typescript())
 TSX_LANG = Language(tst.language_tsx())
@@ -197,6 +207,36 @@ def params(fn: Node | None) -> list[tuple[str, Node | None, Node]]:
     return out
 
 
+def param_slots(fn: Node | None) -> dict[str, tuple[int, str | None]]:
+    """Each parameter's position, and its key when it is taken out of an object:
+    `({ prompt, model: m }) => …` gives prompt: (0, "prompt") and m: (0, "model")."""
+    if fn is None:
+        return {}
+    single, ps = fn.child_by_field_name("parameter"), fn.child_by_field_name("parameters")
+    if single is not None:
+        return {txt(single): (0, None)}
+    out: dict[str, tuple[int, str | None]] = {}
+    at = 0
+    for c in ps.named_children if ps is not None else []:
+        if c.type == "comment":
+            continue
+        pat = c.child_by_field_name("pattern") or c.child_by_field_name("left") or c
+        if pat.type == "identifier":
+            out[txt(pat)] = (at, None)
+        for k in pat.named_children if pat.type == "object_pattern" else []:
+            key = k.child_by_field_name("key")
+            value = k.child_by_field_name("value") or k.child_by_field_name("left") or k
+            value = value.child_by_field_name("left") or value
+            if value.type in ("identifier", "shorthand_property_identifier_pattern"):
+                out[txt(value)] = (at, txt(key) if key is not None else txt(value))
+        at += 1
+    return out
+
+
+def param_names(fn: Node | None) -> set[str]:
+    return set(param_slots(fn))
+
+
 # --- modules -------------------------------------------------------------------------------
 
 @dataclass
@@ -211,6 +251,9 @@ class TsModule:
     functions: dict[str, Node] = field(default_factory=dict)
     exported: set[str] = field(default_factory=set)
     clients: dict[str, tuple[str, Node]] = field(default_factory=dict)  # name -> new_expression
+    # export { a as b } from "./x" gives (("b", "a"), "./x"); export * gives (None, "./x")
+    reexports: list[tuple[tuple[str, str] | None, str]] = field(default_factory=list)
+    index: Any = None  # its calls and classes by name, filled when first needed
 
     def sdk_imports(self) -> dict[str, int]:
         out: dict[str, int] = {}
@@ -244,6 +287,7 @@ def load(root: Path, rel: str) -> TsModule:
             exported = True
             decl = node.child_by_field_name("declaration")
             if decl is None:
+                _reexports(mod, node)
                 mod.exported |= {txt(s.child_by_field_name("name")) for s in nodes(node)  # type: ignore[arg-type]
                                  if s.type == "export_specifier"
                                  and s.child_by_field_name("name") is not None}
@@ -271,7 +315,9 @@ def load(root: Path, rel: str) -> TsModule:
                     mod.consts[name] = d
                 if exported:
                     mod.exported.add(name)
-        elif node.type == "class_declaration":
+        elif node.type in ("class_declaration", "abstract_class_declaration"):
+            if exported:
+                mod.exported.add(txt(node.child_by_field_name("name")))  # type: ignore[arg-type]
             for m in nodes(node):
                 if m.type == "method_definition" and fname(m):
                     mod.functions.setdefault(fname(m), m)  # type: ignore[arg-type]
@@ -292,6 +338,18 @@ def load(root: Path, rel: str) -> TsModule:
                 name = f"this.{name}"
             mod.clients[name] = (provider, unwrap(value))
     return mod
+
+
+def _reexports(mod: TsModule, node: Node) -> None:
+    src = node.child_by_field_name("source")
+    spec = string_value(src) if src is not None else None
+    named = [s for s in nodes(node) if s.type == "export_specifier"]
+    for s in named if spec else []:
+        name = s.child_by_field_name("name")
+        alias = s.child_by_field_name("alias") or name
+        mod.reexports.append(((txt(alias), txt(name)), spec))  # type: ignore[arg-type]
+    if spec and not named:
+        mod.reexports.append((None, spec))
 
 
 def _imports(mod: TsModule, node: Node) -> None:
@@ -331,9 +389,17 @@ def client_provider(mod: TsModule, new: Node) -> str | None:
 
 
 def resolve_module(mod: TsModule, spec: str, modules: dict[str, "TsModule"]) -> "TsModule | None":
+    if spec.startswith(("@/", "~/")):  # the usual short names for the app's own folder
+        above = [*PurePosixPath(mod.path).parents]
+        return next((m for p in above for folder in (p, p / "src") if (
+            m := _file(f"{folder}/{spec[2:]}", modules))), None)
     if not spec.startswith("."):
         return None
-    base = os.path.normpath(os.path.join(os.path.dirname(mod.path), spec)).replace(os.sep, "/")
+    return _file(os.path.join(os.path.dirname(mod.path), spec), modules)
+
+
+def _file(path: str, modules: dict[str, "TsModule"]) -> "TsModule | None":
+    base = os.path.normpath(path).replace(os.sep, "/")
     stem = re.sub(r"\.[cm]?jsx?$", "", base)
     for cand in (base, *(b + e for b in (base, stem) for e in EXTENSIONS),
                  *(f"{base}/index{e}" for e in EXTENSIONS)):
@@ -353,7 +419,7 @@ class TsFrame:
     upto: int = 10**12  # only declarations before this byte count
 
     def is_param(self, name: str) -> bool:
-        return any(p == name for p, _, _ in params(self.func))
+        return name in param_slots(self.func)
 
     def default(self, name: str) -> Node | None:
         return next((d for p, d, _ in params(self.func) if p == name), None)
@@ -938,60 +1004,51 @@ Link = tuple[TsModule, Node | None, Node | None]
 
 def callers(func: Node, mod: TsModule, modules: dict[str, TsModule]
             ) -> list[tuple[Node, TsModule, Node | None]]:
-    name = fname(func)
-    out: list[tuple[Node, TsModule, Node | None]] = []
-    if not name:
-        return out
-    for m in modules.values():
-        if m.kind != "production":
-            continue
-        for n in nodes(m.root):
-            if n.type != "call_expression":
-                continue
-            fn = n.child_by_field_name("function")
-            called = dotted(fn) if fn is not None else None
-            if not called or called.rpartition(".")[2] != name:
-                continue
-            head = called.split(".")[0]
-            imp = m.imports.get(head)
-            local = m is mod and (called == name or head == "this")
-            imported = imp is not None and resolve_module(m, imp[0], modules) is mod and (
-                imp[1] == name or imp[1] == "*")
-            owner = named_function(n)
-            inside = func.start_byte <= n.start_byte < func.end_byte
-            if (local or imported) and not inside:
-                out.append((n, m, owner))
-    return out
+    """Production calls of `func` anywhere in the repo, following imports and classes."""
+    return shared_ts.calls_of(func, mod, modules)[0]
 
 
 def bind(callee: Node, call: Node, caller: TsFrame) -> dict[str, tuple[Node, TsFrame]]:
-    args = call.child_by_field_name("arguments")
-    values = list(args.named_children) if args is not None else []
-    return {p: (a, caller) for (p, _, _), a in zip(params(callee), values, strict=False)}
+    return {k: (v, caller) for k, v in shared_ts.arguments(callee, call).items()}
 
 
-def generic_wrapper(f: TsFound, func: Node | None) -> bool:
-    if func is None:
-        return False
-    names = {p for p, _, _ in params(func)}
-    return any(unwrap(v).type == "identifier" and txt(unwrap(v)) in names
-               for k, v in props(first_object(f.call)).items() if k in PROMPT_KEYS)
+@dataclass
+class Chain:
+    """See scan.Chain."""
+    links: list[Link]
+    shared: int | None = None
+    unsure: int = 0
+    loose: bool = False
 
 
-def chains(mod: TsModule, func: Node | None, f: TsFound, modules: dict[str, TsModule],
-           seen: set[int], depth: int = 0) -> list[list[Link]]:
-    if func is None or depth >= 5 or func.id in seen:
-        return [[(mod, func, None)]]
-    found = callers(func, mod, modules)
-    wrapper = generic_wrapper(f, func) if depth == 0 else False
-    private = fname(func) not in mod.exported and len(found) == 1
-    if not found or not (wrapper or private):
-        return [[(mod, func, None)]]
-    out = []
-    for call, cmod, cfunc in found:
-        for path in chains(cmod, cfunc, f, modules, seen | {func.id}, depth + 1):
-            out.append([*path, (mod, func, call)])
-    return out
+def chains(f: TsFound, modules: dict[str, TsModule]) -> list[Chain]:
+    """Paths from each job down to the model call, by the same rules as scan.chains."""
+    def climb(mod: TsModule, func: Node | None, prompt: list[Node], below: list[Link],
+              asks: int, settled: bool, seen: set[int]) -> list[Chain]:
+        size = len(below) + 1
+        here = Chain([(mod, func, None), *below], size - asks if asks else None)
+        if func is None or size > 5 or func.id in seen:
+            return [here]
+        into = shared_ts.flow(prompt, mod, func, modules)
+        sure, maybe = shared_ts.calls_of(func, mod, modules)
+        callers = shared_ts.above(func, mod, into, modules)
+        passes = not settled and is_shared(into, callers)
+        if not passes and not (fname(func) not in mod.exported and len(sure) == 1):
+            if into.params and not into.own and not settled:
+                here.unsure = len(maybe)
+                here.loose = any(c.loose for c in callers) or (
+                    not sure and shared_ts.handed_around(func, modules))
+            return [here]
+        found = [c for call, cmod, cfunc in sure for c in climb(
+            cmod, cfunc, shared_ts.passed(func, call, into), [(mod, func, call), *below],
+            size if passes else asks, not passes and (settled or into.own), seen | {func.id})]
+        if passes and any(c.loose for c in found):
+            here.loose = True
+            return [*(c for c in found if not c.loose), here]
+        return found
+
+    values = [v for k, v in props(first_object(f.call)).items() if k in PROMPT_KEYS]
+    return climb(f.mod, f.func, values, [], 0, False, set())
 
 
 def frames(chain: list[Link]) -> TsFrame:
@@ -1014,7 +1071,23 @@ def kebab(name: str) -> str:
 class TsEntry:
     workload: Workload
     found: TsFound
-    chain: list[Link]
+    path: Chain
+
+    @property
+    def chain(self) -> list[Link]:
+        return self.path.links
+
+    @property
+    def asked(self) -> Node:
+        """The call that holds the prompt: the one into a shared function, or the model call."""
+        i = self.path.shared
+        link = self.path.links[i][2] if i is not None else None
+        return link if link is not None else self.found.call
+
+    @property
+    def site(self) -> tuple[str, int]:
+        i = self.path.shared
+        return (self.path.links[i - 1][0] if i else self.found.mod).path, line(self.asked)
 
 
 @dataclass
@@ -1045,7 +1118,8 @@ def scan(root: Path, files: list[str],
     for f in found:
         if f.mod.kind != "production" or f.provider is None or f.call.id in skip:
             continue
-        for chain in chains(f.mod, f.func, f, modules, set()):
+        for path in chains(f, modules):
+            chain, i = path.links, path.shared
             mod, func, _ = chain[0]
             entry = fname(func) or "(module level)"
             site = call_site(f, frames(chain), modules)
@@ -1054,8 +1128,20 @@ def scan(root: Path, files: list[str],
                 entry=entry, path=mod.path,
                 line=line(func) if func is not None else line(f.call), call=site,
                 via=[fname(fn) or "?" for _, fn, _ in chain[1:] if fn is not None],
-                evidence=evidence(entry, modules)), f, chain))
-    return TsScan(modules, found, entries, backups, notes)
+                asked=f"{chain[i - 1][0].path}:{line(chain[i][2])}" if i else None,  # type: ignore[arg-type]
+                passes_on=path.loose or path.unsure > 0, maybe_used=path.unsure,
+                evidence=evidence(entry, modules)), f, path))
+    return TsScan(modules, found, one_each(entries), backups, notes)
+
+
+def one_each(entries: list[TsEntry]) -> list[TsEntry]:
+    """One entry per job, however many providers its shared function can reach."""
+    jobs: dict[int, list[TsEntry]] = {}
+    for e in entries:
+        jobs.setdefault(e.asked.id, []).append(e)
+    for first, *rest in jobs.values():
+        first.workload = reaches(first.workload, [e.workload for e in rest])
+    return [same[0] for same in jobs.values()]
 
 
 def fallbacks(found: list[TsFound]) -> dict[int, list[TsFound]]:

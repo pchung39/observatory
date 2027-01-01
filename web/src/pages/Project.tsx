@@ -72,6 +72,7 @@ function Detail({ call }: { call: Call }) {
     <>
       <Band kicker={RETURNS[call.kind]} title={call.id} sub={`${path}:${focus}`} art={<Engraving kind={call.kind} id={call.id} wide />} />
       {call.unsupported && <Note title="This call can't be tested fairly yet.">{sentence(call.unsupported)}.</Note>}
+      {call.workload.passes_on && <Note title="Several jobs may share this call."><code>{call.workload.entry}</code> only passes prompts along. {call.workload.maybe_used > 1 ? `${call.workload.maybe_used} places in your code may use it, but` : "Your code hands it around, so"} Observatory can't tell which jobs they are. Test one job at a time, with that job's own prompt.</Note>}
       {tools > 0 && <Note title="Tests check the first step.">This call can use {tools === 1 ? "a tool" : `${tools} tools`}. Observatory checks {tools === 1 ? "whether the model asks for it first. It never runs it" : "which one the model asks for first. It never runs them"}.</Note>}
       <Excerpt path={path} lines={lines} start={start} focus={focus} from={all ? start : from} count={all ? lines.length : LINES} />
       {lines.length > LINES && <button className={`lines ${all ? "less" : ""}`} aria-expanded={all} onClick={() => setAll(!all)}><Icon name="chev" size={12} />{all ? "Show less" : "Show more code"}</button>}

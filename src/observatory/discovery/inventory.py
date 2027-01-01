@@ -49,7 +49,21 @@ class Workload(_Model):
     line: int  # where the entry function is defined
     call: CallSite
     via: list[str] = Field(default_factory=list)  # wrapper functions between entry and call
+    asked: str | None = None  # path:line where it calls a shared function with its prompt
+    passes_on: bool = False  # only passes a prompt along, and the jobs that use it were not found
+    maybe_used: int = 0  # calls that may be of it
     evidence: list[Fact] = Field(default_factory=list)
+
+
+def reaches(w: Workload, others: list[Workload]) -> Workload:
+    """`w`, saying which other providers the same job can go to."""
+    p = w.call.provider
+    also = sorted({o.call.provider.value for o in others} - {p.value})
+    if not also:
+        return w
+    p = p.model_copy(update={"status": "inferred", "note": (
+        f"the app can also send this to {', '.join(also)}; it chooses while it runs")})
+    return w.model_copy(update={"call": w.call.model_copy(update={"provider": p})})
 
 
 class Possible(_Model):
