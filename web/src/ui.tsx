@@ -1,6 +1,6 @@
 // Shared pieces: the logo, the top bar, icons and the marks for right and wrong.
 
-import type { CSSProperties, ReactNode } from "react";
+import { type CSSProperties, type ReactNode, useRef } from "react";
 
 export function LogoMark({ size = 40, alive = false }: { size?: number; alive?: boolean }) {
   return (
@@ -122,7 +122,7 @@ export function Logo({ name, size = 18 }: { name: string; size?: number }) {
 /** What became of one answer. A shape as well as a colour, so neither is needed alone. */
 export const OUTCOME: Record<string, string> = { pass: "Right", wrong: "Wrong", format: "Wrong format", cutoff: "Cut off", error: "No answer", missing: "No result" };
 const GLYPH: Record<string, ReactNode> = {
-  pass: <path d="M6 10.4l2.7 2.7L14 7.4" />, wrong: <path d="M7 7l6 6M13 7l-6 6" />, format: <path d="M8.2 6.2L5.4 10l2.8 3.8M11.8 6.2l2.8 3.8-2.8 3.8" />,
+  pass: <path pathLength={1} d="M6 10.4l2.7 2.7L14 7.4" />, wrong: <path pathLength={1} d="M7 7l6 6M13 7l-6 6" />, format: <path pathLength={1} d="M8.2 6.2L5.4 10l2.8 3.8M11.8 6.2l2.8 3.8-2.8 3.8" />,
   cutoff: <path d="M6 10h.01M10 10h.01M14 10h.01" strokeWidth="2.4" />, error: <path d="M6.8 10h6.4" />, missing: <path d="M6.8 10h6.4" />,
 };
 /** The same shapes as a tile, for the test grid. */
@@ -139,6 +139,33 @@ export function Mark({ kind, size = 20 }: { kind: string; size?: number }) {
       <circle cx="10" cy="10" r="10" /><g fill="none" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{GLYPH[kind] ?? GLYPH.missing}</g>
     </svg>
   );
+}
+
+/** One test while a run goes on: an empty circle, a ring that turns while the model answers, then the result.
+    Only a result that lands while you watch is drawn in, so opening the page doesn't set everything moving. */
+function Step({ kind, next, name }: { kind?: string; next: boolean; name: string }) {
+  const first = useRef(kind);
+  return (
+    <svg className={`step ${kind ?? (next ? "next" : "wait")}${kind && !first.current ? " in" : ""}`} viewBox="0 0 20 20">
+      <title>{`${name}: ${kind ? (OUTCOME[kind] ?? kind).toLowerCase() : next ? "answering" : "waiting"}`}</title>
+      <circle cx="10" cy="10" r="9.4" />{!kind && next && <circle className="ring" cx="10" cy="10" r="9.4" pathLength={1} />}
+      {kind && <g transform="translate(10 10) scale(.74) translate(-10 -10)">{GLYPH[kind] ?? GLYPH.missing}</g>}
+    </svg>
+  );
+}
+const across = (groups: string[][]) => ({ "--n": groups.flat().length, "--apart": groups.length > 1 ? "30px" : "0px" }) as CSSProperties;
+/** A model's tests in a row, in groups set apart. The same groups line up from one model to the next. */
+export function Steps({ groups, cells, live }: { groups: string[][]; cells?: Record<string, string>; live?: boolean }) {
+  const all = groups.flat(), next = live ? all.find((t) => !cells?.[t]) : undefined;
+  return (
+    <div className="steps" role="img" aria-label={`${all.filter((t) => cells?.[t] === "pass").length} of ${all.length} right`}>
+      <div style={across(groups)}>{groups.map((g, i) => <div key={i}>{g.map((t) => <Step key={t} name={t} kind={cells?.[t]} next={t === next} />)}</div>)}</div>
+    </div>
+  );
+}
+/** What each group is, above the first row. */
+export function StepNames({ groups, names }: { groups: string[][]; names: string[] }) {
+  return <div className="steps"><div style={across(groups)}>{groups.map((g, i) => <div key={i} className="name" style={{ "--k": g.length } as CSSProperties}>{names[i]}</div>)}</div></div>;
 }
 
 /** A score as one bar split into its tests: full height is right, low is not, faint is still to come. With `of`,

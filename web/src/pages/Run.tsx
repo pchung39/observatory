@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { api, callText, type Cell, FINALISTS, q, type Estimate, type Kind, type RunStatus, secs, usd } from "../api";
 import { Band, Desk, Foot, Note, Switch } from "../Desk";
 import { Engraving, Tally } from "../Engraving";
-import { Icon, Logo, Mark, OUTCOME, Spinner, Strip } from "../ui";
+import { Icon, Logo, Mark, OUTCOME, Spinner, StepNames, Steps } from "../ui";
 
 type Plan = Estimate & { plan?: { deployments: { id: string }[]; case_ids: string[]; tryout: string[] } };
 
@@ -83,6 +83,10 @@ export default function Run({ kind, root, workload, runId, onStarted, onDone }: 
   const cutoffs = status ? Object.values(status.stats).reduce((a, s) => a + s.cutoff, 0) : 0;
 
   const ids = tests.length ? tests : [...new Set(Object.values(status?.cells ?? {}).flatMap((row) => Object.keys(row)))];
+  // the final goes on from the tryout, so those results stay in front of the tests it adds
+  const groups = !tryout.length ? [ids] : !decided?.length ? [tryout] : [tryout, ids.filter((t) => !tryout.includes(t))].filter((g) => g.length);
+  // calls go out one at a time, a model after another in the run's own order, so only one is ever answering
+  const answering = going ? deps.find((d) => on.includes(d) && groups.flat().some((t) => !status?.cells[d]?.[t])) : undefined;
   const seen = new Set(Object.values(status?.cells ?? {}).flatMap((row) => Object.values(row)));
   const kinds = ["pass", "wrong", "format", "cutoff", "error"].filter((k) => k === "pass" || k === "wrong" || seen.has(k));
 
@@ -163,6 +167,7 @@ export default function Run({ kind, root, workload, runId, onStarted, onDone }: 
           {cutoffs > 0 && <Note title={`${cutoffs} answer${cutoffs === 1 ? "" : "s"} hit the length limit.`}>They count as cut off, not wrong.</Note>}
           <section className="race">
             <h2>How each model is doing</h2>
+            {groups.length > 1 && <div className="race-names"><StepNames groups={groups} names={["Tryout", "Final"]} /></div>}
             <ul>
               {on.map((d) => {
                 const s = status.stats[d], name = status.names[d] ?? d;
@@ -171,14 +176,14 @@ export default function Run({ kind, root, workload, runId, onStarted, onDone }: 
                   <li key={d} className={d === "current" ? "mine" : ""}>
                     <Logo name={name} size={32} />
                     <p><b>{name}</b><small>{note}</small></p>
-                    <Strip kinds={(tryout.length && !decided?.length ? tryout : ids).map((t) => status.cells[d]?.[t])} names={ids} of={ids.length} live={!status.done} />
+                    <Steps groups={groups} cells={status.cells[d]} live={d === answering} />
                     <p className="score"><b>{s?.passed ?? 0}</b> of {s?.answered ?? 0} right</p>
                     <p className="meta">{secs(s?.median_ms)}<br />{usd(s?.cost ?? 0, 3)}</p>
                   </li>
                 );
               })}
             </ul>
-            <div className="strip-key">{kinds.map((k) => <span key={k}><i className={k} />{OUTCOME[k]}</span>)}</div>
+            <div className="mk-key">{kinds.map((k) => <span key={k}><Mark kind={k} size={18} />{OUTCOME[k]}</span>)}</div>
           </section>
           {gone.length > 0 && (
             <section className="race gone fade">
@@ -186,7 +191,7 @@ export default function Run({ kind, root, workload, runId, onStarted, onDone }: 
               <ul>
                 {gone.map((d) => (
                   <li key={d}><Logo name={status.names[d] ?? d} size={22} /><p><b>{status.names[d] ?? d}</b></p>
-                    <Strip kinds={tryout.map((t) => status.cells[d]?.[t])} names={tryout} of={ids.length} /><p className="because">{status.out[d]}</p></li>
+                    <Steps groups={[tryout]} cells={status.cells[d]} /><p className="because">{status.out[d]}</p></li>
                 ))}
               </ul>
             </section>
