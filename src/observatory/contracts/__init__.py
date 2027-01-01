@@ -1,4 +1,4 @@
-"""The data contracts between the skill, the CLI and the store (SPEC §5)."""
+"""The data contracts between the skill, the CLI and the store."""
 
 from .case import (
     Case,

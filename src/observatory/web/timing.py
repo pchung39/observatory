@@ -1,6 +1,6 @@
 """Where a model's time and money went, from its stored trials.
 
-Only client stamps are used (SPEC §7). What the client cannot see is not guessed:
+Only client stamps are used. What the client cannot see is not guessed:
 - "waiting" is everything before the first thought or word: network, queueing and reading the
   prompt arrive as one silence, and cannot be told apart
 - thinking the host reports but does not show is joined to waiting, and marked hidden

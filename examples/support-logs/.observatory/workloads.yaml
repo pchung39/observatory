@@ -15,7 +15,7 @@ workloads:
     # Defaults: commercial-use licenses, fp8 or better, standard tier, live routes only.
     constraints: {max_output_per_mtok: 1.0}
     critical_errors: [wrong_environment]
-    # The bar a switch must clear, set before any holdout result is seen (SPEC §7).
+    # The bar a switch must clear, set before any holdout result is seen.
     acceptance:
       min_quality: 0.95        # pass rate on the holdout
       max_loss: 0.02           # at most 2 points worse than the current model

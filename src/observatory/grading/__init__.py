@@ -1,4 +1,4 @@
-"""Deterministic grading of trials against confirmed cases (SPEC §5)."""
+"""Deterministic grading of trials against confirmed cases."""
 
 from .grade import GRADER_VERSION, CheckResult, Grade, grade, strip_reasoning
 

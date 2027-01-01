@@ -1,8 +1,8 @@
 Observatory
-Observatory is an open-weight inference engineer inside your coding agent:
-for one workload in a developer's app, it tests open-weight candidates against
-the current model, investigates failures, and recommends with evidence.
-The spec is in SPEC.md. Read it before planning.
+Observatory is a local app that you use in your browser. It finds the AI calls in a
+developer's code, tests open-weight models on them against the current model, and
+says which ones are a match, with the evidence.
+README.md says what it does today. Read it before planning.
 
 How we work
 I am learning this domain. Explain your reasoning before you edit.
@@ -12,7 +12,7 @@ Keep each change small: one task, one commit.
 Never add a dependency without asking.
 
 Rules for the code
-Python 3.11, Typer CLI, Pydantic, SQLite. Type hints everywhere.
+Python 3.11, FastAPI, Pydantic, SQLite. The frontend in web/ is React and TypeScript. Type hints everywhere.
 Every attempt saves its raw request and response under .observatory/runs/<run_id>/raw/.
 Never hide or drop a failed attempt; record it with its error.
 Timings use time.perf_counter_ns() on the client side.

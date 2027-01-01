@@ -1,4 +1,4 @@
-"""Discovery: find a repo's model calls without running anything (SPEC §3, M6.1–M6.2).
+"""Discovery: find a repo's model calls without running anything.
 
 `discover(root)` reads source only, never imports or executes it, sends nothing and writes
 nothing. It returns an inventory of workloads, each one a model call traced to the function the
