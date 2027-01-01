@@ -3,9 +3,9 @@
 import os
 import webbrowser
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -149,9 +149,14 @@ def tests_save(body: Save) -> dict:
 
 
 @app.get("/api/models")
-def models(path: str, workload: str, refresh: bool = False,
-           priority: Priority | None = None) -> dict:
-    return _guard(ws.candidates, _root(path), workload, refresh, priority)
+def models(path: str, workload: str, refresh: bool = False, priority: Priority | None = None,
+           also: Annotated[list[str] | None, Query()] = None) -> dict:
+    return _guard(ws.candidates, _root(path), workload, refresh, priority, also)
+
+
+@app.get("/api/models/all")
+def models_all(path: str, workload: str, priority: Priority | None = None) -> list[dict]:
+    return _guard(ws.every_model, _root(path), workload, priority)
 
 
 @app.post("/api/models/use")

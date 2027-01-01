@@ -277,6 +277,17 @@ def looked_at(w: Workload) -> dict:
          "examples": ["Llama 4 Behemoth", "MiniMax M3"]}]}
 
 
+MAKERS = {"Gemma 3 4B": "google/gemma-3-4b", "Llama 3.2 3B": "meta-llama/llama-3.2-3b",
+          "Phi-4 mini": "microsoft/phi-4-mini", "OLMo 3": "allenai/olmo-3", "Yi 2": "01-ai/yi-2",
+          "DeepSeek R1 Distill": "deepseek/deepseek-r1-distill"}
+
+
+def unfit(w: Workload) -> list[dict]:
+    """The made-up models that cannot take the tests, each with why."""
+    return [{"model": MAKERS[name], "name": name, "why": g["label"]}
+            for g in looked_at(w)["out"] for name in g["examples"] if name in MAKERS]
+
+
 def incumbent(current: dict) -> dict:
     return {"id": "current", "name": current["name"], "role": "incumbent", "provider": "offline",
             "model": current["model"], "script": "offline/current.yaml",

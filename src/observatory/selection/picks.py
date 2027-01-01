@@ -44,7 +44,8 @@ def lineage(m: CatalogModel) -> str:
 @dataclass(frozen=True)
 class Pick:
     candidate: Candidate
-    way: Literal["yours", "priority", "size"]  # the rule that gave it its place
+    # the rule that gave it its place, or "added": the user asked for it
+    way: Literal["yours", "priority", "size", "added"]
     why: str  # the fact behind that rule, as shown
     fact: str | None  # its price or speed, as the priority asks
     score: float | None  # the public score, whether or not it decided anything
@@ -118,7 +119,7 @@ def _too_alike(a: CatalogModel, b: CatalogModel) -> bool:
 
 
 def as_pick(c: Candidate, others: int, prof: Profile, priority: Priority,
-            way: Literal["yours", "priority", "size"], why: str) -> Pick:
+            way: Literal["yours", "priority", "size", "added"], why: str) -> Pick:
     """A model on one host, with how it should be run and what to know about it. `others` is how
     many more hosts would do."""
     m, e = c.model, c.endpoint
@@ -149,6 +150,18 @@ def as_pick(c: Candidate, others: int, prof: Profile, priority: Priority,
                if monthly is not None and prof.monthly_cost is not None else None)
     return Pick(c, way, why, fact(expected(c, prof, priority), priority), score, risks, settings,
                 monthly, savings, others)
+
+
+def add(model_id: str, elig: Eligibility, prof: Profile, priority: Priority,
+        last: str | None = None) -> Pick | None:
+    """A model the user asked for, or None when no host of it can do the job. It runs by the same
+    rules as the others, and the same tests judge it. `last` is how it fell short before."""
+    options = [c for c in elig.eligible if c.model.id == model_id]
+    if not options:
+        return None
+    c = best_host(options, prof, priority)
+    return as_pick(c, len(options) - 1, prof, priority, "added",
+                   f"Last time it {last}" if last else _size(c.model))
 
 
 def choose(elig: Eligibility, prof: Profile, priority: Priority = "cost") -> Selection:

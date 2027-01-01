@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import threading
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -40,10 +41,11 @@ from observatory.report.terminal import as_run, tryout_of, why_out
 from observatory.runner.run import go_on, new_run_id, resume_run, run_plan
 from observatory.runner.store import Store
 from observatory.selection.deploy import OPENROUTER_BASE, OPENROUTER_KEY_ENV, deployment_for
-from observatory.selection.eligibility import eligible
-from observatory.selection.picks import choose
+from observatory.selection.eligibility import Eligibility, eligible
+from observatory.selection.picks import Pick, add, best_host, choose
+from observatory.selection.profile import Profile
 from observatory.selection.profile import profile as selection_profile
-from observatory.selection.sizes import size
+from observatory.selection.sizes import family, siblings, size
 from observatory.selection.tryout import FINALISTS, TESTS, telling
 from observatory.web import demo, story
 
@@ -688,10 +690,29 @@ def frontier_models() -> list[dict]:
 
 # 4. models ------------------------------------------------------------------------------------
 
+def _any_price(prof: Profile) -> Profile:
+    """The same call, for a model the user asks for: it may cost more than the current one."""
+    return replace(prof, incumbent_cost_per_call=None)
+
+
+def _pick(pick: Pick, prof: Profile) -> dict:
+    """A model to try, as the page shows it, with the settings it would run on."""
+    e = pick.candidate.endpoint
+    d = deployment_for(pick, prof, schema=None).model_dump(mode="json", exclude_none=True)
+    return {"model": pick.model.id, "name": pick.model.name,
+            "host": e.provider, "precision": e.precision, "context": e.context,
+            "input_per_mtok": e.input_per_mtok, "output_per_mtok": e.output_per_mtok,
+            "monthly_cost": pick.monthly_cost, "monthly_savings": pick.monthly_savings,
+            "way": pick.way, "why": pick.why, "fact": pick.fact, "score": pick.score,
+            "size_b": size(pick.model).total_b, "hosts": pick.other_hosts + 1, "risks": pick.risks,
+            "deployment": demo.offline(d) if demo.on() else d}
+
+
 def candidates(root: Path, workload_id: str, refresh: bool = False,
-               priority: Priority | None = None) -> dict:
+               priority: Priority | None = None, also: list[str] | None = None) -> dict:
     """Open-weight models from the catalog to try out, each with why it is there and its risks.
-    `priority` tries another answer to "what matters most" than the one saved with the call."""
+    `priority` tries another answer to "what matters most" than the one saved with the call.
+    `also` are models the user asked for: they come on top of the picks."""
     obs = obs_dir(root)
     p = load_project(obs)
     w = p.workload(workload_id)
@@ -701,12 +722,15 @@ def candidates(root: Path, workload_id: str, refresh: bool = False,
     speeds = None  # why the hosts' speeds are unknown, when they are
     if demo.on():
         prof, elig = demo.field(prof, p.incumbent)
-        names = {c.model.id: c.model.name for c in elig.eligible}
+        _, asked = demo.field(prof, p.incumbent, every_size=True)
+        names = {c.model.id: c.model.name for c in asked.eligible}
     else:
         now = datetime.now(UTC)
         cat, warnings = _catalog(obs, now, refresh)
         resolved = resolve(cat, load_patches(obs / "catalog"))
         elig = eligible(resolved, prof, w.constraints, load_licenses(), now=now)
+        asked = eligible(resolved, _any_price(prof), w.constraints, load_licenses(), now=now) \
+            if also else elig
         names = {m.id: m.name for m in resolved.catalog.models}
         warnings = warnings + staleness(cat, now)
         if all(e.latency_ms is None for e in cat.endpoints):
@@ -714,28 +738,69 @@ def candidates(root: Path, workload_id: str, refresh: bool = False,
                       if os.environ.get(OPENROUTER_KEY_ENV) else
                       f"Set {OPENROUTER_KEY_ENV} and press Refresh to compare speeds.")
     sel = choose(elig, prof, priority)
-    picks = []
-    for pick in sel.picks:
-        e = pick.candidate.endpoint
-        d = deployment_for(pick, prof, schema=None).model_dump(mode="json", exclude_none=True)
-        picks.append({
-            "model": pick.model.id, "name": pick.model.name,
-            "host": e.provider, "precision": e.precision, "context": e.context,
-            "input_per_mtok": e.input_per_mtok, "output_per_mtok": e.output_per_mtok,
-            "monthly_cost": pick.monthly_cost, "monthly_savings": pick.monthly_savings,
-            "way": pick.way, "why": pick.why, "fact": pick.fact, "score": pick.score,
-            "size_b": size(pick.model).total_b, "hosts": pick.other_hosts + 1, "risks": pick.risks,
-            "deployment": demo.offline(d) if demo.on() else d})
+    picks = [_pick(pick, prof) for pick in sel.picks]
+    fell_short = {s.model_id: s.why for s in sel.skipped}
+    why_not = _why_not(asked)
+    left_out = []  # models the user asked for that cannot take the tests now
+    for mid in dict.fromkeys(also or []):
+        if any(x["model"] == mid for x in picks):
+            continue
+        extra = add(mid, asked, prof, priority, fell_short.get(mid))
+        if extra is not None:
+            picks.append(_pick(extra, prof))
+        else:
+            left_out.append({"model": mid, "name": names.get(mid, mid),
+                             "why": why_not.get(mid, "no longer listed")})
     seen = considered(elig.excluded, [c.model.id for c in elig.eligible],
                       [pk.model.id for pk in sel.picks], names,
                       {s.model_id: s.why for s in sel.skipped})
     return {"current": {"model": prof.incumbent_model, "cost_per_call":
                         prof.incumbent_cost_per_call, "monthly_cost": prof.monthly_cost},
             "eligible": len(elig.eligible), "excluded": elig.by_rule(), "picks": picks,
+            "left_out": left_out,
             "priority": priority, "speeds": speeds,
             "history": prof.history, "shortfall": sel.shortfall, "warnings": warnings,
             "tryout": tryout_tests(p, workload_id),
             "considered": seen | demo.looked_at(w) if demo.on() else seen}
+
+
+def every_model(root: Path, workload_id: str, priority: Priority | None = None) -> list[dict]:
+    """Every open model, for the user to add one by name: what it would cost for this call, the
+    other sizes it comes in, or why it cannot take the tests."""
+    obs = obs_dir(root)
+    p = load_project(obs)
+    w = p.workload(workload_id)
+    priority = priority or w.priority
+    prof = selection_profile(p, workload_id, _cap(p, workload_id))
+    if demo.on():
+        prof, elig = demo.field(prof, p.incumbent, every_size=True)
+        out = demo.unfit(w)
+    else:
+        now = datetime.now(UTC)
+        cat, _ = _catalog(obs, now, False)
+        resolved = resolve(cat, load_patches(obs / "catalog"))
+        elig = eligible(resolved, _any_price(prof), w.constraints, load_licenses(), now=now)
+        names = {m.id: m.name for m in resolved.catalog.models}
+        out = [{"model": mid, "name": names.get(mid, mid), "why": why}
+               for mid, why in _why_not(elig).items()]
+    hosts: dict[str, list] = {}
+    for c in elig.eligible:
+        hosts.setdefault(c.model.id, []).append(c)
+    families: dict[str | None, list] = {}
+    for cs in hosts.values():
+        families.setdefault(family(cs[0].model), []).append(cs[0].model)
+    fits = []
+    for mid, cs in hosts.items():
+        m, c = cs[0].model, best_host(cs, prof, priority)
+        fits.append({
+            "model": mid, "name": m.name, "why": None,
+            "input_per_mtok": c.endpoint.input_per_mtok,
+            "output_per_mtok": c.endpoint.output_per_mtok,
+            "monthly_cost": c.call_cost * prof.calls_per_day * 30 if prof.calls_per_day else None,
+            "sizes": [x.id for x in siblings(m, families[family(m)])]})
+    return sorted(fits + [x | {"input_per_mtok": None, "output_per_mtok": None,
+                               "monthly_cost": None, "sizes": [x["model"]]} for x in out],
+                  key=lambda x: (x["name"].lower(), x["model"]))
 
 
 def _catalog(obs: Path, now: datetime, refresh: bool) -> tuple[Catalog, list[str]]:
@@ -770,24 +835,35 @@ RULE_LABELS = {
 }
 
 
+def _main_rule(excluded: list, fit: set[str]) -> dict[str, str]:
+    """Why no host of a model would do: the rule most of them failed."""
+    rules: dict[str, list[str]] = {}
+    for x in excluded:
+        if x.model_id not in fit:
+            rules.setdefault(x.model_id, []).append(x.rule)
+    return {mid: max(dict.fromkeys(rs), key=rs.count) for mid, rs in rules.items()}
+
+
+def _why_not(elig: Eligibility) -> dict[str, str]:
+    fit = {c.model.id for c in elig.eligible}
+    return {mid: RULE_LABELS.get(rule, rule.replace("_", " "))
+            for mid, rule in _main_rule(elig.excluded, fit).items()}
+
+
 def considered(excluded: list, fit: list[str], picked: list[str], names: dict[str, str],
                tested: dict[str, str]) -> dict:
     """How the picks were reached: every model looked at, the ones that fit, the ones your own
     tests already ruled out, and why no host of the rest would do (the rule most of them failed)."""
     fit_set = set(fit)
-    rules_by_model: dict[str, list[str]] = {}
-    for x in excluded:
-        if x.model_id not in fit_set:
-            rules_by_model.setdefault(x.model_id, []).append(x.rule)
+    rule_by_model = _main_rule(excluded, fit_set)
     groups: dict[str, list[str]] = {}
-    for model_id, rules in rules_by_model.items():
-        rule = max(dict.fromkeys(rules), key=rules.count)
+    for model_id, rule in rule_by_model.items():
         groups.setdefault(rule, []).append(names.get(model_id, model_id))
     out = sorted(({"rule": r, "label": RULE_LABELS.get(r, r.replace("_", " ")),
                    "count": len(ms), "examples": sorted(ms)[:3]} for r, ms in groups.items()),
                  key=lambda g: -g["count"])
     runners = [names.get(m, m) for m in dict.fromkeys(fit) if m not in {*picked, *tested}]
-    return {"models": len(fit_set) + len(rules_by_model), "fit": len(fit_set),
+    return {"models": len(fit_set) + len(rule_by_model), "fit": len(fit_set),
             "picked": len(picked), "out": out, "runners_up": runners[:8],
             "tested": [{"name": names.get(m, m), "why": why} for m, why in tested.items()]}
 

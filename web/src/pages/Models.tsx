@@ -1,8 +1,9 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
-import { api, FINALISTS, q, type Candidates, type Kind, type Pick, type Priority, share, usd } from "../api";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, FINALISTS, q, type Candidates, type Kind, type OpenModel, type Pick, type Priority, share, usd } from "../api";
 import { arrows, Band, Desk, Foot, Note, Switch } from "../Desk";
 import { Engraving, Tally } from "../Engraving";
 import Method from "../Method";
+import ModelPicker, { useSlash } from "../ModelPicker";
 import { Icon, Logo, maker, Spinner } from "../ui";
 
 type Note = { tone: "good" | "warn" | "info"; label: string; tip: string };
@@ -42,12 +43,23 @@ const PRIORITIES: { id: Priority; icon: string; label: string; use: string; titl
 
 /** The ways to get a place, in the order they are given out. */
 const ways = (priority: Priority): { way: Pick["way"]; title: string; text: ReactNode }[] => [
+  { way: "added", title: "Added by you", text: "They take the same tests as the rest, and the same rules decide." },
   { way: "yours", title: "Did well on your tests", text: "They kept up with your model the last time they took these tests." },
   { way: "priority", ...PRIORITIES.find((x) => x.id === priority)! },
   { way: "size", title: "A mix of sizes", text: "Small to very large, so you learn how small you can go. For each size, we favor recent models that many hosts run. 8B means 8 billion parameters, the usual measure of size." },
 ];
 
-const WORDS = ["None", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"];
+const WORDS = ["None", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
+const word = (n: number) => WORDS[n] ?? String(n);
+
+/** The models added to a call, kept in this browser. Without storage they last until the page is closed. */
+const kept = (root: string, workload: string) => {
+  const key = `observatory.added:${root}:${workload}`;
+  return {
+    get: (): string[] => { try { const v = JSON.parse(localStorage.getItem(key) ?? "[]"); return Array.isArray(v) ? v : []; } catch { return []; } },
+    set: (models: string[]) => { try { if (models.length) localStorage.setItem(key, JSON.stringify(models)); else localStorage.removeItem(key); } catch { /* private window */ } },
+  };
+};
 
 export default function Models({ kind, root, workload, onUsed, onOpen }: { kind: Kind; root: string; workload: string; onUsed: () => void; onOpen: (run: string) => void }) {
   const [method, setMethod] = useState(false);
@@ -62,14 +74,31 @@ export default function Models({ kind, root, workload, onUsed, onOpen }: { kind:
   const asked = useRef(0); // only the latest answer counts, however fast someone clicks
   const [want, setWant] = useState<Priority | null>(null); // null: the one saved with the call
 
-  const load = (refresh = false, priority = want) => {
+  const added = useRef<string[]>([]);
+
+  const load = (refresh = false, priority = want, keep = false) => {
     const n = ++asked.current;
     setBusy(true); setError(null); setWant(priority);
-    api<Candidates>(`/api/models?${q({ path: root, workload, refresh, ...(priority ? { priority } : {}) })}`)
-      .then((d) => { if (n === asked.current) { setData(d); setOn(Object.fromEntries(d.picks.map((p) => [p.model, true]))); } })
+    api<Candidates>(`/api/models?${q({ path: root, workload, refresh, ...(priority ? { priority } : {}) })}${added.current.map((m) => `&also=${encodeURIComponent(m)}`).join("")}`)
+      .then((d) => { if (n === asked.current) { setData(d); setOn((was) => Object.fromEntries(d.picks.map((p) => [p.model, keep ? was[p.model] ?? true : true]))); } })
       .catch((e) => { if (n === asked.current) setError(e.message); }).finally(() => { if (n === asked.current) setBusy(false); });
   };
-  useEffect(() => load(false, null), [root, workload]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { added.current = kept(root, workload).get(); setAdding(false); load(false, null); }, [root, workload]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const [adding, setAdding] = useState(false);
+  const [all, setAll] = useState<OpenModel[] | null>(null);
+  const value = want ?? data?.priority;
+  useEffect(() => { // prices depend on the host, and that on what matters most
+    if (!adding || !value) return;
+    let here = true;
+    api<OpenModel[]>(`/api/models/all?${q({ path: root, workload, priority: value })}`).then((m) => here && setAll(m))
+      .catch((e) => { if (here) { setError(e.message); setAdding(false); } });
+    return () => { here = false; };
+  }, [adding, root, workload, value]);
+  const ready = !!data;
+  useSlash(useCallback(() => { if (ready) setAdding(true); }, [ready]));
+  const change = (models: string[]) => { added.current = models; kept(root, workload).set(models); load(false, want, true); };
+  const add = (models: string[]) => { setOn((was) => ({ ...was, ...Object.fromEntries(models.map((m) => [m, true])) })); change([...new Set([...added.current, ...models])]); };
 
   const use = async () => {
     if (!data) return;
@@ -81,7 +110,7 @@ export default function Models({ kind, root, workload, onUsed, onOpen }: { kind:
   const chosen = data?.picks.filter((p) => on[p.model]).length ?? 0;
   const now = data?.current.monthly_cost ?? null;
   const tryout = !!data && data.tryout.length > 0 && chosen > FINALISTS;
-  const c = data?.considered, value = want ?? data?.priority;
+  const c = data?.considered;
 
   return (
     <Desk phone="side"
@@ -125,16 +154,21 @@ export default function Models({ kind, root, workload, onUsed, onOpen }: { kind:
       {busy && !data && <p className="lead looking"><Spinner />Looking up prices, speeds and hosts</p>}
       {data && (
         <div className={busy ? "busy" : ""} aria-busy={busy}>
-          <p className="lead">{!chosen ? "Small and large ones, all cheaper than your model today."
-            : tryout ? <>{WORDS[chosen] ?? chosen} take a quick tryout on your {data.tryout.length} most telling tests. <b>Then you choose who goes on to the rest.</b></>
-              : chosen === 1 ? "It takes every test, next to your model." : `All ${WORDS[chosen].toLowerCase()} take every test, next to your model.`}</p>
+          <div className="lead with"><p>{!chosen ? "Small and large ones, all cheaper than your model today."
+            : tryout ? <>{word(chosen)} take a quick tryout on your {data.tryout.length} most telling tests. <b>Then you choose who goes on to the rest.</b></>
+              : chosen === 1 ? "It takes every test, next to your model." : `All ${word(chosen).toLowerCase()} take every test, next to your model.`}</p>
+            {!adding && <button className="btn sm" onClick={() => setAdding(true)}><Icon name="plus" size={14} />Add a model<kbd>/</kbd></button>}</div>
+          {adding && <section className="find" aria-label="Add a model">
+            {all ? <AddModel all={all} has={data.picks.map((p) => p.model)} onAdd={add} onClose={() => setAdding(false)} /> : <p className="wait"><Spinner />Getting every open model</p>}</section>}
+          {data.left_out.map((x) => <Note key={x.model} title={`${x.name} can't take these tests:`}>{x.why}. <button className="link" onClick={() => change(added.current.filter((m) => m !== x.model))}>Remove it</button></Note>)}
           {ways(data.priority).map(({ way, title, text }) => {
             const picks = data.picks.filter((p) => p.way === way)
               .sort((a, b) => way === "priority" && data.priority === "quality" ? (b.score ?? 0) - (a.score ?? 0) : way === "size" ? (a.size_b ?? Infinity) - (b.size_b ?? Infinity) : 0);
             return picks.length > 0 && (
               <section key={way} className="way">
                 <h2>{title}</h2><p>{text}</p>
-                <ul>{picks.map((p) => <ModelRow key={p.model} p={p} fast={data.priority !== "cost"} now={now} on={!!on[p.model]} onToggle={(v) => setOn({ ...on, [p.model]: v })} />)}</ul>
+                <ul>{picks.map((p) => <ModelRow key={p.model} p={p} fast={data.priority !== "cost"} now={now} on={!!on[p.model]} onToggle={(v) => setOn({ ...on, [p.model]: v })}
+                  onRemove={way === "added" ? () => change(added.current.filter((m) => m !== p.model)) : undefined} />)}</ul>
               </section>
             );
           })}
@@ -155,14 +189,25 @@ export default function Models({ kind, root, workload, onUsed, onOpen }: { kind:
   );
 }
 
+/** Every open model, to add any of them by name. */
+function AddModel({ all, has, onAdd, onClose }: { all: OpenModel[]; has: string[]; onAdd: (models: string[]) => void; onClose: () => void }) {
+  const list = useMemo(() => all.map((m) => ({ model: m.model, name: m.name, provider: maker(m.model), input_per_mtok: m.input_per_mtok ?? 0, output_per_mtok: m.output_per_mtok ?? 0, context: null, can_draft: false }))
+    .sort((a, b) => a.provider.localeCompare(b.provider) || a.name.localeCompare(b.name, undefined, { numeric: true })), [all]);
+  const by = useMemo(() => new Map(all.map((m) => [m.model, m])), [all]);
+  const monthly = all.some((m) => m.monthly_cost != null);
+  return <ModelPicker models={list} value="" focus onChange={(m) => onAdd([m])} onClose={onClose}
+    cost={{ head: monthly ? "A month" : "Per M tokens out", foot: "Add as many as you like. They can cost more than your model today.", of: (m) => { const x = by.get(m.model)!; return x.monthly_cost != null ? usd(x.monthly_cost) : `$${m.output_per_mtok.toFixed(2)}`; } }}
+    add={{ has: new Set(has), onSizes: onAdd, not: new Map(all.flatMap((m) => m.why ? [[m.model, m.why] as [string, string]] : [])), sizes: new Map(all.map((m) => [m.model, m.sizes])) }} />;
+}
+
 /** One model: whether it takes part, who runs it, why it's here and what it costs. The rest is one click away. */
-function ModelRow({ p, fast, now, on, onToggle }: { p: Pick; fast: boolean; now: number | null; on: boolean; onToggle: (v: boolean) => void }) {
+function ModelRow({ p, fast, now, on, onToggle, onRemove }: { p: Pick; fast: boolean; now: number | null; on: boolean; onToggle: (v: boolean) => void; onRemove?: () => void }) {
   const [more, setMore] = useState(false);
   const change = now && p.monthly_cost != null ? p.monthly_cost / now - 1 : null;
   const notes = plain(p);
   const also = [ // what else is true of it, leaving out the fact that decided
     fast && p.way !== "priority" && p.fact,
-    p.way !== "size" && p.size_b && `${p.size_b < 10 ? +p.size_b.toFixed(1) : Math.round(p.size_b)}B`,
+    p.way !== "size" && (p.way !== "added" || p.why.startsWith("Last time")) && p.size_b && `${p.size_b < 10 ? +p.size_b.toFixed(1) : Math.round(p.size_b)}B`,
     `${p.hosts} host${p.hosts === 1 ? "" : "s"}`,
     !p.why.startsWith("Score") && (p.score != null ? `score ${p.score}` : "no public score"),
     notes.some((n) => n.label === "License has conditions") && "license has conditions",
@@ -185,6 +230,7 @@ function ModelRow({ p, fast, now, on, onToggle }: { p: Pick; fast: boolean; now:
           <div><dt>Per M tokens</dt><dd>${p.input_per_mtok.toFixed(2)} in, ${p.output_per_mtok.toFixed(2)} out</dd></div>
           {p.context ? <div><dt>Context</dt><dd>{p.context.toLocaleString()} tokens</dd></div> : null}
           {p.precision && <div><dt>Precision</dt><dd>{p.precision}</dd></div>}
+          {onRemove && <div><dt>Added by you</dt><dd><button className="link" onClick={onRemove}>Remove it from the list</button></dd></div>}
         </dl>
       )}
     </li>
