@@ -33,7 +33,7 @@ from observatory.contracts.workload import Priority
 from observatory.discovery import discover
 from observatory.discovery.harness import build
 from observatory.discovery.request import Request, read_request
-from observatory.discovery.scan import frames, generic_wrapper
+from observatory.discovery.scan import frames
 from observatory.discovery.scan import scan as raw_scan
 from observatory.plan import build_plan, load_plan, rest_of
 from observatory.report.terminal import as_run, tryout_of, why_out
@@ -117,7 +117,8 @@ def open_source(source: str) -> Path:
 
 def _where(w) -> tuple:
     """What tells two calls apart: entries can share a name, and callers can share a wrapper."""
-    return (w.path, w.line, w.entry, w.call.path, w.call.line, tuple(w.call.prompt.cite))
+    return (w.path, w.line, w.entry, w.call.path, w.call.line, w.asked,
+            tuple(w.call.prompt.cite))
 
 
 def _harnesses(root: Path) -> dict[tuple, dict]:
@@ -125,11 +126,9 @@ def _harnesses(root: Path) -> dict[tuple, dict]:
     s = raw_scan(root)
     out = {}
     for e in s.entries:
-        w, site = e.workload, None
-        if len(e.chain) > 1 and generic_wrapper(e.found, e.found.func):
-            site = (e.chain[0][0].path, e.chain[1][2].lineno)  # the prompt is there
+        w = e.workload
         out[_where(w)] = {"harness": build(s, e).model_dump(by_alias=True),
-                          "site": site or (w.call.path, w.call.line),
+                          "site": e.site,
                           "request": read_request(e.found.call, frames(e.chain), s.modules,
                                                   s.root).model_dump(),
                           "tools": any(kw.arg in ("tools", "functions")
@@ -140,7 +139,7 @@ def _harnesses(root: Path) -> dict[tuple, dict]:
             w = e.workload
             out[_where(w)] = {"harness": harness_ts.build(
                 str(s.root), s.ts, e).model_dump(by_alias=True),
-                "site": (w.call.path, w.call.line), "tools": False,
+                "site": e.site, "tools": False,
                 "request": _unread("prompts in TypeScript and JavaScript")}
     return out
 
@@ -160,8 +159,11 @@ def _call_ids(workloads: list) -> list[str]:
             continue
         provider = re.sub(r"[^a-z0-9]+", "-", w.call.provider.value.lower()).strip("-")
         clash = [x for x in same if x.call.provider.value == w.call.provider.value]
-        ids.append(f"{w.name}-{provider}" if len(clash) == 1 else f"{w.name}-{w.call.line}")
-    return ids
+        line = w.call.line
+        if w.asked and sum(x.call.line == line for x in clash) > 1:  # asks one function twice
+            line = int(w.asked.rpartition(":")[2])
+        ids.append(f"{w.name}-{provider}" if len(clash) == 1 else f"{w.name}-{line}")
+    return [f"{x}-{ids[:i].count(x) + 1}" if x in ids[:i] else x for i, x in enumerate(ids)]
 
 
 def _agent_loop(root: Path, w) -> str | None:

@@ -9,9 +9,11 @@ callers pass. Whatever cannot be read statically is reported as unknown, never g
 
 import ast
 import re
-from collections.abc import Iterator
+import sys
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from observatory.discovery.inventory import CallSite, Fact, Kind, Possible
 
@@ -20,6 +22,7 @@ SDKS = {
     "google.generativeai": "Google Gemini", "litellm": "LiteLLM", "mistralai": "Mistral",
     "cohere": "Cohere", "groq": "Groq", "together": "Together", "ollama": "Ollama",
 }
+KNOWN = {*sys.stdlib_module_names, *(name.split(".")[0] for name in SDKS)}  # never the repo's own
 CLIENTS = {
     "OpenAI": "OpenAI", "AsyncOpenAI": "OpenAI", "AzureOpenAI": "Azure OpenAI",
     "AsyncAzureOpenAI": "Azure OpenAI", "Anthropic": "Anthropic", "AsyncAnthropic": "Anthropic",
@@ -107,6 +110,7 @@ class Module:
     consts: dict[str, ast.Assign] = field(default_factory=dict)  # module-level assignments
     clients: dict[str, tuple[str, ast.Call]] = field(default_factory=dict)  # name -> provider
     functions: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = field(default_factory=dict)
+    index: Any = None  # its calls and classes by name, filled when first needed
 
     def sdk_imports(self) -> dict[str, tuple[str, int]]:
         """Provider -> (imported module, line) for SDKs this file imports."""
@@ -116,6 +120,41 @@ class Module:
                 if target == mod or target.startswith(mod + "."):
                     out.setdefault(provider, (target, line))
         return out
+
+
+class Modules(dict[str, Module]):
+    """Modules by name. Code under a folder such as src/ is imported without that folder's
+    name, so a name that is not found is also looked for in the folders code is kept in."""
+    def __init__(self, mods: Iterable[Module]) -> None:
+        super().__init__({m.name: m for m in mods})
+        self.roots: list[str] = []
+        self.callers: dict[int, Any] = {}  # id(function) -> who calls it, once looked up
+        self._homes: dict[int, Module] = {}
+        folders: dict[str, set[str]] = {}  # imported name -> the folders that hold it
+        for name in self:
+            parts = name.split(".")
+            for i in range(1, len(parts)):
+                folders.setdefault(".".join(parts[i:]), set()).add(".".join(parts[:i]))
+        for m in self.values():
+            for target, _ in m.imports.values():
+                if target.split(".")[0] in KNOWN:
+                    continue
+                for name in (target, target.rpartition(".")[0]):
+                    held = folders.get(name, set())
+                    if name and name not in self and len(held) == 1:
+                        self.roots += held - set(self.roots)
+
+    def home(self, func: ast.FunctionDef | ast.AsyncFunctionDef) -> Module:
+        """The file a function is written in."""
+        if not self._homes:
+            self._homes = {id(n): m for m in self.values() for n in ast.walk(m.tree)
+                           if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        return self._homes[id(func)]
+
+    def get(self, name: str, default=None):  # type: ignore[no-untyped-def, override]
+        if name in self or not name:
+            return super().get(name, default)
+        return next((self[f"{r}.{name}"] for r in self.roots if f"{r}.{name}" in self), default)
 
 
 def module_name(path: str) -> str:
@@ -453,9 +492,56 @@ def describe_input(name: str, frame: Frame, out: Prompt, modules: dict[str, Modu
     out.worse("inferred")
 
 
+def keywords(call: ast.Call, func: ast.FunctionDef | ast.AsyncFunctionDef | None,
+             given: Iterable[str] = ()) -> list[ast.keyword]:
+    """A call's keywords, with the prompt and model of a dict built here and passed as **.
+    `given` names what a caller passes that the function itself only takes as **kwargs."""
+    out = [kw for kw in call.keywords if kw.arg]
+    for kw in call.keywords:
+        if kw.arg is None and isinstance(kw.value, ast.Name) and func is not None:
+            if func.args.kwarg is not None and func.args.kwarg.arg == kw.value.id:
+                out += [ast.keyword(arg=k, value=ast.Name(k, lineno=call.lineno)) for k in given
+                        if k in (*PROMPT_ARGS, "model")]
+            out += [ast.keyword(arg=k, value=v) for k, v in _built(kw.value.id, func).items()
+                    if k in (*PROMPT_ARGS, "model")]
+    return out
+
+
+def extra(frame: Frame) -> list[str]:
+    """Names a caller passes that the function does not declare: they are in its **kwargs."""
+    return [k for k in frame.bindings if all(p.arg != k for p in frame.params)]
+
+
+def _entries(node: ast.expr | None) -> dict[str, ast.expr]:
+    """The keys of {"a": x} or dict(a=x)."""
+    if isinstance(node, ast.Dict):
+        return {k.value: v for k, v in zip(node.keys, node.values, strict=True)
+                if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+    if isinstance(node, ast.Call) and dotted(node.func) == "dict":
+        return {k.arg: k.value for k in node.keywords if k.arg}
+    return {}
+
+
+def _built(name: str, func: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, ast.expr]:
+    out: dict[str, ast.expr] = {}
+    for n in ast.walk(func):
+        if isinstance(n, ast.Call) and dotted(n.func) == f"{name}.update":
+            out |= _entries(n.args[0] if n.args else None) | {
+                k.arg: k.value for k in n.keywords if k.arg}
+        if not isinstance(n, (ast.Assign, ast.AnnAssign)) or n.value is None:
+            continue
+        for t in n.targets if isinstance(n, ast.Assign) else [n.target]:
+            if isinstance(t, ast.Name) and t.id == name:
+                out |= _entries(n.value)
+            elif (isinstance(t, ast.Subscript) and dotted(t.value) == name
+                  and isinstance(t.slice, ast.Constant)):
+                out[t.slice.value] = n.value
+    return out
+
+
 def prompt_fact(call: ast.Call, frame: Frame, modules: dict[str, Module]) -> Prompt:
     out = Prompt()
-    kwargs = {kw.arg: kw.value for kw in call.keywords if kw.arg}
+    kwargs = {kw.arg: kw.value for kw in keywords(call, frame.func, extra(frame))}
     found = False
     for arg in PROMPT_ARGS:
         node = kwargs.get(arg)
@@ -948,7 +1034,7 @@ def possible(f: Found) -> Possible:
 def call_site(f: Found, frame: Frame, modules: dict[str, Module]) -> CallSite:
     path = f.mod.path
     here = f"{path}:{f.call.lineno}"
-    kwargs = {kw.arg: kw.value for kw in f.call.keywords if kw.arg}
+    kwargs = {kw.arg: kw.value for kw in keywords(f.call, frame.func, extra(frame))}
     model = model_fact(kwargs.get("model"), frame, here, modules)
     p = prompt_fact(f.call, frame, modules)
     prompt = Fact(value="; ".join(p.parts), status=p.status,  # type: ignore[arg-type]

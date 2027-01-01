@@ -407,18 +407,27 @@ def _fields(node: ast.expr) -> dict[str, ast.expr]:
             if isinstance(k, ast.Constant) and isinstance(k.value, str)}
 
 
-def _messages(r: _Reader, node: ast.expr, frame: Frame) -> list[tuple[str, str]]:
+def _messages(r: _Reader, node: ast.expr, frame: Frame, turns: bool) -> list[tuple[str, str]]:
+    """(role, text) for each message. `turns` is true when it can only be a list of messages."""
     for _ in range(12):
-        if isinstance(node, ast.List):
+        if isinstance(node, (ast.List, ast.BinOp)):
             break
         nxt = r._follow(node, frame)
         if nxt is None:
             break
         node, frame = nxt
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and (
+            turns or any(isinstance(x, ast.List) for x in (node.left, node.right))):
+        return [*_messages(r, node.left, frame, True), *_messages(r, node.right, frame, True)]
     if not isinstance(node, ast.List):
+        if turns:
+            raise Unreadable(f"`{unparse(node, 30)}` is not written out in the code")
         return [("user", r.text(node, frame))]  # input="text", contents="text"
     out = []
     for m in node.elts:
+        if isinstance(m, ast.Starred):  # [{"role": "system", …}, *messages]
+            out += _messages(r, m.value, frame, True)
+            continue
         fields = _fields(m)
         if "role" not in fields or "content" not in fields:
             raise Unreadable("a message that is not written out in the code")
@@ -447,6 +456,12 @@ def _spread(r: _Reader, node: ast.expr, frame: Frame) -> dict[str, tuple[ast.exp
                 seen = True
                 out.clear()
                 out.update({k: (v, frame) for k, v in _fields(s.value).items()})
+            elif (isinstance(target, ast.Name) and target.id == name
+                  and isinstance(s.value, ast.Call) and dotted(s.value.func) == "dict"
+                  and not s.value.args and all(k.arg for k in s.value.keywords)):
+                seen = True
+                out.clear()
+                out.update({str(k.arg): (k.value, frame) for k in s.value.keywords})
             elif (isinstance(target, ast.Subscript) and dotted(target.value) == name
                   and isinstance(target.slice, ast.Constant)):
                 out[target.slice.value] = (s.value, frame)
@@ -570,12 +585,13 @@ def read_request(call: ast.Call, frame: Frame, modules: dict[str, Module], root:
             except Unreadable as e:
                 copied = False
                 missing.append(f"the system prompt: {e}")
-    source = next((args[n] for n in ("messages", "input", "prompt", "contents") if n in args), None)
+    name = next((n for n in ("messages", "input", "prompt", "contents") if n in args), "")
+    source = args.get(name)
     try:
         if source is None:
             raise Unreadable("no prompt in the call")
         turns = []
-        for role, text in _messages(r, *source):
+        for role, text in _messages(r, *source, turns=name == "messages"):
             (system if role in ("system", "developer") else turns).append(
                 text if role in ("system", "developer") else (role, text))
         roles = [role for role, _ in turns]

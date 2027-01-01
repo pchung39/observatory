@@ -19,7 +19,7 @@ export type CallSite = {
   path: string; line: number; function: string | null; provider: Fact; api: string; model: Fact; prompt: Fact;
   inputs: Fact; response_format: Fact; downstream: Fact; validation: Fact; retries: Fact; side_effects: Fact;
 };
-export type Workload = { name: string; entry: string; path: string; line: number; call: CallSite; via: string[] };
+export type Workload = { name: string; entry: string; path: string; line: number; call: CallSite; via: string[]; passes_on: boolean; maybe_used: number };
 export type Harness = {
   upstream: Fact; schema: Fact; null_handling: Fact; on_bad_output: Fact; fallback: Fact; retries: Fact;
   side_effects: Fact; unknowns: string[]; callers: { path: string; line: number; function: string | null; uses: Fact }[];
