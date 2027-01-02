@@ -2,7 +2,7 @@
 // right, search over both, and the batch or free copies of a model folded into chips on its row.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Frontier } from "./api";
+import { day, past, type Frontier } from "./api";
 import { Icon, Logo } from "./ui";
 
 type Group = { key: string; provider: string; name: string; base: Frontier; variants: { label: string; m: Frontier }[] };
@@ -129,6 +129,7 @@ export default function ModelPicker({ models, value, onChange, hints = [], tags,
                     {add ? <span className="plus" aria-hidden="true">{on ? <Icon name="check" size={14} /> : !not && <Icon name="plus" size={14} />}</span> : <span className="radio-dot" aria-hidden="true" />}
                     <span className="pn">{g.name}</span>
                     {tags?.filter(([id]) => id === g.base.model).map(([id, why]) => <em key={id}>{why}</em>)}
+                    {g.base.ends && <small>{past(g.base.ends) ? "Ended" : "Ends"} {day(g.base.ends)}</small>}
                     {add && more.length > 1 && <button className="chip" onClick={(e) => { e.stopPropagation(); add.onSizes(more); }}>{more.length === sizes.length ? `Add all ${more.length} sizes` : `Add the other ${more.length} sizes`}</button>}
                     {g.variants.map((v) => (
                       <button key={v.label} className={`chip ${v.m.model === value ? "on" : ""}`} title={`${money(v.m.input_per_mtok)} in · ${money(v.m.output_per_mtok)} out`}

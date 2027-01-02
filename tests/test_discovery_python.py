@@ -50,7 +50,7 @@ def test_support_logs_has_one_workload_with_cited_facts(support: Path) -> None:
 def test_an_env_override_leaves_the_runtime_model_unknown(support: Path) -> None:
     model = discover(support).workloads[0].call.model
     assert model.status == "unknown" and model.value == "frontier-model"
-    assert "LOOKUP_MODEL" in (model.note or "") and "fallback" in (model.note or "")
+    assert model.note == "your code uses frontier-model unless LOOKUP_MODEL is set"
     assert model.cite == ["app/lookup.py:21"]
 
 

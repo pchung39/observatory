@@ -17,7 +17,7 @@ import re
 import time
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -129,9 +129,12 @@ def draft(call: dict, count: int, avoid: list[str]) -> dict:
 
 # 2. models -----------------------------------------------------------------------------------
 
-def _m(provider: str, name: str, slug: str, i: float, o: float) -> dict:
+def _m(provider: str, name: str, slug: str, i: float, o: float, days: int | None = None) -> dict:
+    """`days` from now until the model is made up to end."""
+    ends = (date.today() + timedelta(days=days)).isoformat() if days else None
     return {"model": slug, "name": name, "provider": provider, "input_per_mtok": i,
-            "output_per_mtok": o, "context": 200_000, "can_draft": ":" not in slug}
+            "output_per_mtok": o, "context": 200_000,
+            "can_draft": ":" not in slug and not ends, "ends": ends}
 
 
 FRONTIER = [
@@ -140,7 +143,7 @@ FRONTIER = [
     _m("Anthropic", "Claude Opus 5", "anthropic/claude-opus-5", 5, 25),
     _m("Anthropic", "Claude Sonnet 5", "anthropic/claude-sonnet-5", 2, 10),
     _m("Anthropic", "Claude Sonnet 5 (batch)", "anthropic/claude-sonnet-5:batch", 1, 5),
-    _m("Anthropic", "Claude Sonnet 4.5", "anthropic/claude-sonnet-4.5", 3, 15),
+    _m("Anthropic", "Claude Sonnet 4.5", "anthropic/claude-sonnet-4.5", 3, 15, days=60),
     _m("Cohere", "Command A", "cohere/command-a", 2.5, 10),
     _m("DeepSeek", "DeepSeek V4.1", "deepseek/deepseek-v4.1", 0.3, 1.2),
     _m("Google", "Gemini 3 Pro", "google/gemini-3-pro", 2, 12),
@@ -171,7 +174,8 @@ FRONTIER = [
 
 
 def frontier() -> list[dict]:
-    return sorted(FRONTIER, key=lambda m: (m["provider"].lower(), m["name"].lower()))
+    return sorted(FRONTIER, key=lambda m: (m["provider"].lower(), bool(m["ends"]),
+                                          m["name"].lower()))
 
 
 # id, name, model, size in billions, public score, license, how many hosts, and the two that matter:
