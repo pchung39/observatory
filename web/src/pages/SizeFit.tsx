@@ -5,7 +5,7 @@ import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, us
 import { api, finish, q, secs, type Assessment, type ModelResult, type SizeCheck, type SizeFamily, type SizeRow, times, usd } from "../api";
 import { Note } from "../Desk";
 import { grouped, type Listed } from "../groups";
-import { Icon, Logo, OUTCOME, Spinner } from "../ui";
+import { Icon, Logo, OUTCOME, Spinner, Tile } from "../ui";
 
 /** The sizes of this run's models, and the way to test the rest. `left` is the calls to go while they run. */
 export function useSizes(root: string, runId: string, onDone: () => Promise<unknown>) {
@@ -61,12 +61,6 @@ function Dots({ of, active, most }: { of: number; active: number | null; most: n
   );
 }
 
-/** What became of one test: a tick, a cross, or dots for an answer that never finished. An outline is still to come. */
-type Look = "right" | "wrong" | "short" | "wait";
-const look = (kind?: string): Look => (kind === "pass" ? "right" : kind === "wrong" || kind === "format" ? "wrong" : "short");
-const SHAPE: Record<Look, string> = { right: "M7 2v14", wrong: "M3 5l8 8M11 5l-8 8", short: "M3 9h0M7 9h0M11 9h0", wait: "M7 2v14" };
-const Tick = ({ as }: { as: Look }) => <svg className={`sz-tick ${as}`} width="14" height="18" viewBox="0 0 14 18" fill="none" stroke="currentColor" strokeLinecap="round" aria-hidden="true"><path d={SHAPE[as]} /></svg>;
-
 /** Opens the test breakdown on one family, at one test if given. */
 export type ShowSizes = (family: string, test?: string) => void;
 
@@ -74,6 +68,8 @@ export default function SizeFit({ a, sizes, left, error, start, show }: { a: Ass
   if (!sizes && !error) return null;
   const offer = sizes?.offer, running = left !== null, families = sizes?.families ?? [];
   if (!error && !running && !families.length) return null;
+  const shown = new Set(["pass", "wrong", ...a.models.filter((m) => m.current || families.some((f) => f.rows.some((r) => r.id === m.id))).flatMap((m) => Object.values(a.grid[m.id] ?? {}).map((c) => c.kind))]);
+  const seen = Object.keys(OUTCOME).filter((kind) => shown.has(kind)); // the key explains only the marks on the page
   return (
     <section className="part sz" id="size">
       <header><span className="art"><Icon name="sizes" size={18} /></span>
@@ -86,7 +82,7 @@ export default function SizeFit({ a, sizes, left, error, start, show }: { a: Ass
       </header>
       {error && <Note title="That didn't work." tone="bad">{error}</Note>}
       {families.map((f) => <Family key={f.name} f={f} a={a} running={running} show={show} />)}
-      {families.length > 0 && <div className="fine sz-key"><span><Tick as="right" />Right</span><span><Tick as="wrong" />Wrong</span><span><Tick as="short" />No full answer</span>
+      {families.length > 0 && <div className="fine sz-key">{seen.map((k) => <span key={k}><Tile kind={k} />{OUTCOME[k]}</span>)}
         <p>One dot is a billion parameters.{families.some((f) => f.rows.some((r) => r.active_b)) && " Pale dots sit out on each word, so that model can be faster and cheaper than its size suggests."}</p></div>}
     </section>
   );
@@ -106,9 +102,9 @@ function Family({ f, a, running, show }: { f: SizeFamily; a: Assessment; running
   );
   const marks = (m: ModelResult | undefined, r: SizeRow | null, tests: Listed<Assessment["tests"][number]>[]) => (
     <span className="sz-marks">{tests.map(({ t }) => {
-      if (!m) return r?.state === "ready" && <Tick key={t.id} as="wait" />;
+      if (!m) return r?.state === "ready" && <span key={t.id} className="tile wait" />;
       const kind = a.grid[m.id]?.[t.id]?.kind ?? "missing", say = `${t.id}${t.critical ? " (critical)" : ""}: ${(OUTCOME[kind] ?? kind).toLowerCase()}`;
-      return <button key={t.id} title={say} aria-label={`${m.name}, ${say}`} onClick={() => show(f.name, t.id)}><Tick as={look(kind)} /></button>;
+      return <button key={t.id} title={say} aria-label={`${m.name}, ${say}`} onClick={() => show(f.name, t.id)}><Tile kind={kind} /></button>;
     })}</span>
   );
   return (
