@@ -198,7 +198,7 @@ function Tests() {
       <ol className="mt-who">
         <li><b>AI drafts them, or you do</b>A model reads the code around your call and suggests 10. You choose which model. Or start blank and write your own.</li>
         <li><b>You approve them</b>Edit, add or remove any. Nothing runs until you say so.</li>
-        <li><b>You mark the critical ones</b>The mistakes you can't afford. One miss rules a model out.</li>
+        <li><b>You mark the critical ones</b>The mistakes you can't afford. A miss rules a model out, unless yours misses it too.</li>
       </ol>
     </Part>
   );
@@ -244,7 +244,7 @@ function Grader() {
 const CRITICAL = 2; // the third test
 const CASES: { tab: string; yours: string; open: string; says: string }[] = [
   { tab: "Match", yours: "1111111101", open: "1111011111", says: "As good as yours on these tests. Its one new mistake is listed, so you can read it before you switch." },
-  { tab: "Not ready", yours: "1111111101", open: "1101111111", says: "The same score as yours, but it missed the critical test. That rules it out, even if your own model misses it too." },
+  { tab: "Not ready", yours: "1111111101", open: "1101111111", says: "The same score as yours, but it missed a critical test that yours gets right. That rules it out." },
   { tab: "No verdict", yours: "0101001010", open: "1101001010", says: "Your own model failed most of the tests, so the tests need fixing before anything can be compared." },
 ];
 
@@ -256,7 +256,7 @@ function Verdict() {
   const sound = yours * 2 >= c.yours.length;
   const rules: [string, boolean, string][] = [
     ["At least as many right as yours", open >= yours, `${open} and ${yours}`],
-    ["No critical test missed", c.open[CRITICAL] === "1", c.open[CRITICAL] === "1" ? "none" : "1 missed"],
+    ["No critical test missed that yours gets right", c.open[CRITICAL] >= c.yours[CRITICAL], c.open[CRITICAL] >= c.yours[CRITICAL] ? "none" : "1 missed"],
     ["Every call answered", true, `${c.open.length} of ${c.open.length}`],
   ];
   const row = (who: string, s: string, mark?: boolean) => (

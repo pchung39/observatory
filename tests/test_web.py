@@ -325,6 +325,23 @@ def test_a_model_that_is_not_ready_comes_with_no_switch_settings(repo: Path) -> 
     assert a["next"]["action"] != "copy"
 
 
+def test_a_critical_test_every_model_fails_rules_nobody_out(repo: Path) -> None:
+    """Otherwise an open model has to beat the one in use, and nobody is ever told to switch."""
+    obs = repo / ".observatory"
+    tests = next(p for p in (obs / "cases").glob("*.yaml") if "payments-match" in p.read_text())
+    doc = yaml.safe_load(tests.read_text())
+    case = next(c for c in doc["cases"] if c["id"] == "payments-match")
+    case["critical"] = True
+    case["expect"] = [{"type": "contains", "value": "no model ever says this"}]
+    tests.write_text(yaml.safe_dump(doc))
+    a = assess(load_project(obs), _run(repo))
+    wrong = [m for m in a["models"] if a["grid"][m["id"]]["payments-match"]["kind"] != "error"]
+    assert next(m for m in wrong if m["current"]) and len(wrong) > 1
+    for m in wrong:
+        if not m["current"]:
+            assert "payments-match" in m["shared"] and "payments-match" not in m["critical"]
+
+
 def test_the_assessment_says_how_many_calls_the_monthly_cost_is_for(repo: Path) -> None:
     a = assess(load_project(repo / ".observatory"), _run(repo))
     per_month = a["calls_per_month"]

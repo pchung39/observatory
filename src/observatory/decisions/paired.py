@@ -3,11 +3,14 @@
 Cases where either side errored are "incomplete": listed, not counted, so an
 outage never reads as a quality result. On the comparable cases,
 fixed − broken equals the change in correct answers.
+
+A critical test rules a candidate out, unless the incumbent gets it wrong too: then switching
+loses nothing, so it is listed as shared.
 """
 
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from observatory.grading import Grade
@@ -29,6 +32,7 @@ class Paired:
     candidate_id: str
     cases: list[PairedCase]
     critical_failures: list[str]  # case ids
+    shared_critical: list[str] = field(default_factory=list)  # critical, and both get it wrong
 
     def _count(self, change: Change) -> int:
         return sum(c.change == change for c in self.cases)
@@ -80,6 +84,15 @@ def _label(inc: Grade, cand: Grade) -> Change:
     return "both_fail"
 
 
+def _shared(c: PairedCase, critical_errors: set[str]) -> bool:
+    """Whether the incumbent is as wrong on a critical miss. An incumbent that never answered is
+    not, and a mistake that must never happen is shared only if both make the same one."""
+    if c.incumbent.outcome != "fail":
+        return False
+    return (c.candidate.category not in critical_errors
+            or c.incumbent.category == c.candidate.category)
+
+
 def compare(incumbent: Iterable[Grade], candidate: Iterable[Grade], *,
             critical_cases: set[str] | None = None,
             critical_errors: set[str] | None = None) -> Paired:
@@ -90,8 +103,10 @@ def compare(incumbent: Iterable[Grade], candidate: Iterable[Grade], *,
     critical_cases = critical_cases or set()
     critical_errors = critical_errors or set()
     cases = [PairedCase(cid, inc[cid], cand[cid], _label(inc[cid], cand[cid])) for cid in inc]
-    critical = [c.case_id for c in cases if c.candidate.outcome == "fail" and (
+    missed = [c for c in cases if c.candidate.outcome == "fail" and (
         c.case_id in critical_cases or c.candidate.category in critical_errors)]
+    shared = [c.case_id for c in missed if _shared(c, critical_errors)]
+    critical = [c.case_id for c in missed if c.case_id not in shared]
     inc_id = next(iter(inc.values())).deployment_id if inc else ""
     cand_id = next(iter(cand.values())).deployment_id if cand else ""
-    return Paired(inc_id, cand_id, cases, critical)
+    return Paired(inc_id, cand_id, cases, critical, shared)

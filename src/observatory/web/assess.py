@@ -98,10 +98,11 @@ def assess(project: Project, run_id: str) -> dict:
             fixed = [c.id for c in cases if grid[inc][c.id]["kind"] != "pass"
                      and cells[c.id]["kind"] == "pass"]
             critical = list(pair.critical_failures) if pair else []
+            shared = list(pair.shared_critical) if pair else []
             base = rep.rows[inc].cost_per_case
             saving = 1 - cost / base if cost is not None and base else None
             entry |= {"broken": broken, "fixed": fixed, "critical": critical,
-                      "saving": saving,
+                      "shared": shared, "saving": saving,
                       "format_only": sum(cells[c]["kind"] == "format" for c in broken)}
             entry |= _verdict(entry)
         models.append(entry)
@@ -232,7 +233,8 @@ def _verdict(m: dict) -> dict:
         reasons = ["Right on every test your model gets right"]
         if m["fixed"]:
             reasons.append(f"Also right on {_n(len(m['fixed']), 'test')} your model misses")
-        reasons.append("No critical misses")
+        reasons.append(f"Misses {_n(len(m['shared']), 'critical test')} your model misses too"
+                       if m.get("shared") else "No critical misses")
         verdict = "replace"
     elif not m["critical"] and m["errors"] == 0 and len(m["fixed"]) >= len(m["broken"]):
         reasons = ["As many tests right as your model"] + problems
@@ -298,17 +300,20 @@ def _headline(best: dict | None, models: list[dict],
     broken = len(best["broken"])
     mistakes = _n(broken, "new mistake")
     match = f"{best['name']} is a match{' for the first step' if first_step else ''}."
+    both = f" Both miss {_n(len(best['shared']), 'critical test')}." if best.get("shared") else ""
     if best["verdict"] == "replace":
-        return match, (f"It got everything right that {cur['name']} did."
+        return match, (f"It got everything right that {cur['name']} did.{both}"
                        + _aside(best, models, priority))
     if best["verdict"] == "close":
         score = "more tests right than" if best["passed"] > cur["passed"] \
             else "as many tests right as"
         return (match,
-                f"It got {score} {cur['name']}, with {mistakes} to read first."
+                f"It got {score} {cur['name']}, with {mistakes} to read first.{both}"
                 + _aside(best, models, priority))
     if best["critical"]:
         why = f"missed {_n(len(best['critical']), 'critical test')}"
+        if set(best["critical"]) <= set(best["broken"]):
+            why += f" that {cur['name']} gets right"
     elif best["errors"]:
         why = f"gave no answer on {_n(best['errors'], 'call')}"
     else:

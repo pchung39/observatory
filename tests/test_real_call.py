@@ -188,7 +188,18 @@ def test_the_advice_is_it_is_a_match_or_keep_yours() -> None:
     assert sub == ("It got as many tests right as Now, with 1 new mistake to read first.")
     head, sub = assess_mod._headline(
         _model("Open", verdict="not_yet", critical=["a"], errors=0, broken=["a"]), [cur])
-    assert head == "Keep Now." and sub == "Open came closest, but missed 1 critical test."
+    assert head == "Keep Now." and sub == (
+        "Open came closest, but missed 1 critical test that Now gets right.")
+
+
+def test_a_match_says_which_critical_tests_neither_model_gets_right() -> None:
+    cur, kw = _model("Now", current=True), {"critical": [], "errors": 0, "broken": []}
+    _, sub = assess_mod._headline(_model("Open", verdict="replace", shared=["a"], **kw), [cur])
+    assert sub == "It got everything right that Now did. Both miss 1 critical test."
+    v = assess_mod._verdict({"shared": ["a"], "fixed": [], "format_only": 0, "cutoff": 0, **kw})
+    assert v["verdict"] == "replace"
+    assert "Misses 1 critical test your model misses too" in v["reasons"]
+    assert "No critical misses" not in v["reasons"]
 
 
 def _judge(broken: int, fixed: int, critical: int = 0, errors: int = 0) -> str:
