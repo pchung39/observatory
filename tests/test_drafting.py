@@ -110,6 +110,25 @@ def test_only_models_that_can_return_a_whole_draft_are_offered(
     assert [m["can_draft"] for m in ws.frontier_models()] == [can]
 
 
+def test_a_model_on_its_way_out_says_when_and_comes_last(monkeypatch: pytest.MonkeyPatch) -> None:
+    _catalog(monkeypatch, _listed("lab/a", name="Lab: A", expiration_date="2027-03-30"),
+             _listed("lab/b", name="Lab: B"), _listed("lab/c", name="Lab: C", expiration_date=None),
+             _listed("other/a", name="Other: A"))
+    got = ws.frontier_models()
+    assert [(m["model"], m["ends"]) for m in got] == [
+        ("lab/b", None), ("lab/c", None), ("lab/a", "2027-03-30"), ("other/a", None)]
+
+
+def test_a_model_on_its_way_out_is_not_offered_to_write_tests(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _catalog(monkeypatch, _listed("lab/model", expiration_date="2027-03-30"))
+    sent = _reply(monkeypatch, json.dumps(DRAFT))
+    assert [m["can_draft"] for m in ws.frontier_models()] == [False]
+    with pytest.raises(ws.WorkspaceError, match="being retired"):
+        ws.draft_tests(repo, "lookup", drafter="lab/model")
+    assert sent == []
+
+
 def test_a_router_with_no_price_of_its_own_is_not_a_model(monkeypatch: pytest.MonkeyPatch) -> None:
     """OpenRouter lists its routers at -1, which showed as minus a million dollars."""
     _catalog(monkeypatch, _listed("lab/model"),

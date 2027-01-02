@@ -2,7 +2,7 @@
 // what was found on the left, the request every test becomes on the right, and what it costs a month below.
 
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import type { Call, Draft, Frontier, Keys, Lab } from "../api";
+import { day, past, type Call, type Draft, type Frontier, type Keys, type Lab } from "../api";
 import { Band, Note } from "../Desk";
 import ModelPicker, { means, money, useSlash } from "../ModelPicker";
 import { Icon, Logo, Spinner } from "../ui";
@@ -83,6 +83,7 @@ export default function CurrentModel({ call, draft, models, failed, onRetry, pic
               </dl>
               <button ref={change} className="btn sm" onClick={() => setChanging(true)}>Change model<kbd>/</kbd></button>
             </header>
+            {picked.ends && <p className="but"><Icon name="clock" size={15} /><span>OpenRouter {past(picked.ends) ? "was due to stop" : "stops"} offering this model on {day(picked.ends, "long")}. {lab ? `${lab.name}'s` : "The lab's"} own API may have stopped already.</span></p>}
             {found && why && <p className="but"><Icon name="info" size={15} /><span>{why}.{why.includes("nvironment variable") && " If yours is set to something else, change it here."}</span></p>}
             <Line name="Sent to" say={!lab ? `${picked.provider} has no API Observatory can call.`
                 : !found ? (direct ? "Straight to the lab." : "One key for every model. Speed can differ from your app.")

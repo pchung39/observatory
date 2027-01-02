@@ -222,7 +222,7 @@ export default function Models({ kind, root, workload, onUsed, onOpen }: { kind:
 
 /** Every open model, to add any of them by name. */
 function AddModel({ all, has, onAdd, onClose }: { all: OpenModel[]; has: string[]; onAdd: (models: string[]) => void; onClose: () => void }) {
-  const list = useMemo(() => all.map((m) => ({ model: m.model, name: m.name, provider: maker(m.model), input_per_mtok: m.input_per_mtok ?? 0, output_per_mtok: m.output_per_mtok ?? 0, context: null, can_draft: false }))
+  const list = useMemo(() => all.map((m) => ({ model: m.model, name: m.name, provider: maker(m.model), input_per_mtok: m.input_per_mtok ?? 0, output_per_mtok: m.output_per_mtok ?? 0, context: null, can_draft: false, ends: null }))
     .sort((a, b) => a.provider.localeCompare(b.provider) || a.name.localeCompare(b.name, undefined, { numeric: true })), [all]);
   const by = useMemo(() => new Map(all.map((m) => [m.model, m])), [all]);
   const monthly = all.some((m) => m.monthly_cost != null);

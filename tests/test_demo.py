@@ -65,7 +65,8 @@ def test_the_whole_flow_runs_in_demo_mode_without_the_network(repo: Path, offlin
 
     frontier = ws.frontier_models()
     assert len(frontier) >= 20 and frontier == sorted(
-        frontier, key=lambda m: (m["provider"].lower(), m["name"].lower()))
+        frontier, key=lambda m: (m["provider"].lower(), bool(m["ends"]), m["name"].lower()))
+    assert any(m["ends"] for m in frontier)  # so the demo shows one on its way out
     current = next(m for m in frontier if m["model"].startswith("anthropic/"))
     ws.save_tests(repo, call, draft, current | {"direct": {"provider": "anthropic",
                                                           "model": "claude-x"}}, 2000)

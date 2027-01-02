@@ -11,6 +11,13 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
   return data as T;
 }
 
+/** A day such as "2027-03-30" as people write it, with the year only when it isn't this one. */
+export const day = (iso: string, month: "short" | "long" = "short") => {
+  const d = new Date(`${iso.slice(0, 10)}T00:00`);
+  return d.toLocaleDateString("en-US", { month, day: "numeric", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
+};
+export const past = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00`) < new Date(new Date().toDateString());
+
 export const q = (params: Record<string, string | number | boolean>) =>
   new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString();
 
@@ -65,7 +72,9 @@ export type SavedTests = { draft: Draft | null; problem: string | null; prompt_c
 export type Preview = { model: string; destination: string; settings: Record<string, unknown>; files: string[]; characters: number; messages: { role: string; content: string }[] };
 export type Frontier = { model: string; name: string; provider: string; input_per_mtok: number; output_per_mtok: number; context: number | null;
   /** Whether it can write tests: answers in JSON, with room for a whole draft. */
-  can_draft: boolean };
+  can_draft: boolean;
+  /** The day OpenRouter stops offering it, when it has said so. The lab's own API can stop sooner. */
+  ends: string | null };
 
 export type Pick = {
   model: string; name: string; host: string; precision: string | null; context: number | null;

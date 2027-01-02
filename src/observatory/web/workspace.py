@@ -352,10 +352,11 @@ def draft_preview(root: Path, call_id: str, drafter: str = DRAFTER) -> dict:
 def _can_draft(m: dict) -> bool:
     """Whether a model on OpenRouter's list can return a whole draft: as JSON, with room for the
     thinking and the answer beside the code it reads. Batch copies answer hours later, free ones
-    tend to keep what they are sent, and a "~" name can point to another model tomorrow."""
+    tend to keep what they are sent, a "~" name can point to another model tomorrow, and one with
+    an end date is on its way out."""
     room = (m.get("top_provider") or {}).get("max_completion_tokens")
     context = m.get("context_length") or 0
-    return (not re.search(r"^~|:", m["id"])
+    return (not re.search(r"^~|:", m["id"]) and not m.get("expiration_date")
             and ((m.get("architecture") or {}).get("output_modalities") or ["text"]) == ["text"]
             and "response_format" in (m.get("supported_parameters") or [])
             and context >= DRAFT_CONTEXT and (room or context) >= DRAFT_LIMIT)
@@ -370,8 +371,9 @@ def _check_drafter(drafter: str) -> None:
     except httpx.HTTPError:
         return  # the list is down; OpenRouter still refuses a model that can't take the settings
     if not any(m["model"] == drafter and m["can_draft"] for m in listed):
-        raise WorkspaceError(f"{drafter} can't write tests: it is no longer listed, can't return "
-                             "JSON, or has too little room. Choose another model.")
+        raise WorkspaceError(f"{drafter} can't write tests: it is no longer listed or is being "
+                             "retired, can't return JSON, or has too little room. "
+                             "Choose another model.")
 
 
 def draft_request(root: Path, call_id: str, count: int = DRAFT_COUNT,
@@ -731,7 +733,9 @@ def _deployments(obs: Path) -> list[dict]:
 
 
 def frontier_models() -> list[dict]:
-    """Every text model OpenRouter lists, with prices, sorted by provider then name."""
+    """Every text model OpenRouter lists, with prices, sorted by provider then name. Apps run on
+    old models too, so one that OpenRouter is about to drop stays, with the day it `ends`, after
+    its provider's others. A lab can end a model on its own API sooner, which this can't show."""
     if demo.on():
         return demo.frontier()
     r = httpx.get(f"{OPENROUTER_BASE}/models", timeout=30)
@@ -753,8 +757,10 @@ def frontier_models() -> list[dict]:
             provider, name = m["id"].split("/")[0], full
         out.append({"model": m["id"], "name": name, "provider": provider, "input_per_mtok": i,
                     "output_per_mtok": o, "context": m.get("context_length"),
-                    "can_draft": _can_draft(m)})
-    return sorted(out, key=lambda m: (m["provider"].lower(), m["name"].lower()))
+                    "can_draft": _can_draft(m), "ends": m.get("expiration_date") or None})
+    ending = {m["model"] for m in out if m["ends"]}  # a batch or free copy goes with its model
+    return sorted(out, key=lambda m: (m["provider"].lower(), m["model"].split(":")[0] in ending,
+                                      m["name"].lower()))
 
 
 # 4. models ------------------------------------------------------------------------------------
