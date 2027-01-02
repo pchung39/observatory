@@ -64,6 +64,12 @@ class Use(BaseModel):
     priority: Priority | None = None
 
 
+class Traffic(BaseModel):
+    path: str
+    workload: str
+    calls_per_day: int
+
+
 class Run(BaseModel):
     path: str
     workload: str
@@ -120,6 +126,12 @@ def tests_blank(body: Entry) -> dict:
     return _guard(ws.blank_tests, _root(body.path), body.call)
 
 
+@app.get("/api/tests/saved")
+def tests_saved(path: str, call: str) -> dict:
+    """A call's saved tests, to read and edit again. Nothing is sent or drafted."""
+    return _guard(ws.saved_tests, _root(path), call)
+
+
 @app.get("/api/mode")
 def mode() -> dict[str, bool]:
     return {"demo": demo.on()}
@@ -157,6 +169,11 @@ def models(path: str, workload: str, refresh: bool = False, priority: Priority |
 @app.get("/api/models/all")
 def models_all(path: str, workload: str, priority: Priority | None = None) -> list[dict]:
     return _guard(ws.every_model, _root(path), workload, priority)
+
+
+@app.post("/api/models/traffic")
+def models_traffic(body: Traffic) -> dict:
+    return _guard(ws.set_traffic, _root(body.path), body.workload, body.calls_per_day)
 
 
 @app.post("/api/models/use")

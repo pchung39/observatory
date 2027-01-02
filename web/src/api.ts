@@ -59,6 +59,9 @@ export type Draft = {
   /** "own" when the user started blank, so nothing is ever sent to draft more. */
   origin?: "own";
 };
+/** A call's saved tests, opened again. No draft: there are none, or `problem` says why they can't be shown. */
+export type SavedTests = { draft: Draft | null; problem: string | null; prompt_changed: boolean; calls_per_day: number | null;
+  current: { name: string; model: string; direct: { provider: string; model: string } | null } | null };
 export type Preview = { model: string; destination: string; settings: Record<string, unknown>; files: string[]; characters: number; messages: { role: string; content: string }[] };
 export type Frontier = { model: string; name: string; provider: string; input_per_mtok: number; output_per_mtok: number; context: number | null;
   /** Whether it can write tests: answers in JSON, with room for a whole draft. */
@@ -82,6 +85,8 @@ export type Candidates = {
   /** `speeds`: why the hosts' speeds are unknown, or null when they are known. */
   priority: Priority; speeds: string | null;
   current: { model: string; cost_per_call: number | null; monthly_cost: number | null };
+  /** What every price a month is worked out from, or null when the user hasn't said. */
+  calls_per_day: number | null;
   eligible: number; excluded: Record<string, number>; picks: Pick[]; shortfall: string[]; warnings: string[]; history?: string | null;
   /** Models the user added that can't take the tests now. */
   left_out: { model: string; name: string; why: string }[];
@@ -97,6 +102,8 @@ export type RunStatus = { run_id: string; tryout: string[]; finalists: string[] 
   waiting: boolean; lineup: Lineup | null; seconds: number; models: string[]; tests: string[];
   cells: Record<string, Record<string, string>>; names: Record<string, string>;
   stats: Record<string, { answered: number; passed: number; errors: number; cutoff: number; cost: number; median_ms: number | null }>;
+  /** Models with calls that gave no answer: how many, and the last reason in the words of `by`. */
+  failed: Record<string, { count: number; by: string | null; said: string }>;
   latest: { model: string; name: string; test: string; kind: string; ms: number | null; excerpt: string }[] };
 /** What it takes to choose the finalists. `through` is who the rules suggest, best first; `each` is what the other tests would take. */
 export type Lineup = { through: string[]; critical: string[]; answers: Record<string, Record<string, Cell>>;

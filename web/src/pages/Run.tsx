@@ -9,8 +9,8 @@ type Plan = Estimate & { plan?: { deployments: { id: string }[]; case_ids: strin
 const clock = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} m ${String(s % 60).padStart(2, "0")} s`; };
 
 /** `runId` is a run to show at once: one that is still going, or waiting for its finalists. */
-export default function Run({ kind, root, workload, runId, onStarted, onDone }: {
-  kind: Kind; root: string; workload: string; runId: string | null; onStarted: (runId: string) => void; onDone: (runId: string) => void;
+export default function Run({ kind, root, workload, runId, onStarted, onSwap, onDone }: {
+  kind: Kind; root: string; workload: string; runId: string | null; onStarted: (runId: string) => void; /** Go and change the current model. */ onSwap: () => void; onDone: (runId: string) => void;
 }) {
   const [id, setId] = useState(runId);
   const [round, setRound] = useState(0); // the final is a second round of the same run
@@ -140,7 +140,7 @@ export default function Run({ kind, root, workload, runId, onStarted, onDone }: 
       </div>
     </>
   );
-  if (status?.lineup) return <Finalists key={status.run_id} s={status} rest={rest} side={side} wrong={wrong} workload={workload} onApprove={approve} />;
+  if (status?.lineup) return <Finalists key={status.run_id} s={status} rest={rest} side={side} wrong={wrong} workload={workload} onSwap={onSwap} onApprove={approve} />;
 
   const stage = !tryout.length ? "Every model, every test" : decided ? "The final" : "The tryout";
   return (
@@ -161,7 +161,8 @@ export default function Run({ kind, root, workload, runId, onStarted, onDone }: 
             <div><dt>Time left</dt><dd>{status.done ? "Done" : eta != null ? `~${clock(eta)}` : "…"}</dd></div>
             <div><dt>Spent</dt><dd>{usd(spent, 2)}{!!est?.typical_usd && !runId && !decided && <small>of about {usd(est.typical_usd, 2)}</small>}</dd></div>
           </dl>
-          {cur && cur.answered >= 4 && cur.passed * 2 < cur.answered && (
+          <Silent s={status} d="current" onSwap={onSwap} />
+          {cur && cur.answered >= 4 && (status.failed.current?.count ?? 0) < cur.answered && cur.passed * 2 < cur.answered && (
             <Note title="Your current model is missing most tests so far." tone="warn">{cur.passed} of {cur.answered} right. The tests may expect something your app doesn't, or answers may be getting cut off. Check that before you trust the comparison.</Note>
           )}
           {cutoffs > 0 && <Note title={`${cutoffs} answer${cutoffs === 1 ? "" : "s"} hit the length limit.`}>They count as cut off, not wrong.</Note>}
@@ -176,6 +177,7 @@ export default function Run({ kind, root, workload, runId, onStarted, onDone }: 
                   <li key={d} className={d === "current" ? "mine" : ""}>
                     <Logo name={name} size={32} />
                     <p><b>{name}</b><small>{note}</small></p>
+                    {d !== "current" && status.failed[d] && <p className="told"><Words of={status.failed[d]} /></p>}
                     <Steps groups={groups} cells={status.cells[d]} live={d === answering} />
                     <p className="score"><b>{s?.passed ?? 0}</b> of {s?.answered ?? 0} right</p>
                     <p className="meta">{secs(s?.median_ms)}<br />{usd(s?.cost ?? 0, 3)}</p>
@@ -202,8 +204,21 @@ export default function Run({ kind, root, workload, runId, onStarted, onDone }: 
   );
 }
 
+/** Why calls gave no answer, in the provider's words when it gave any. */
+function Words({ of }: { of: RunStatus["failed"][string] }) {
+  return of.by ? <>{of.by} says: “{of.said}”</> : <>The reason: {of.said}</>;
+}
+
+/** The current model gave no answer to some or all of its calls, so the comparison is missing its other half. */
+function Silent({ s, d, onSwap }: { s: RunStatus; d: string; onSwap?: () => void }) {
+  const f = s.failed[d], st = s.stats[d];
+  if (!f || !st) return null;
+  return <Note tone="bad" title={f.count >= st.answered ? `${s.names[d] ?? d} isn't answering.` : `${s.names[d] ?? d} gave no answer to ${f.count} of ${st.answered} tests.`}>
+    <Words of={f} />{onSwap && <> <button className="link" onClick={onSwap}>Change model</button></>}</Note>;
+}
+
 /** Between the tryout and the final: who got through, who went out and why, and what the final will take. */
-function Finalists({ s, rest, side, wrong, workload, onApprove }: { s: RunStatus; rest: number; side: ReactNode; wrong: ReactNode; workload: string; onApprove: (models: string[], limit: number | null) => Promise<void> }) {
+function Finalists({ s, rest, side, wrong, workload, onSwap, onApprove }: { s: RunStatus; rest: number; side: ReactNode; wrong: ReactNode; workload: string; onSwap: () => void; onApprove: (models: string[], limit: number | null) => Promise<void> }) {
   const line = s.lineup!;
   const [on, setOn] = useState<Record<string, boolean>>(Object.fromEntries(line.through.map((d) => [d, true])));
   const [busy, setBusy] = useState(false);
@@ -216,9 +231,10 @@ function Finalists({ s, rest, side, wrong, workload, onApprove }: { s: RunStatus
   const over = line.limit_usd != null && most > line.limit_usd;
   const raised = Math.ceil(most * 100) / 100;
   const go = async () => { setBusy(true); await onApprove(picked, over ? raised : null); setBusy(false); };
-  const row = (d: string) => <Finalist key={d} s={s} d={d} current={current} on={!!on[d]} onToggle={d === current ? undefined : (v) => setOn({ ...on, [d]: v })} />;
 
   const none = line.through.length === 0;
+  const silent = !!s.failed[current] && s.failed[current].count >= s.stats[current].answered; // nothing to compare the others with
+  const row = (d: string) => <Finalist key={d} s={s} d={d} current={current} silent={silent} on={!!on[d]} onToggle={d === current ? undefined : (v) => setOn({ ...on, [d]: v })} />;
   return (
     <Desk phone="sheet" side={side}
       foot={
@@ -226,11 +242,13 @@ function Finalists({ s, rest, side, wrong, workload, onApprove }: { s: RunStatus
           more={!picked.length ? `Turn a model on to give it the other ${rest} tests.`
             : over ? <span className="red">This could bring the whole run to {usd(raised, 2)}, over your {usd(line.limit_usd, 2)} limit.</span>
               : `${sum("calls")} requests${sum("max_usd") > 0 ? `, about ${usd(sum("typical_usd"), 2)}, at most ${usd(sum("max_usd"), 2)}` : ""}. Nothing is sent until you start.`}>
-          <button className="btn go" disabled={busy} onClick={go}>{!picked.length ? "Stop and see the assessment" : over ? `Raise the limit to ${usd(raised, 2)} and start` : "Start the final"}<Icon name="arrow" size={17} /></button>
+          {silent && <button className="btn go" disabled={busy} onClick={onSwap}>Change model<Icon name="arrow" size={17} /></button>}
+          <button className={silent ? "btn" : "btn go"} disabled={busy} onClick={go}>{silent && picked.length && !over ? "Start the final anyway" : !picked.length ? "Stop and see the assessment" : over ? `Raise the limit to ${usd(raised, 2)} and start` : "Start the final"}{!silent && <Icon name="arrow" size={17} />}</button>
         </Foot>}>
-      <Band kicker={`The tryout for ${workload} is done`} title={none ? "Nobody got through" : "Who goes on?"} sub={`${s.finished} answers in`} tally art={<Tally parts={[[s.finished, "in"], [sum("calls"), "out"]]} />} />
+      <Band kicker={`The tryout for ${workload} is done`} title={silent ? "Nothing to compare with" : none ? "Nobody got through" : "Who goes on?"} sub={`${s.finished} answers in`} tally art={<Tally parts={[[s.finished, "in"], [sum("calls"), "out"]]} />} />
       {wrong}
-      <p className="lead">{none ? "Every open model fell short. Open one to see why. You can bring it back, or stop here." : "Check what made the cut and what didn't. Three tests can be bad luck, so you can bring any of them back."}</p>
+      <Silent s={s} d={current} />
+      <p className="lead">{silent ? `The open models answered, but there is nothing from ${s.names[current] ?? "your model"} to compare them with. Change your current model and run the tryout again. Your tests stay as they are.` : none ? "Every open model fell short. Open one to see why. You can bring it back, or stop here." : "Check what made the cut and what didn't. Three tests can be bad luck, so you can bring any of them back."}</p>
       <section className="cut"><h2>The one to beat</h2><ul>{row(current)}</ul></section>
       {line.through.length > 0 && <section className="cut"><h2>Made the cut</h2><ul>{line.through.map(row)}</ul></section>}
       {out.length > 0 && <section className="cut"><h2>Didn't make it</h2><ul>{out.map(row)}</ul></section>}
@@ -238,7 +256,7 @@ function Finalists({ s, rest, side, wrong, workload, onApprove }: { s: RunStatus
   );
 }
 
-function Finalist({ s, d, current, on, onToggle }: { s: RunStatus; d: string; current: string; on: boolean; onToggle?: (v: boolean) => void }) {
+function Finalist({ s, d, current, silent, on, onToggle }: { s: RunStatus; d: string; current: string; silent: boolean; on: boolean; onToggle?: (v: boolean) => void }) {
   const [open, setOpen] = useState(false);
   const line = s.lineup!, name = s.names[d] ?? d, st = s.stats[d], mine = d === current;
   const marks = s.tryout.map((t) => s.cells[d]?.[t] ?? "missing"), right = marks.filter((k) => k === "pass").length;
@@ -247,7 +265,7 @@ function Finalist({ s, d, current, on, onToggle }: { s: RunStatus; d: string; cu
       <div className="cut-row">
         {onToggle ? <Switch on={on} onChange={onToggle} label={`${name} goes on to the final`} /> : <span />}
         <Logo name={name} size={32} />
-        <p><b>{name}</b><small>{mine ? "Your model now. It always goes on." : s.out[d] ?? `Got ${right} of ${marks.length} right`}</small></p>
+        <p><b>{name}</b><small>{mine ? (silent ? "Your model now. It gave no answers." : "Your model now. It always goes on.") : s.out[d] ?? `Got ${right} of ${marks.length} right`}</small></p>
         <span className="marks" role="img" aria-label={`${right} of ${marks.length} right`}>{marks.map((k, i) => <Mark key={i} kind={k} size={22} />)}</span>
         <p className="meta">{secs(st?.median_ms)}<br />{usd(st?.cost ?? 0, 3)}</p>
         {mine ? <span /> : <button className="turn" aria-expanded={open} aria-label={`What ${name} answered`} onClick={() => setOpen(!open)}><Icon name="chev" size={15} /></button>}
