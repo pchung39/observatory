@@ -5,7 +5,7 @@ import { Engraving } from "../Engraving";
 import { Excerpt } from "../Excerpt";
 import { Icon } from "../ui";
 
-type Props = { scan: Scan; chosen: string | null; onChoose: (c: Call) => void; onSaved: (workload: string) => void };
+type Props = { scan: Scan; chosen: string | null; onChoose: (c: Call) => void; onSaved: (c: Call) => void };
 
 const RETURNS = { data: "Returns data", text: "Writes text", tools: "Uses tools" };
 const LINES = 9; // how much code shows before "Show more code"
@@ -50,7 +50,7 @@ export default function Project({ scan, chosen, onChoose, onSaved }: Props) {
         <Foot say={call ? `${call.id}${call.unsupported ? " can't be tested yet" : saved.has(call.id) ? " has saved tests" : " has no tests yet"}` : "Nothing to test"}
           more={`${scan.files_read} ${scan.files_read === 1 ? "file" : "files"} read. Nothing was run or sent.`}>
           {call && (saved.has(call.id) && !call.unsupported
-            ? <><button className="btn" onClick={() => onChoose(call)}>Write new tests</button><button className="btn go" onClick={() => onSaved(call.id)}>Use saved tests<Icon name="arrow" size={17} /></button></>
+            ? <><button className="btn" onClick={() => onChoose(call)}>Edit tests</button><button className="btn go" onClick={() => onSaved(call)}>Use saved tests<Icon name="arrow" size={17} /></button></>
             : <button className="btn go" disabled={!!call.unsupported} onClick={() => onChoose(call)}>Write tests<Icon name="arrow" size={17} /></button>)}
         </Foot>}>
       {call ? <Detail key={call.id} call={call} /> : <div className="empty">

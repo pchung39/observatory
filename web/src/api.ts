@@ -59,6 +59,9 @@ export type Draft = {
   /** "own" when the user started blank, so nothing is ever sent to draft more. */
   origin?: "own";
 };
+/** A call's saved tests, opened again. No draft: there are none, or `problem` says why they can't be shown. */
+export type SavedTests = { draft: Draft | null; problem: string | null; prompt_changed: boolean; calls_per_day: number | null;
+  current: { name: string; model: string; direct: { provider: string; model: string } | null } | null };
 export type Preview = { model: string; destination: string; settings: Record<string, unknown>; files: string[]; characters: number; messages: { role: string; content: string }[] };
 export type Frontier = { model: string; name: string; provider: string; input_per_mtok: number; output_per_mtok: number; context: number | null;
   /** Whether it can write tests: answers in JSON, with room for a whole draft. */

@@ -84,7 +84,7 @@ the run doesn't start.
     <td width="50%" valign="top">
       <img src="docs/assets/tests.jpg" alt="The Tests page: one test, with what the app sends beside the answer a model must give"><br>
       <b>2. Tests</b><br>
-      An AI model drafts 10 tests, or you write your own. Mistral 5 Nano is recommended, and you can choose another. Each has an input and a right answer. You read them one at a time, fix what is wrong, and approve them. You also confirm the model you use now, and see the exact request it will get.
+      An AI model drafts 10 tests, or you write your own. Mistral 5 Nano is recommended, and you can choose another. Each has an input and a right answer. You read them one at a time, fix what is wrong, and approve them. You also confirm the model you use now, and see the exact request it will get. The Tests tab opens your saved tests again whenever you want to change them.
     </td>
   </tr>
   <tr>

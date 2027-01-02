@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type Call, type Recent, type Scan } from "./api";
 import Assessment from "./pages/Assessment";
 import Entry from "./pages/Entry";
 import Models from "./pages/Models";
 import Project from "./pages/Project";
 import Run from "./pages/Run";
-import Tests from "./pages/Tests";
+import Tests, { type Left } from "./pages/Tests";
 import { Top } from "./ui";
 
 const STEPS = ["Project", "Tests", "Models", "Run", "Assessment"];
@@ -20,6 +20,7 @@ export default function App() {
   const [runId, setRunId] = useState<string | null>(link.get("run"));
   const [live, setLive] = useState<string | null>(null); // the run the Run page shows, so leaving the page doesn't lose it
   const [demo, setDemo] = useState(false);
+  const left = useRef<Record<string, Left>>({}); // tests being written, by project and call, so leaving the page doesn't lose them
   useEffect(() => { api<{ demo: boolean }>("/api/mode").then((m) => setDemo(m.demo)).catch(() => undefined); }, []);
 
   const go = (n: number) => { setStep(n); setReached((r) => Math.max(r, n)); window.scrollTo(0, 0); };
@@ -45,8 +46,10 @@ export default function App() {
       <div className="main fade" key={step}>
         {step === 0 && scan && <Project scan={scan} chosen={call?.id ?? null}
           onChoose={(c) => { setCall(c); work(c.id); go(1); }}
-          onSaved={(w) => { work(w); go(2); }} />}
-        {step === 1 && call && <Tests root={root} call={call} demo={demo} onSaved={(w) => { work(w); go(2); }} />}
+          onSaved={(c) => { setCall(c); work(c.id); go(2); }} />}
+        {step === 1 && call && <Tests key={`${root}:${call.id}`} root={root} call={call} demo={demo} left={left.current[`${root}:${call.id}`]}
+          onLeft={(x) => { if (x) left.current[`${root}:${call.id}`] = x; else delete left.current[`${root}:${call.id}`]; }}
+          onSaved={(project) => { setScan((s) => s && { ...s, project }); work(call.id); go(2); }} onKeep={() => { if (workload !== call.id) work(call.id); go(2); }} />}
         {step === 2 && workload && <Models kind={kind} root={root} workload={workload} onUsed={() => { setLive(null); go(3); }} onOpen={(id) => { setLive(id); go(3); }} />}
         {step === 3 && workload && <Run kind={kind} root={root} workload={workload} runId={live} onStarted={setLive} onDone={(id) => { setLive(null); setRunId(id); go(4); }} />}
         {step === 4 && runId && <Assessment kind={kind} root={root} runId={runId} onGo={setStep} />}

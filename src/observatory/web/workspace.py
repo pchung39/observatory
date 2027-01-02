@@ -27,7 +27,7 @@ from jsonschema import Draft202012Validator
 
 from observatory.catalog.merge import load_licenses, load_patches, resolve, staleness
 from observatory.catalog.sync import catalog_client, load_snapshot, sync, write_snapshot
-from observatory.contracts import Run, load_project
+from observatory.contracts import Case, RequestTemplate, Run, load_project
 from observatory.contracts.catalog import Catalog
 from observatory.contracts.tools import tool_inputs
 from observatory.contracts.workload import Priority
@@ -584,6 +584,87 @@ def _unfinished(draft: dict) -> str | None:
     return None
 
 
+def _sends(draft: dict) -> dict:
+    """The request every test becomes, as it is saved."""
+    real = draft.get("request") or {}
+    return ({"system": draft["system"]} if draft.get("system") else {}) | {"user": draft["user"]} \
+        | {k: real[k] for k in ("fill_system", "prefill", "settings", "tools", "max_tokens",
+                                "copied", "not_copied") if real.get(k) is not None}
+
+
+def _case(c: dict, draft: dict) -> dict:
+    """One test, as it is saved."""
+    tools = (draft.get("request") or {}).get("tools")
+    return {"id": c["id"], "group": c["id"], "split": "dev",
+            "origin": "written" if draft.get("origin") == "own" else "generated",
+            **({"drafted_by": c["drafted_by"]} if c.get("drafted_by") else {}),
+            **({"why": c["why"]} if c.get("why") else {}),
+            "critical": bool(c.get("critical")), "tags": c.get("tags", []),
+            "input": {k: str(v) for k, v in c["input"].items()},
+            "expect": _checks(c["expect"], bool(draft.get("json_output")),
+                              _expected(c.get("calls")) if tools else None),
+            "confirmed": True}
+
+
+def saved_tests(root: Path, call_id: str) -> dict:
+    """The saved tests of a call, as the page edits them, with the app's prompt as it is now.
+    `draft` is None when there are none, or when `problem` says why the page can't show them."""
+    obs = obs_dir(root)
+    nothing = {"draft": None, "problem": None, "prompt_changed": False, "current": None,
+               "calls_per_day": None}
+    if not (obs / "workloads.yaml").exists():
+        return nothing
+    p = load_project(obs)
+    w = next((w for w in p.workloads if w.id == call_id), None)
+    if w is None or call_id not in p.cases or not p.cases[call_id].cases:
+        return nothing
+    request = w.request.model_dump(mode="json")
+    cases = p.cases[call_id].cases
+    draft = {"summary": w.description, "system": w.request.system or "", "user": w.request.user,
+             "inputs": list(dict.fromkeys(k for c in cases for k in c.input)),
+             "json_output": w.required.json_output, "critical": w.critical_errors,
+             "request": request, "cases": [_as_drafted(c) for c in cases]}
+    if all(c.origin == "written" for c in cases):
+        draft["origin"] = "own"
+    for c, shown in zip(cases, draft["cases"], strict=True):
+        # Saving writes only what the page knows, so anything else in a test would be lost.
+        if Case.model_validate(_case(shown, draft)) != c.model_copy(update={"confirmed": True}):
+            return nothing | {"problem": f"{c.id} has something this page can't show. Edit it in "
+                                         f".observatory/cases/{call_id}.yaml"}
+    now = _with_request(draft, _call(root, call_id))
+    now["request"]["parsing"] = {**now["request"]["parsing"], "code_fence": w.parsing.code_fence}
+    notes = {"copied", "not_copied"}  # about the prompt, not part of it
+    changed = (RequestTemplate.model_validate(_sends(now)).model_dump(exclude=notes)
+               != w.request.model_dump(exclude=notes))
+    model = p.incumbent
+    lab = next((k for k, v in LABS.items() if v[2] == model.base_url), None)
+    return {"draft": now, "problem": None, "prompt_changed": changed,
+            "current": {"name": model.display_name, "model": model.model,
+                        "direct": {"provider": lab, "model": model.model} if lab else None},
+            "calls_per_day": w.traffic.calls_per_day if w.traffic else None}
+
+
+def _as_drafted(c: Case) -> dict:
+    """A saved test in the shape the page edits: one right answer, and what it asks of tools."""
+    expect: dict[str, Any] = {}
+    calls: dict[str, Any] = {"must": None, "never": [], "none": False}
+    for check in c.expect:
+        if check.type == "field_equals":
+            expect[check.field] = check.value
+        elif check.type == "contains":
+            expect["contains"] = check.value
+        elif check.type == "tool_call":
+            calls["must"] = {"name": check.name, "arguments": check.arguments}
+        elif check.type == "no_tool_call" and check.name:
+            calls["never"].append(check.name)
+        elif check.type == "no_tool_call":
+            calls["none"] = True
+    return {"id": c.id, "tags": c.tags, "why": c.why or "", "critical": c.critical,
+            "input": dict(c.input), "expect": expect,
+            **({"drafted_by": c.drafted_by} if c.drafted_by else {}),
+            **({"calls": calls} if calls["must"] or calls["never"] or calls["none"] else {})}
+
+
 def save_tests(root: Path, workload_id: str, draft: dict, current: dict,
                calls_per_day: int | None) -> dict:
     """Write the approved tests and the current model under .observatory/. The user approved
@@ -592,15 +673,12 @@ def save_tests(root: Path, workload_id: str, draft: dict, current: dict,
         raise WorkspaceError(problem)
     obs = obs_dir(root)
     (obs / "cases").mkdir(parents=True, exist_ok=True)
-    real = draft.get("request") or {}
-    tools = real.get("tools")
+    tools = (draft.get("request") or {}).get("tools")
     workload = {"id": workload_id, "description": draft.get("summary") or workload_id,
                 "task_type": "agentic" if tools else "extraction",
                 "sources": draft.get("sources", []),
-                "request": {"system": draft.get("system") or None, "user": draft["user"]}
-                | {k: real[k] for k in ("fill_system", "prefill", "settings", "tools", "max_tokens",
-                                        "copied", "not_copied") if real.get(k) is not None},
-                "parsing": real.get("parsing") or {},
+                "request": _sends(draft),
+                "parsing": (draft.get("request") or {}).get("parsing") or {},
                 "required": {"json_output": bool(draft.get("json_output")),
                              "tools": bool(tools)},
                 "critical_errors": draft.get("critical", [])}
@@ -616,16 +694,7 @@ def save_tests(root: Path, workload_id: str, draft: dict, current: dict,
         workload["required"]["min_context"] = context
     if calls_per_day:
         workload["traffic"] = {"calls_per_day": calls_per_day}
-    if workload["request"]["system"] is None:
-        del workload["request"]["system"]
-    cases = [{"id": c["id"], "group": c["id"], "split": "dev",
-              "origin": "written" if draft.get("origin") == "own" else "generated",
-              **({"drafted_by": c["drafted_by"]} if c.get("drafted_by") else {}),
-              "critical": bool(c.get("critical")), "tags": c.get("tags", []),
-              "input": {k: str(v) for k, v in c["input"].items()},
-              "expect": _checks(c["expect"], bool(draft.get("json_output")),
-                                _expected(c.get("calls")) if tools else None),
-              "confirmed": True} for c in draft["cases"]]
+    cases = [_case(c, draft) for c in draft["cases"]]
     deployments = _deployments(obs)
     route = (OPENROUTER_BASE, OPENROUTER_KEY_ENV, "openai_compat", current["model"])
     direct = current.get("direct")

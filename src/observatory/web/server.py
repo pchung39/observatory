@@ -126,6 +126,12 @@ def tests_blank(body: Entry) -> dict:
     return _guard(ws.blank_tests, _root(body.path), body.call)
 
 
+@app.get("/api/tests/saved")
+def tests_saved(path: str, call: str) -> dict:
+    """A call's saved tests, to read and edit again. Nothing is sent or drafted."""
+    return _guard(ws.saved_tests, _root(path), call)
+
+
 @app.get("/api/mode")
 def mode() -> dict[str, bool]:
     return {"demo": demo.on()}

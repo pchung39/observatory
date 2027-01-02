@@ -1,5 +1,5 @@
-import { Fragment, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { api, callText, type Call, type Draft, type DraftCase, type ExpectedCalls, type Frontier, type Keys, type Lab, type Preview, type Tool, type ToolInput } from "../api";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { api, callText, q, type Call, type Draft, type DraftCase, type ExpectedCalls, type Frontier, type Keys, type Lab, type Preview, type SavedTests, type Scan, type Tool, type ToolInput } from "../api";
 import { arrows, Band, Desk, Foot, Note, Switch } from "../Desk";
 import { Engraving } from "../Engraving";
 import { grouped } from "../groups";
@@ -14,21 +14,26 @@ const onPhone = (f: () => void) => { phone.addEventListener("change", f); return
 
 /** What the middle shows: the prompt, the current model, or one test by its place in the draft. */
 type At = "prompt" | "model" | number;
-type Props = { root: string; call: Call; demo: boolean; onSaved: (workload: string) => void };
+/** Tests that were left before they were saved, as they stood. */
+export type Left = { draft: Draft; reopened: boolean; current: string; perDay: number; route: Way | null; native: string | null };
+type Props = { root: string; call: Call; demo: boolean; left?: Left; onLeft: (x: Left | null) => void; onSaved: (project: Scan["project"]) => void; onKeep: () => void };
 
-export default function Tests({ root, call, demo, onSaved }: Props) {
+export default function Tests({ root, call, demo, left, onLeft, onSaved, onKeep }: Props) {
   const id = call.id;
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(left?.draft ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [frontier, setFrontier] = useState<Frontier[]>([]);
-  const [current, setCurrent] = useState("");
-  const [perDay, setPerDay] = useState(1000);
+  const [current, setCurrent] = useState(left?.current ?? "");
+  const [perDay, setPerDay] = useState(left?.perDay ?? 1000);
   const [keys, setKeys] = useState<Keys | null>(null);
-  const [route, setRoute] = useState<Way | null>(null); // null until the user says otherwise;
+  const [route, setRoute] = useState<Way | null>(left?.route ?? null); // null until the user says otherwise;
   const [labs, setLabs] = useState<Lab[]>([]);
-  const [nativeEdit, setNativeEdit] = useState<string | null>(null);
+  const [nativeEdit, setNativeEdit] = useState<string | null>(left?.native ?? null);
+  const [kept, setKept] = useState<SavedTests | null>(null); // the tests saved for this call, once looked up
+  const [reopened, setReopened] = useState(left?.reopened ?? false); // the page shows those, not a new set
+  const [touched, setTouched] = useState(!!left); // whether there is anything to save
   const [drafting, setDrafting] = useState(false);
   const [way, setWay] = useState<"ai" | "own">("ai");
   const [chosen, setChosen] = useState(saved.get); // who writes the tests, kept for next time
@@ -50,11 +55,36 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
     setNoList(false);
     api<Frontier[]>("/api/frontier-models").then((all) => {
       setFrontier(all);
-      const found = hints.map((h) => all.find((m) => means(h, m.model))).find(Boolean);
-      if (found) setCurrent((now) => now || found.model);
     }).catch(() => setNoList(true));
-  }, [hints]);
+  }, []);
   useEffect(list, [list]);
+
+  // Saved tests open as they were left. A new set starts from the model the code names.
+  const reopen = useCallback((s: SavedTests) => {
+    if (!s.draft) return;
+    begin({ ...s.draft, cases: s.draft.cases.map((c) => ({ ...c, ok: true })) });
+    setAt(s.prompt_changed ? "prompt" : 0);
+    setPerDay(s.calls_per_day ?? 1000); setRoute(!s.current || demo ? null : s.current.direct ? "direct" : "openrouter");
+    setNativeEdit(s.current?.direct?.model ?? null); setCurrent(""); setReopened(true); setTouched(s.prompt_changed);
+  }, [demo]);
+  const first = useRef(left);
+  useEffect(() => {
+    let on = true;
+    api<SavedTests>(`/api/tests/saved?${q({ path: root, call: id })}`).then((s) => { if (on) { setKept(s); if (!first.current) reopen(s); } })
+      .catch((e) => { if (on) { setKept({ draft: null, problem: null, prompt_changed: false, calls_per_day: null, current: null }); setError(e.message); } });
+    return () => { on = false; };
+  }, [root, id, reopen]);
+  const wasModel = kept?.draft ? kept.current : null;
+  useEffect(() => {
+    if (!kept || current) return;
+    const found = wasModel ? frontier.find((m) => m.model === wasModel.model) ?? frontier.find((m) => means(plain(wasModel.model), m.model)) ?? frontier.find((m) => m.name === wasModel.name)
+      : hints.map((h) => frontier.find((m) => means(h, m.model))).find(Boolean);
+    if (found) setCurrent(found.model);
+  }, [kept, wasModel, frontier, hints, current]);
+  useEffect(() => { if (draft && touched) onLeft({ draft, reopened, current, perDay, route, native: nativeEdit }); }, [draft, touched, current, perDay, route, nativeEdit]); // eslint-disable-line react-hooks/exhaustive-deps
+  const edit = (d: Draft) => { setDraft(d); setTouched(true); };
+  /** A change to what is sent or asked: it has to be saved. */
+  const also = <T,>(set: (v: T) => void) => (v: T) => { set(v); setTouched(true); };
 
   useEffect(() => {
     api<Keys>("/api/keys").then(setKeys).catch(() => undefined);
@@ -71,19 +101,19 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
 
   const run = async () => {
     setBusy(true); setError(null);
-    try { begin(await api<Draft>("/api/tests/draft", { path: root, call: id, drafter: writer })); }
+    try { begin(await api<Draft>("/api/tests/draft", { path: root, call: id, drafter: writer })); setTouched(true); }
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };
 
   const start = async () => {
     setBusy(true); setError(null);
-    try { const d = await api<Draft>("/api/tests/blank", { path: root, call: id }); setBlank(d); begin(d); }
+    try { const d = await api<Draft>("/api/tests/blank", { path: root, call: id }); setBlank(d); begin(d); setTouched(true); }
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };
 
-  const restart = () => { setDraft(null); setBlank(null); setLeaving(false); setError(null); setOpen(false); };
+  const restart = () => { setDraft(null); setBlank(null); setLeaving(false); setError(null); setOpen(false); setReopened(false); setTouched(false); onLeft(null); };
 
   const more = async (count: number) => {
     if (!draft) return;
@@ -92,7 +122,7 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
       const got = await api<Draft>("/api/tests/draft", { path: root, call: id, drafter: writer, count, avoid: draft.cases.map((c) => c.id) });
       const taken = new Set(draft.cases.map((c) => c.id));
       const fresh = got.cases.map((c) => { let n = c.id, i = 2; while (taken.has(n)) n = `${c.id}-${i++}`; taken.add(n); return { ...c, id: n }; });
-      setDraft({ ...draft, cases: [...draft.cases, ...fresh] });
+      edit({ ...draft, cases: [...draft.cases, ...fresh] });
     } catch (e) { setError((e as Error).message); }
     finally { setDrafting(false); }
   };
@@ -109,7 +139,6 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
   // A name like "openai/gpt-4.1" is how OpenRouter spells it, so that is where the app sends it.
   const usual: Way = !lab || said.some((x) => x.includes("/") && !!picked && means(plain(x), picked.model)) ? "openrouter" : "direct";
   const direct = lab !== null && (route ?? usual) === "direct";
-  useEffect(() => setNativeEdit(null), [current]);
 
   const save = async () => {
     const cur = picked;
@@ -117,10 +146,10 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
     setBusy(true); setError(null);
     try {
       const sources = [`${call.snippet.path}:${call.snippet.focus}`];
-      await api("/api/tests/save", { path: root, workload: id, draft: { ...draft, cases: ready, sources }, calls_per_day: perDay,
+      const project = await api<Scan["project"]>("/api/tests/save", { path: root, workload: id, draft: { ...draft, cases: ready, sources }, calls_per_day: perDay,
         current: { model: cur.model, name: cur.name, input_per_mtok: cur.input_per_mtok, output_per_mtok: cur.output_per_mtok,
           direct: direct && lab ? { provider: lab.id, model: native } : null } });
-      onSaved(id);
+      onLeft(null); onSaved(project);
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };
@@ -143,6 +172,9 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
   const other: Way = direct ? "openrouter" : "direct", otherName = direct ? "OpenRouter" : lab?.name;
   const swap = keys && !keys[env] && blocked?.[0].startsWith(env) && lab && keys[direct ? "OPENROUTER_API_KEY" : lab.key_env] ? otherName : undefined;
   const art = <Engraving kind={call.kind} id={id} wide />;
+  const again = !!kept?.draft; // there are saved tests, even when a new set is on the page
+
+  if (!draft && !kept) return <Desk phone="only" side={null} foot={<Foot say="Opening your tests">{null}</Foot>}><Band kicker={`Tests for ${id}`} title="Tests" art={art} /></Desk>;
 
   if (!draft) {
     const ai = way === "ai", shown = preview?.settings.model === writer; // what is sent is on the page before it can go
@@ -160,11 +192,14 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
         </>}
         foot={ai
           ? <Foot say={demo ? "Demo mode: nothing is sent" : "Nothing has been sent yet"} more={demo ? "The tests are made up." : "It leaves this machine only when you press the button."}>
+              {again && <button className="btn" onClick={() => reopen(kept!)} disabled={busy}>Back to saved tests</button>}
               <button className="btn go" onClick={run} disabled={busy || noKey || !shown}>{busy ? <><Spinner />Drafting, this can take a few minutes</> : <>Send and draft tests<Icon name="arrow" size={17} /></>}</button></Foot>
           : <Foot say="Nothing is sent" more="Everything stays on this machine at this step.">
+              {again && <button className="btn" onClick={() => reopen(kept!)} disabled={busy}>Back to saved tests</button>}
               <button className="btn go" onClick={start} disabled={busy}>{busy ? <><Spinner />Opening</> : <>Start with a blank test<Icon name="arrow" size={17} /></>}</button></Foot>}>
         <Band kicker={`Tests for ${id}`} title={ai ? "Draft with AI" : "Write your own"} art={art} />
         {error && <Note title="That didn't work." tone="bad">{error}</Note>}
+        {kept?.problem && <Note title="Your saved tests can't be opened here." tone="warn">{kept.problem}. Runs still use them. Saving new tests here replaces them.</Note>}
         {ai && noKey && <Note title="Drafting needs a key." tone="warn">Run <code>export OPENROUTER_API_KEY=…</code> in the terminal that starts Observatory, then restart it.</Note>}
         {ai ? (
           <Writer models={writers} failed={noList} onRetry={list} name={name} value={writer} current={picked} preview={preview} demo={demo} busy={busy}
@@ -194,7 +229,8 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
   const cases = draft.cases, critical = cases.filter((c) => c.critical).length, groups = grouped(cases), order = groups.flatMap((g) => g.tests.map((x) => x.i));
   const cur = typeof at === "number" ? cases[at] : undefined;
   const update = (i: number, c: DraftCase | null) => {
-    setDraft({ ...draft, cases: c ? cases.map((x, j) => (j === i ? c : x)) : cases.filter((_, j) => j !== i) });
+    // a change to a saved test is read once more before it counts
+    edit({ ...draft, cases: c ? cases.map((x, j) => (j === i ? (reopened && !own ? { ...c, ok: false } : c) : x)) : cases.filter((_, j) => j !== i) });
     if (!c) { const next = order[order.indexOf(i) + 1] ?? order[order.indexOf(i) - 1] ?? 0; setAt(next > i ? next - 1 : next); setOpen(false); }
   };
   const add = () => {
@@ -203,16 +239,17 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
     const c: DraftCase = { ok: true, id: `test-${n}`, tags: [], why: "", critical: false,
       input: Object.fromEntries(draft.inputs.map((k) => [k, ""])), expect: draft.json_output || draft.request.tools ? {} : { contains: "" },
       ...(draft.request.tools ? { calls: { must: null, never: [], none: false } } : {}) };
-    setDraft({ ...draft, cases: [...cases, c] }); show(cases.length);
+    edit({ ...draft, cases: [...cases, c] }); show(cases.length);
   };
   // A drafted test is a suggestion until the user has read it. One they wrote themselves needs no second look.
   const checked = (c: DraftCase) => c.ok && !unfinished(c, draft.request.tools);
   const own = draft.origin === "own", done = own ? cases.length : cases.filter(checked).length, here = typeof at === "number" ? order.indexOf(at) : -1;
   const next = [...order.slice(here + 1), ...order.slice(0, here + 1)].find((i) => i !== at && !checked(cases[i]));
   const reading = !!cur && (open || !small); // on a phone the list hides the test
-  const agree = () => { if (typeof at === "number") setDraft({ ...draft, cases: cases.map((c, i) => (i === at ? { ...c, ok: true } : c)) }); if (next !== undefined) show(next); };
+  const agree = () => { if (typeof at === "number") edit({ ...draft, cases: cases.map((c, i) => (i === at ? { ...c, ok: true } : c)) }); if (next !== undefined) show(next); };
   const row = (x: At) => ({ "aria-current": at === x || undefined, onClick: () => show(x) });
-  const guessed = !draft.request.copied && draft.origin !== "own";
+  const guessed = !draft.request.copied && !own && !reopened;
+  const moved = reopened && !!kept?.prompt_changed;
 
   return (
     <Desk open={open} at={at} back="All tests" onBack={() => setOpen(false)}
@@ -220,7 +257,7 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
         <h2>Every test sends</h2>
         <ul onKeyDown={arrows}>
           <li><button {...row("prompt")}><span className="art"><Icon name="rule" size={18} /></span><b>Your app's prompt</b>
-            <small className={`say ${draft.request.copied ? "" : "red"}`}>{draft.request.copied ? "Copied from your code" : guessed ? "A guess. Check it" : draft.user.trim() ? "Written by you" : "Paste it here"}</small></button></li>
+            <small className={`say ${!moved && (draft.request.copied || (reopened && draft.user.trim())) ? "" : "red"}`}>{moved ? "Changed in your code" : draft.request.copied ? "Copied from your code" : reopened && draft.user.trim() ? "Saved with your tests" : guessed ? "A guess. Check it" : draft.user.trim() ? "Written by you" : "Paste it here"}</small></button></li>
           <li><button {...row("model")}><span className="art">{picked ? <Logo name={picked.provider} size={36} /> : <Icon name="target" size={18} />}</span><b>{picked?.name ?? "Your current model"}</b>
             <small className={`say ${picked ? "" : "red"}`}>{picked ? "Your model now, the one to beat" : "Choose it"}</small></button></li>
         </ul>
@@ -245,23 +282,25 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
         </div>
       </>}
       foot={leaving
-        ? <Foot say="Discard these tests?" more="They aren't saved anywhere yet."><button className="btn" onClick={() => setLeaving(false)}>Keep them</button><button className="btn red" onClick={restart}>Discard them</button></Foot>
+        ? again ? <Foot say="Start a new set of tests?" more={!reopened ? "This set is dropped. The saved tests stay until you save new ones." : touched ? "Your changes here are dropped. The saved tests stay until you save new ones." : "Your saved tests stay until you save new ones."}><button className="btn" onClick={() => setLeaving(false)}>Keep these</button><button className="btn red" onClick={restart}>Start over</button></Foot>
+          : <Foot say="Discard these tests?" more="They aren't saved anywhere yet."><button className="btn" onClick={() => setLeaving(false)}>Keep them</button><button className="btn red" onClick={restart}>Discard them</button></Foot>
         : <Foot say={done < cases.length ? `${done} of ${cases.length} checked` : `${cases.length} test${cases.length === 1 ? "" : "s"}${blocked ? "" : " ready"}${critical ? `, ${critical} critical` : ""}`}
-            more={blocked ? <><button className="todo" onClick={() => show(blocked[1])}>{blocked[0]}</button>{swap && <span>You have a key for {swap}. Speed there can differ from your app.</span>}</> : done < cases.length ? "A wrong test gives a wrong verdict, so read each one." : "Every model gets all of them. Fixed rules check the answers, never a model."}>
+            more={blocked ? <><button className="todo" onClick={() => show(blocked[1])}>{blocked[0]}</button>{swap && <span>You have a key for {swap}. Speed there can differ from your app.</span>}</> : done < cases.length ? "A wrong test gives a wrong verdict, so read each one." : reopened ? (!touched ? "Saved. Every model gets all of them." : moved ? "Your prompt changed in your code. Save to test with the new one." : "Not saved yet. A run you already started keeps the tests it has.") : "Every model gets all of them. Fixed rules check the answers, never a model."}>
             <button className="link over" disabled={busy || drafting} onClick={() => (draft === blank ? restart() : setLeaving(true))}>Start over</button>
             {done < cases.length && <button className="btn" onClick={save} disabled={busy || !!blocked}>Approve all {cases.length}</button>}
-            {done === cases.length && swap ? <button className="btn go" onClick={() => setRoute(other)}>Use {swap} instead</button>
+            {reopened && !touched && !swap ? <button className="btn go" onClick={onKeep}>Go to models<Icon name="arrow" size={17} /></button>
+              : done === cases.length && swap ? <button className="btn go" onClick={() => also(setRoute)(other)}>Use {swap} instead</button>
               : done === cases.length && blocked && at !== blocked[1] ? <button className="btn go" onClick={() => show(blocked[1])}>Fix what's missing<Icon name="arrow" size={17} /></button>
-              : done === cases.length ? <button className="btn go" onClick={save} disabled={busy || !!blocked}>Approve {cases.length === 1 ? "1 test" : `${cases.length} tests`}<Icon name="arrow" size={17} /></button>
+              : done === cases.length ? <button className="btn go" onClick={save} disabled={busy || !!blocked}>{reopened ? "Save changes" : `Approve ${cases.length === 1 ? "1 test" : `${cases.length} tests`}`}<Icon name="arrow" size={17} /></button>
               : reading && !checked(cur) ? <button className="btn go" onClick={agree} disabled={!!unfinished(cur, draft.request.tools)}>{next === undefined ? "Looks right" : "Looks right, next test"}<Icon name={next === undefined ? "check" : "arrow"} size={17} /></button>
               : <button className="btn go" onClick={() => show(cur && !checked(cur) ? at : next!)}>{done ? "Next test" : "Check the tests"}<Icon name="arrow" size={17} /></button>}</Foot>}>
-      {at === "prompt" ? <PromptPane draft={draft} setDraft={setDraft} art={art} error={error} />
-        : at === "model" ? <CurrentModel call={call} draft={draft} models={frontier} failed={noList} onRetry={list} picked={picked} onPick={setCurrent} hints={hints} lab={lab} keys={keys}
-              way={direct ? "direct" : "openrouter"} usual={usual} onWay={setRoute} native={nativeEdit ?? guess} onNative={setNativeEdit} perDay={perDay} onPerDay={setPerDay}
+      {at === "prompt" ? <PromptPane draft={draft} setDraft={edit} guess={guessed} moved={moved} art={art} error={error} />
+        : at === "model" ? <CurrentModel call={call} draft={draft} models={frontier} failed={noList} onRetry={list} picked={picked} onPick={(m) => { also(setCurrent)(m); setNativeEdit(null); }} hints={hints} lab={lab} keys={keys}
+              way={direct ? "direct" : "openrouter"} usual={usual} onWay={also(setRoute)} native={nativeEdit ?? guess} onNative={also(setNativeEdit)} perDay={perDay} onPerDay={also(setPerDay)}
               onPrompt={() => show("prompt")} art={art} error={error} />
         : cur && typeof at === "number" ? <TestPane key={`${at}:${cases.length}`} c={cur} inputs={draft.inputs} tools={draft.request.tools} json={draft.json_output}
               pos={`Test ${order.indexOf(at) + 1} of ${cases.length}`} group={groups.length > 1 ? groups.find((g) => g.tests.some((x) => x.i === at))?.name : undefined} art={art} error={error}
-              drafted={!own} fresh={own || !done} onChange={(c) => update(at, c)} />
+              drafted={!own} fresh={own || (!done && !reopened)} onChange={(c) => update(at, c)} />
           : <div className="empty"><h1>No tests yet</h1><p>Give each test an input and the right answer. Every model gets all of them.</p><button className="btn" onClick={add}><Icon name="plus" size={15} />Write one</button></div>}
     </Desk>
   );
@@ -275,7 +314,7 @@ const toolSetting = (k: string, v: unknown) => {
   return name ? `must call ${name}` : v === "required" ? "must call a tool" : v === "none" ? "may not call tools" : "may call tools";
 };
 
-function PromptPane({ draft, setDraft, art, error }: { draft: Draft; setDraft: (d: Draft) => void; art: ReactNode; error: string | null }) {
+function PromptPane({ draft, setDraft, guess, moved, art, error }: { draft: Draft; setDraft: (d: Draft) => void; guess: boolean; moved: boolean; art: ReactNode; error: string | null }) {
   const r = draft.request, own = draft.origin === "own";
   const literal = (t: string) => t.replace(/\{\{/g, "{").replace(/\}\}/g, "}");
   const fill = (t: string) => t.split(/(\{\{|\}\}|\{\w+\})/g).map((p, i) => /^\{\w+\}$/.test(p) ? <mark key={i}>{p.slice(1, -1)}</mark> : literal(p));
@@ -283,9 +322,10 @@ function PromptPane({ draft, setDraft, art, error }: { draft: Draft; setDraft: (
     ...(r.max_tokens ? [`max ${r.max_tokens} tokens`] : [])];
   return (
     <>
-      <Band kicker="Every model gets exactly this" title={r.copied || own ? "Your app's prompt" : "Reconstructed prompt"} sub={r.copied ? r.files.join(", ") : undefined} art={art} />
+      <Band kicker="Every model gets exactly this" title={!guess ? "Your app's prompt" : "Reconstructed prompt"} sub={r.copied ? r.files.join(", ") : undefined} art={art} />
       {error && <Note title="That didn't work." tone="bad">{error}</Note>}
-      {!r.copied && !own && <Note title="This is a guess, not your app's prompt." tone="warn">Observatory couldn't read all of it from the code, so an AI model filled it in. Check it against your app, and correct it here.</Note>}
+      {moved && <Note title="Your prompt or its settings changed since you saved these tests." tone="warn">This is the new one. Check that your tests still fit it.</Note>}
+      {guess && <Note title="This is a guess, not your app's prompt." tone="warn">Observatory couldn't read all of it from the code, so an AI model filled it in. Check it against your app, and correct it here.</Note>}
       {!r.copied && own && <Note title="Paste your prompt here." tone="warn">Observatory couldn't read all of it from your code.</Note>}
       {r.not_copied.length > 0 && <Note title="Not copied:" tone="warn">{r.not_copied.join("; ")}.</Note>}
       {(["system", "user"] as const).map((role) => (!r.copied || draft[role]) && (

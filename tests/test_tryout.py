@@ -464,6 +464,20 @@ def test_the_final_runs_with_the_models_you_approve(tmp_path: Path) -> None:
     assert s["out"]["fine"] == "You left it out of the final"
 
 
+def test_a_waiting_run_finishes_on_the_tests_it_started_with(tmp_path: Path) -> None:
+    obs = _waiting(tmp_path)
+    path = obs / "cases" / "w.yaml"
+    data = yaml.safe_load(path.read_text())
+    data["cases"] = data["cases"][1:4]
+    data["cases"][0]["critical"] = True
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    ws.start_final(obs.parent, "r1", ["solid", "fine", "dear"])
+    s = _finished(obs)
+    run, took = _saved(obs)
+    assert run.status == "done" and s["error"] is None
+    assert took["solid"] == took["current"] == s["tests"] == TESTS
+
+
 def test_the_assessment_says_when_you_changed_who_went_on(tmp_path: Path) -> None:
     """A choice of yours must never read as something the rules decided."""
     obs = _waiting(tmp_path)
