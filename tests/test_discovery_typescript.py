@@ -56,7 +56,8 @@ def test_the_client_is_traced_across_files(receipts: Path) -> None:
 def test_an_env_override_keeps_the_model_unknown(receipts: Path) -> None:
     m = discover(receipts).workloads[0].call.model
     assert m.value == "claude-sonnet-4-5" and m.status == "unknown"
-    assert "RECEIPT_MODEL" in (m.note or "") and m.cite == ["src/extract.ts:12"]
+    assert m.note == "your code uses claude-sonnet-4-5 unless RECEIPT_MODEL is set"
+    assert m.cite == ["src/extract.ts:12"]
 
 
 def test_prompt_inputs_and_answer(receipts: Path) -> None:

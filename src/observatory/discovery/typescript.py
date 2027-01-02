@@ -508,8 +508,7 @@ def model_fact(n: Node | None, frame: TsFrame, here: str, modules: dict[str, TsM
         var, fallback = env
         if fallback is not None:
             return Fact(value=fallback, status="unknown", cite=[where],
-                        note=f"the environment variable {var} decides at runtime; "
-                             f"'{fallback}' is only the fallback")
+                        note=f"your code uses {fallback} unless {var} is set")
         return Fact(value="unknown", status="unknown", cite=[where],
                     note=f"set at runtime by the environment variable {var}")
     if n.type == "call_expression" and ai_provider(n, frame.mod, modules) is not None:
