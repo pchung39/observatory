@@ -134,10 +134,14 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
   /** What still stands in the way, and where to put it right. */
   const blocked: [string, At] | null = !draft ? null : !current ? ["Choose your current model", "model"]
     : direct && !native ? ["Enter the model name your app sends", "model"]
-    : keys && !keys[env] ? [`Set ${env}`, "model"]
+    : keys && !keys[env] ? [`${env} isn't set`, "model"]
     : !draft.user.trim() ? ["Write your app's message", "prompt"]
     : draft.cases.length === 0 ? ["Add a test", 0]
     : undone.length ? [undone.length === 1 ? `${undone[0][0].id} has ${undone[0][1]}` : `${undone.length} tests aren't finished`, undone[0][2]] : null;
+  // When only the key is in the way and the other route has one, that is offered right here. It is the user's to choose:
+  // it changes where the prompt goes.
+  const other: Way = direct ? "openrouter" : "direct", otherName = direct ? "OpenRouter" : lab?.name;
+  const swap = keys && !keys[env] && blocked?.[0].startsWith(env) && lab && keys[direct ? "OPENROUTER_API_KEY" : lab.key_env] ? otherName : undefined;
   const art = <Engraving kind={call.kind} id={id} wide />;
 
   if (!draft) {
@@ -243,10 +247,12 @@ export default function Tests({ root, call, demo, onSaved }: Props) {
       foot={leaving
         ? <Foot say="Discard these tests?" more="They aren't saved anywhere yet."><button className="btn" onClick={() => setLeaving(false)}>Keep them</button><button className="btn red" onClick={restart}>Discard them</button></Foot>
         : <Foot say={done < cases.length ? `${done} of ${cases.length} checked` : `${cases.length} test${cases.length === 1 ? "" : "s"}${blocked ? "" : " ready"}${critical ? `, ${critical} critical` : ""}`}
-            more={blocked ? <button className="todo" onClick={() => show(blocked[1])}>{blocked[0]}</button> : done < cases.length ? "A wrong test gives a wrong verdict, so read each one." : "Every model gets all of them. Fixed rules check the answers, never a model."}>
+            more={blocked ? <><button className="todo" onClick={() => show(blocked[1])}>{blocked[0]}</button>{swap && <span>You have a key for {swap}. Speed there can differ from your app.</span>}</> : done < cases.length ? "A wrong test gives a wrong verdict, so read each one." : "Every model gets all of them. Fixed rules check the answers, never a model."}>
             <button className="link over" disabled={busy || drafting} onClick={() => (draft === blank ? restart() : setLeaving(true))}>Start over</button>
             {done < cases.length && <button className="btn" onClick={save} disabled={busy || !!blocked}>Approve all {cases.length}</button>}
-            {done === cases.length ? <button className="btn go" onClick={save} disabled={busy || !!blocked}>Approve {cases.length === 1 ? "1 test" : `${cases.length} tests`}<Icon name="arrow" size={17} /></button>
+            {done === cases.length && swap ? <button className="btn go" onClick={() => setRoute(other)}>Use {swap} instead</button>
+              : done === cases.length && blocked && at !== blocked[1] ? <button className="btn go" onClick={() => show(blocked[1])}>Fix what's missing<Icon name="arrow" size={17} /></button>
+              : done === cases.length ? <button className="btn go" onClick={save} disabled={busy || !!blocked}>Approve {cases.length === 1 ? "1 test" : `${cases.length} tests`}<Icon name="arrow" size={17} /></button>
               : reading && !checked(cur) ? <button className="btn go" onClick={agree} disabled={!!unfinished(cur, draft.request.tools)}>{next === undefined ? "Looks right" : "Looks right, next test"}<Icon name={next === undefined ? "check" : "arrow"} size={17} /></button>
               : <button className="btn go" onClick={() => show(cur && !checked(cur) ? at : next!)}>{done ? "Next test" : "Check the tests"}<Icon name="arrow" size={17} /></button>}</Foot>}>
       {at === "prompt" ? <PromptPane draft={draft} setDraft={setDraft} art={art} error={error} />

@@ -110,7 +110,7 @@ summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-s
 /* the bottom: where things stand, and what comes next */
 .foot { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 0 20px; background: var(--pane); border-top: 1px solid var(--edge); }
 .foot small { display: block; color: var(--quiet); } .foot small .red { color: var(--bad); } .foot .do { flex: none; display: flex; gap: 10px; isolation: isolate; }
-.foot .todo { display: flex; align-items: center; color: var(--rust); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #b33a0e70; } .foot .todo:hover { text-decoration-color: currentColor; }
+.foot .todo { display: inline-flex; align-items: center; margin-right: 10px; color: var(--rust); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #b33a0e70; } .foot .todo:hover { text-decoration-color: currentColor; }
 .foot .limit { display: flex; align-items: center; gap: 8px; } .foot .limit .field { width: 84px; height: 34px; margin-left: -4px; } .live { display: flex; align-items: center; gap: 10px; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 12px; height: 42px; padding: 0 20px; border: 1px solid var(--edge); border-radius: 2px; background: var(--sheet); font-size: 15px; font-weight: 500; white-space: nowrap; }
 .btn:not(:disabled):hover { background: var(--bench); } .btn:disabled { color: #85877f; } .btn.sm { height: 34px; padding: 0 14px; gap: 9px; font-size: 14px; }
