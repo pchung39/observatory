@@ -12,10 +12,6 @@ Observatory finds the AI calls in your code, tests open models on them, and show
 
 </div>
 
-![The assessment page. DeepSeek V4.1 Flash is a match: 10 of 10 tests right, 71 times cheaper, with no new mistakes](docs/assets/assessment.jpg)
-
-<p align="center"><sub>Demo mode. The answers, prices and speeds in these pictures are made up.</sub></p>
-
 Open-weight models can cost far less than the model you use today. Public benchmarks won't tell you
 whether one can do *your* job, with your prompt, your output format and your length limit.
 Observatory answers that for one AI call at a time:
@@ -68,6 +64,8 @@ the run doesn't start.
 
 ## How it works
 
+These pictures are from demo mode, so the answers, prices and speeds in them are made up.
+
 <table>
   <tr>
     <td width="50%" valign="top">
@@ -98,6 +96,8 @@ the run doesn't start.
 **5. Assessment** gives the verdict: which open models are a match, what each would cost, how fast it
 answers, and every answer side by side. If a model comes in other sizes, you can test them all to find
 the one that fits. For a match, it also gives you the code to try it.
+
+![The assessment page. DeepSeek V4.1 Flash is a match: 10 of 10 tests right, 71 times cheaper, with no new mistakes](docs/assets/assessment.jpg)
 
 <details>
 <summary><b>How "what matters most" picks the models</b></summary>
