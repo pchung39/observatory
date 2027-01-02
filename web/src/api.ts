@@ -82,6 +82,8 @@ export type Candidates = {
   /** `speeds`: why the hosts' speeds are unknown, or null when they are known. */
   priority: Priority; speeds: string | null;
   current: { model: string; cost_per_call: number | null; monthly_cost: number | null };
+  /** What every price a month is worked out from, or null when the user hasn't said. */
+  calls_per_day: number | null;
   eligible: number; excluded: Record<string, number>; picks: Pick[]; shortfall: string[]; warnings: string[]; history?: string | null;
   /** Models the user added that can't take the tests now. */
   left_out: { model: string; name: string; why: string }[];

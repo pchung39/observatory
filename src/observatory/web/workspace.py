@@ -762,6 +762,7 @@ def candidates(root: Path, workload_id: str, refresh: bool = False,
                       {s.model_id: s.why for s in sel.skipped})
     return {"current": {"model": prof.incumbent_model, "cost_per_call":
                         prof.incumbent_cost_per_call, "monthly_cost": prof.monthly_cost},
+            "calls_per_day": w.traffic.calls_per_day if w.traffic else None,
             "eligible": len(elig.eligible), "excluded": elig.by_rule(), "picks": picks,
             "left_out": left_out,
             "priority": priority, "speeds": speeds,
@@ -872,6 +873,21 @@ def considered(excluded: list, fit: list[str], picked: list[str], names: dict[st
     return {"models": len(fit_set) + len(rule_by_model), "fit": len(fit_set),
             "picked": len(picked), "out": out, "runners_up": runners[:8],
             "tested": [{"name": names.get(m, m), "why": why} for m, why in tested.items()]}
+
+
+def set_traffic(root: Path, workload_id: str, calls_per_day: int) -> dict:
+    """Save how many calls a day the app makes: every price a month is worked out from it."""
+    if calls_per_day < 1:
+        raise WorkspaceError("calls a day must be 1 or more")
+    obs = obs_dir(root)
+    load_project(obs).workload(workload_id)  # refuse a call that isn't there
+    path = obs / "workloads.yaml"
+    data = yaml.safe_load(path.read_text())
+    for w in data["workloads"]:
+        if w["id"] == workload_id:
+            w["traffic"] = {**(w.get("traffic") or {}), "calls_per_day": calls_per_day}
+    path.write_text(yaml.safe_dump(data, sort_keys=False, width=100))
+    return {"calls_per_day": calls_per_day}
 
 
 def use_models(root: Path, chosen: list[dict], workload_id: str | None = None,

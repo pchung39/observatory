@@ -387,6 +387,38 @@ def test_the_priority_is_kept_with_the_call(repo: Path) -> None:
     assert ws.candidates(repo, "deployment-lookup")["priority"] == "first_word"
 
 
+def test_calls_a_day_can_change_without_touching_anything_else(repo: Path) -> None:
+    _catalog(repo, speeds=True)
+    path = repo / ".observatory" / "workloads.yaml"
+    before = yaml.safe_load(path.read_text())
+    client = TestClient(app)
+    body = {"path": str(repo), "workload": "deployment-lookup", "calls_per_day": 250}
+    assert client.post("/api/models/traffic", json=body).status_code == 200
+    one = ws.candidates(repo, "deployment-lookup")
+    assert one["calls_per_day"] == 250
+    client.post("/api/models/traffic", json=body | {"calls_per_day": 500})
+    two = ws.candidates(repo, "deployment-lookup")
+    assert [p["model"] for p in two["picks"]] == [p["model"] for p in one["picks"]]
+    for a, b in zip(one["picks"], two["picks"], strict=True):
+        assert b["monthly_cost"] == pytest.approx(2 * a["monthly_cost"])
+
+    after = yaml.safe_load(path.read_text())
+    for data in (before, after):
+        for w in data["workloads"]:
+            if w["id"] == "deployment-lookup":
+                w.pop("traffic", None)
+    assert after == before
+
+
+@pytest.mark.parametrize("calls", [0, -5])
+def test_calls_a_day_must_be_at_least_one(repo: Path, calls: int) -> None:
+    path = repo / ".observatory" / "workloads.yaml"
+    before = path.read_text()
+    r = TestClient(app).post("/api/models/traffic", json={
+        "path": str(repo), "workload": "deployment-lookup", "calls_per_day": calls})
+    assert r.status_code == 400 and path.read_text() == before
+
+
 def test_missing_speeds_are_explained(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _catalog(repo, speeds=False)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)

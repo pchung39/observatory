@@ -87,13 +87,15 @@ export default function Models({ kind, root, workload, onUsed, onOpen }: { kind:
   const asked = useRef(0); // only the latest answer counts, however fast someone clicks
   const [want, setWant] = useState<Priority | null>(null); // null: the one saved with the call
 
+  const [typed, setTyped] = useState<number | null>(null); // calls a day, from the first key until the new prices are in
+
   const added = useRef<string[]>([]);
 
   const load = (refresh = false, priority = want, keep = false) => {
     const n = ++asked.current;
     setBusy(true); setError(null); setWant(priority);
     api<Candidates>(`/api/models?${q({ path: root, workload, refresh, ...(priority ? { priority } : {}) })}${added.current.map((m) => `&also=${encodeURIComponent(m)}`).join("")}`)
-      .then((d) => { if (n === asked.current) { setData(d); setOn((was) => Object.fromEntries([...added.current.map((m) => [m, true]), ...d.picks.map((p) => [p.model, keep ? was[p.model] ?? true : true])])); } })
+      .then((d) => { if (n === asked.current) { setData(d); setTyped(null); setOn((was) => Object.fromEntries([...added.current.map((m) => [m, true]), ...d.picks.map((p) => [p.model, keep ? was[p.model] ?? true : true])])); } })
       .catch((e) => { if (n === asked.current) setError(e.message); }).finally(() => { if (n === asked.current) setBusy(false); });
   };
   useEffect(() => { added.current = kept(root, workload).get(); setAdding(false); load(false, null); }, [root, workload]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -107,7 +109,7 @@ export default function Models({ kind, root, workload, onUsed, onOpen }: { kind:
     api<OpenModel[]>(`/api/models/all?${q({ path: root, workload, priority: value })}`).then((m) => here && setAll(m))
       .catch((e) => { if (here) { setError(e.message); setAdding(false); } });
     return () => { here = false; };
-  }, [adding, root, workload, value]);
+  }, [adding, root, workload, value, data?.calls_per_day]);
   const ready = !!data;
   useSlash(useCallback(() => { if (ready) setAdding(true); }, [ready]));
   const keepAdded = (models: string[]) => { added.current = models; kept(root, workload).set(models); };
@@ -132,6 +134,11 @@ export default function Models({ kind, root, workload, onUsed, onOpen }: { kind:
 
   const chosen = taking.length;
   const now = data?.current.monthly_cost ?? null;
+  const times = typed && data?.calls_per_day ? typed / data.calls_per_day : 1; // so prices follow while typing
+  const perDay = async (n: number) => {
+    try { await api("/api/models/traffic", { path: root, workload, calls_per_day: n }); load(false, want, true); }
+    catch (e) { setTyped(null); setError((e as Error).message); }
+  };
   const tryout = !!data && data.tryout.length > 0 && chosen > FINALISTS;
   const c = data?.considered;
 
@@ -177,6 +184,7 @@ export default function Models({ kind, root, workload, onUsed, onOpen }: { kind:
       {busy && !data && <p className="lead looking"><Spinner />Looking up prices, speeds and hosts</p>}
       {data && (
         <div className={busy ? "busy" : ""} aria-busy={busy}>
+          <PriceLine key={`${root}:${workload}`} perDay={data.calls_per_day} onType={setTyped} onSave={perDay} />
           <div className="lead with"><p>{!chosen ? "Small and large ones, all cheaper than your model today."
             : tryout ? <>{word(chosen)} take a quick tryout on your {data.tryout.length} most telling tests. <b>Then you choose who goes on to the rest.</b></>
               : chosen === 1 ? "It takes every test, next to your model." : `All ${word(chosen).toLowerCase()} take every test, next to your model.`}</p>
@@ -190,7 +198,7 @@ export default function Models({ kind, root, workload, onUsed, onOpen }: { kind:
             return here.length > 0 && (
               <section key={way} className="way">
                 <h2>{title}</h2><p>{text}</p>
-                <ul>{here.map((r) => <ModelRow key={r.p.model} row={r} fast={data.priority !== "cost"} now={now} on={on} onTurn={(models, v) => turn(r, models, v)}
+                <ul>{here.map((r) => <ModelRow key={r.p.model} row={r} fast={data.priority !== "cost"} now={now} times={times} on={on} onTurn={(models, v) => turn(r, models, v)}
                   onRemove={way === "added" ? () => change(added.current.filter((m) => !r.sizes.some((x) => x.model === m))) : undefined} />)}</ul>
               </section>
             );
@@ -223,11 +231,32 @@ function AddModel({ all, has, onAdd, onClose }: { all: OpenModel[]; has: string[
     add={{ has: new Set(has), onSizes: onAdd, not: new Map(all.flatMap((m) => m.why ? [[m.model, m.why] as [string, string]] : [])), sizes: new Map(all.map((m) => [m.model, m.sizes])) }} />;
 }
 
-const price = (p: Pick) => p.monthly_cost != null ? usd(p.monthly_cost) : `$${p.output_per_mtok.toFixed(2)}`;
+/** What every price on the page means, said once and kept in view, so the prices themselves can stay short. */
+function PriceLine({ perDay, onType, onSave }: { perDay: number | null; onType: (n: number | null) => void; onSave: (n: number) => void }) {
+  const [text, setText] = useState<string | null>(null); // null until it is being changed
+  const n = Number(text), fine = Number.isInteger(n) && n >= 1;
+  const change = useRef<HTMLButtonElement>(null), was = useRef(false);
+  useEffect(() => { if (was.current && text === null) change.current?.focus(); was.current = text !== null; }, [text]);
+  const stop = () => { setText(null); onType(null); };
+  const save = () => { if (!fine) return; if (n === perDay) return stop(); setText(null); onSave(n); };
+  if (text === null) return (
+    <p className="per">{perDay ? <><b>Prices are per month</b> at {perDay.toLocaleString("en-US")} {perDay === 1 ? "call" : "calls"} a day</> : <b>Prices are per million tokens the model writes</b>}
+      <button ref={change} onClick={() => setText(String(perDay ?? ""))}>{perDay ? "Change" : "Show a month instead"}</button></p>
+  );
+  return (
+    <form className="per" onSubmit={(e) => { e.preventDefault(); save(); }} onKeyDown={(e) => e.key === "Escape" && stop()}>
+      <b>Prices are per month</b> at <input className="field" type="number" min={1} step={1} autoFocus onFocus={(e) => e.target.select()} aria-label="Calls a day" value={text}
+        onChange={(e) => { const x = Number(e.target.value); setText(e.target.value); onType(Number.isInteger(x) && x >= 1 ? x : null); }} /> calls a day
+      <button disabled={!fine}>Save</button><button type="button" onClick={stop}>Cancel</button>
+    </form>
+  );
+}
+
+const price = (p: Pick, times: number) => p.monthly_cost != null ? usd(p.monthly_cost * times) : `$${p.output_per_mtok.toFixed(2)}`;
 
 /** One model: whether it takes part, in which sizes, who runs it, why it's here and what it costs. The rest is one click away.
     It describes the size we picked, or the smallest one that's on when that one is off. */
-function ModelRow({ row, fast, now, on: state, onTurn, onRemove }: { row: Row; fast: boolean; now: number | null; on: Record<string, boolean>; onTurn: (models: string[], v: boolean) => void; onRemove?: () => void }) {
+function ModelRow({ row, fast, now, times, on: state, onTurn, onRemove }: { row: Row; fast: boolean; now: number | null; times: number; on: Record<string, boolean>; onTurn: (models: string[], v: boolean) => void; onRemove?: () => void }) {
   const taking = row.sizes.filter((x) => state[x.model]), on = taking.length > 0;
   const p = state[row.p.model] ? row.p : taking[0] ?? row.p, rest = row.sizes.filter((x) => !state[x.model]);
   const total = (x: Pick) => x.size.split(",")[0], brief = (x: Pick) => row.sizes.filter((y) => total(y) === total(x)).length > 1 ? x.size : total(x);
@@ -248,15 +277,15 @@ function ModelRow({ row, fast, now, on: state, onTurn, onRemove }: { row: Row; f
         <Logo name={maker(p.model)} size={32} />
         <p><b>{p.name}</b><small>{maker(p.model)}, on {p.host}</small></p>
         <p className="why"><b>{p.why}</b><small>{also}</small></p>
-        <p className="cost"><b>{price(p)}</b>
-          <small>{p.monthly_cost == null ? "per M tokens out" : change != null ? <>a month, <em className={change <= 0 ? "good" : "bad"}>{share(change)} {change <= 0 ? "less" : "more"}</em></> : "a month"}</small></p>
+        <p className="cost"><b>{price(p, times)}</b>
+          {change != null && <small><em className={change <= 0 ? "good" : "bad"}>{share(change)} {change <= 0 ? "less" : "more"}</em></small>}</p>
         <button className="turn" onClick={() => setMore((m) => !m)} aria-expanded={more} aria-label={`Details of ${p.name}`}><Icon name="chev" size={15} /></button>
       </div>
       {row.sizes.length > 1 && (
         <div className="sizes" role="group" aria-label={`Sizes of ${row.p.name} to test`}>
           {row.sizes.map((x) => (
             <button key={x.model} aria-pressed={!!state[x.model]} onClick={() => onTurn([x.model], !state[x.model])}>
-              <Icon name={state[x.model] ? "check" : "plus"} size={13} /><b>{brief(x)}</b><span>{price(x)}</span>
+              <Icon name={state[x.model] ? "check" : "plus"} size={13} /><b>{brief(x)}</b><span>{price(x, times)}</span>
               {x.model === row.p.model && x.way !== "added" && <em>our pick</em>}{x.why.startsWith("Last time") && <em>fell short last time</em>}</button>
           ))}
           {row.sizes.length > 2 && rest.length > 1 && <button className="link" onClick={() => onTurn(rest.map((x) => x.model), true)}>Test every size</button>}
