@@ -1,13 +1,7 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
-  <img src="docs/assets/logo-light.svg" alt="" width="96">
-</picture>
+<img src="docs/assets/observatory-banner.png" width="100%" alt="Observatory. Can an open-weight model do your frontier model's job?">
 
-# Observatory
-
-**Can an open-weight model do your frontier model's job?**<br>
 Observatory finds the AI calls in your code, tests open models on them, and shows you the evidence.
 
 [![ci](https://github.com/pchung39/observatory/actions/workflows/ci.yml/badge.svg)](https://github.com/pchung39/observatory/actions/workflows/ci.yml)
