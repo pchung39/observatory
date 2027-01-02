@@ -54,6 +54,26 @@ def test_critical_failures_are_flagged() -> None:
     assert sorted(p.critical_failures) == ["a", "b"]
 
 
+def test_a_critical_test_your_own_model_gets_wrong_too_is_shared_not_held_against_it() -> None:
+    inc = [g("a", "i", "fail"), g("b", "i", "pass")]
+    cand = [g("a", "c", "fail"), g("b", "c", "fail")]
+    p = compare(inc, cand, critical_cases={"a", "b"})
+    assert (p.critical_failures, p.shared_critical) == (["b"], ["a"])
+
+
+def test_an_outage_of_your_model_does_not_excuse_a_critical_miss() -> None:
+    p = compare([g("a", "i", "error")], [g("a", "c", "fail")], critical_cases={"a"})
+    assert (p.critical_failures, p.shared_critical) == (["a"], [])
+
+
+def test_a_mistake_that_must_never_happen_is_shared_only_if_yours_makes_the_same_one() -> None:
+    cand = [g("a", "c", "fail", "wrong_id")]
+    for yours, out in (("wrong_id", []), ("bad_format", ["a"])):
+        p = compare([g("a", "i", "fail", yours)], cand, critical_cases={"a"},
+                    critical_errors={"wrong_id"})
+        assert p.critical_failures == out
+
+
 def test_cases_must_match() -> None:
     with pytest.raises(ValueError, match="same cases"):
         compare([g("a", "i", "pass")], [g("b", "c", "pass")])

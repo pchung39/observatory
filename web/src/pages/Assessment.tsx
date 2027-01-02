@@ -53,7 +53,7 @@ export default function Assessment({ kind, root, runId, onGo }: { kind: Kind; ro
 
   /** Every section, with what it found, so the list on the left is a summary too. */
   const parts: [id: string, icon: string, name: string, found: string][] = [
-    ["verdict", "target", "Verdict", best ? `${best.name}` : a.health ? "Fix the tests first" : "No match yet"],
+    ["verdict", "target", "Verdict", best ? (best.verdict === "not_yet" ? `Keep ${cur.name}` : best.name) : a.health ? "Fix the tests first" : "No match yet"],
     ...(many ? [["compare", "scale", "Side by side", `${matches} of ${main.length - 1} open model${main.length === 2 ? "" : "s"} match${matches === 1 ? "es" : ""}`] as [string, string, string, string]] : []),
     ...(fit.sizes?.families.length || fit.left !== null ? [["size", "sizes", "The right size", fit.left !== null ? "Testing the other sizes" : fit.sizes?.offer ? `${fit.sizes.offer.sizes} more to test` : right.length ? right.join(", ") : "None does the job yet"] as [string, string, string, string]] : []),
     ...(a.out.length ? [["outs", "rule", "Out in the tryout", `${a.out.length} went no further`] as [string, string, string, string]] : []),
@@ -83,6 +83,10 @@ export default function Assessment({ kind, root, runId, onGo }: { kind: Kind; ro
       <section id="verdict">
         <Band tall kicker={`Assessment of ${a.workload}`} title={a.headline} art={<Engraving kind={kind} id={a.workload} wide />}><p className="sub">{a.subline}</p></Band>
         {best && <Swap a={a} best={best} cur={cur} jump={jump} />}
+        {best && best.verdict !== "not_yet" && !!best.shared?.length && (
+          <Note title={`Both models get ${best.shared.length === 1 ? "this critical test" : "these critical tests"} wrong:`} tone="warn">
+            {best.shared.map((t, i) => <Fragment key={t}>{i > 0 && ","}<button className="link" onClick={() => jump(t)}>{t}</button></Fragment>)}. Switching won't fix {best.shared.length === 1 ? "it" : "them"}, but it's worth reading what each one answered.</Note>
+        )}
         {a.fidelity && <Note title="Not exactly your app's call." tone="warn">{a.fidelity}</Note>}
         {a.old_tests && <Note title="An older run." tone="warn">{a.old_tests} Run it again for a result that won't change.</Note>}
         {a.first_step && <Note title="First step only.">These tests check each model's first reply, before any tool has run. What your app does after that wasn't tested.</Note>}
@@ -212,7 +216,9 @@ function Copy({ text }: { text: string }) {
   return <button className="btn sm" onClick={copy}><Icon name={done ? "check" : "copy"} size={13} />{done ? "Copied" : "Copy code"}</button>;
 }
 
-/** What changes if every call moved: the four figures to decide on, each beside today's. */
+/** What changes if every call moved: the four figures to decide on, each beside today's. When the
+ *  verdict is to stay, they are for a model you were told not to use, so they say whose they are
+ *  and start with what rules it out. */
 function Swap({ a, best, cur, jump }: { a: A; best: ModelResult; cur: ModelResult; jump: Jump }) {
   const crit = new Set(a.tests.filter((t) => t.critical).map((t) => t.id));
   const broken = [...(best.broken ?? [])].sort((x, y) => Number(crit.has(y)) - Number(crit.has(x)));
@@ -220,6 +226,7 @@ function Swap({ a, best, cur, jump }: { a: A; best: ModelResult; cur: ModelResul
   const monthly = best.monthly_cost != null && cur.monthly_cost != null;
   const cost = (m: ModelResult) => (monthly ? m.monthly_cost : m.cost_per_call);
   const money = (m: ModelResult) => usd(cost(m), !monthly ? 4 : (cost(m) ?? 0) >= 1000 ? 0 : 2);
+  const keep = best.verdict === "not_yet";
   const more = best.passed - cur.passed, slowest = Math.max(cur.median_ms ?? 0, best.median_ms ?? 0);
   const figs: { k: string; was: ReactNode; now: string; d: { text: string; tone: string } | null; bars?: boolean }[] = [
     { k: "Tests right", was: cur.passed, now: `${best.passed}/${best.total}`, d: { text: more === 0 ? "the same" : `${Math.abs(more)} ${more > 0 ? "more" : "fewer"}`, tone: more > 0 ? "good" : more < 0 ? "bad" : "same" } },
@@ -227,17 +234,22 @@ function Swap({ a, best, cur, jump }: { a: A; best: ModelResult; cur: ModelResul
     ...(a.priority === "first_word" ? [{ k: "First word", was: secs(cur.first_word_ms), now: secs(best.first_word_ms), d: times(best.first_word_ms, cur.first_word_ms, "faster", "the wait") }] : []),
     { k: "Answer time", was: secs(cur.median_ms), now: secs(best.median_ms), d: times(best.median_ms, cur.median_ms, "faster", "the wait"), bars: true },
   ];
+  const mistakes = (
+    <div><dt>New mistakes</dt><dd>{broken.length}{broken.length === 0 && !keep && <em className="good">nothing breaks</em>}<small>right today, wrong after</small>
+      {broken.length > 0 && <button className="link red" onClick={() => jump(broken[0])}>{critBroken ? `${critBroken} critical` : broken.length === 1 ? "See it" : "See them"}<Icon name="arrow" size={13} /></button>}</dd></div>
+  );
   return (
     <>
+      {keep && <header className="closest"><Logo name={best.name} size={36} /><div><small>The closest open model</small><h2>{best.name}</h2></div><span className="cd-status bad">{VERDICT.not_yet[0]}</span></header>}
       <dl className="figs swap">
+        {keep && mistakes}
         {figs.map((x) => (
           <div key={x.k}><dt>{x.k}</dt><dd>{x.now}{x.d && <em className={x.d.tone}>{x.d.text}</em>}<small>{cur.name}: {x.was}</small>
             {x.bars && <span className="bars"><TimeBar m={best} max={slowest} /><TimeBar m={cur} max={slowest} /></span>}</dd></div>
         ))}
-        <div><dt>New mistakes</dt><dd>{broken.length}{broken.length === 0 && <em className="good">nothing breaks</em>}<small>right today, wrong after</small>
-          {broken.length > 0 && <button className="link red" onClick={() => jump(broken[0])}>{critBroken ? `${critBroken} critical` : broken.length === 1 ? "See it" : "See them"}<Icon name="arrow" size={13} /></button>}</dd></div>
+        {!keep && mistakes}
       </dl>
-      <p className="fine">Figures are for {best.name}, if every {a.first_step ? "first step" : "call"} moved to it{monthly && a.calls_per_month ? `: ${a.calls_per_month.toLocaleString()} a month` : ""}. Answer time is the median.</p>
+      <p className="fine">If every {a.first_step ? "first step" : "call"} moved to {best.name}{monthly && a.calls_per_month ? `: ${a.calls_per_month.toLocaleString()} a month` : ""}. Answer time is the median.</p>
     </>
   );
 }
@@ -303,11 +315,11 @@ function Compare({ a, cur, critCount }: { a: A; cur: ModelResult; critCount: num
       {a.models.map((m) => {
         const diff = m.passed - cur.passed;
         const kept = cur.passed - (m.broken?.length ?? 0);
-        const critOk = m.current ? a.tests.filter((t, i) => t.critical && kind(m, i) === "pass").length : critCount - (m.critical?.length ?? 0);
-        const checks: [string, number, number][] = [
-          ["Your right answers kept", kept, cur.passed],
-          ...(critCount ? [["Critical tests right", critOk, critCount] as [string, number, number]] : []),
-          ["Finished answers", m.total - m.errors - m.cutoff, m.total],
+        const critOk = a.tests.filter((t, i) => t.critical && kind(m, i) === "pass").length;
+        const checks: [label: string, n: number, of: number, behind?: boolean][] = [
+          ["Your right answers kept", kept, cur.passed, kept < cur.passed],
+          ...(critCount ? [["Critical tests right", critOk, critCount, !!m.critical?.length] as [string, number, number, boolean]] : []),
+          ["Finished answers", m.total - m.errors - m.cutoff, m.total, m.errors + m.cutoff > 0],
         ];
         const metrics = [
           { v: usd(m.monthly_cost ?? m.cost_per_call, m.monthly_cost == null ? 4 : 2), k: m.monthly_cost == null ? "a call" : "a month", d: times(m.monthly_cost ?? m.cost_per_call, cur.monthly_cost ?? cur.cost_per_call, "cheaper", "the cost") },
@@ -325,8 +337,8 @@ function Compare({ a, cur, critCount }: { a: A; cur: ModelResult; critCount: num
               ))}
             </ul>
             <dl className="cd-checks">
-              {checks.map(([label, n, of]) => (
-                <div key={label}><dt>{m.current && label.startsWith("Your") ? "Right answers to match" : label}</dt><dd className={!m.current && !a.health && n < of ? "no" : ""}>{n}<span>/{of}</span></dd></div>
+              {checks.map(([label, n, of, behind]) => (
+                <div key={label}><dt>{m.current && label.startsWith("Your") ? "Right answers to match" : label}</dt><dd className={!m.current && !a.health && behind ? "no" : ""}>{n}<span>/{of}</span></dd></div>
               ))}
             </dl>
           </article>

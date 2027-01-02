@@ -220,7 +220,7 @@ export default function Tests({ root, call, demo, aim, left, onLeft, onSaved, on
           <section className="facts"><h2>What you fill in</h2><dl>
             <div><dt>Input</dt><dd>A real example of what your app sends</dd></div>
             <div><dt>Right answer</dt><dd>{call.request.tools ? "The tool it must call, one it must not, or an answer without a tool" : "Text the answer must contain, or the JSON fields it must have"}</dd></div>
-            <div><dt>Critical</dt><dd>On for mistakes you can't afford <span>one miss rules a model out</span></dd></div>
+            <div><dt>Critical</dt><dd>On for mistakes you can't afford <span>a miss rules a model out, unless yours misses it too</span></dd></div>
           </dl></section>
         )}
       </Desk>
@@ -435,7 +435,7 @@ function TestPane({ c, inputs, tools, json, pos, group, art, error, drafted, fre
       <section className="stakes"><h2 id="stakes">If a model gets it wrong</h2>
         <div role="radiogroup" aria-labelledby="stakes">
           {stake(false, "rule", "It loses a point", "Counts like any other test")}
-          {stake(true, "target", "It's ruled out", "Critical: for mistakes you can't afford")}
+          {stake(true, "target", "It's ruled out", "Critical, unless your model gets it wrong too")}
         </div>
       </section>
       <footer className="tidy"><span>Tags</span><TagInput tags={c.tags} onChange={(tags) => onChange({ ...c, tags })} />

@@ -126,7 +126,7 @@ export type ModelResult = {
   /** `size_only`: added by the size check, so not one of the models you picked. */
   id: string; name: string; current: boolean; size_only?: boolean; passed: number; total: number; errors: number; cutoff: number;
   cost_per_call: number | null; monthly_cost: number | null; median_ms: number | null; first_word_ms: number | null;
-  broken?: string[]; fixed?: string[]; critical?: string[]; saving?: number | null;
+  broken?: string[]; fixed?: string[]; critical?: string[]; /** critical tests that your model gets wrong too */ shared?: string[]; saving?: number | null;
   verdict?: "replace" | "close" | "not_yet" | "unclear"; why?: string; reasons?: string[]; cap?: number | null;
   time?: TimeSplit | null; thinking?: "on" | "off" | null; writing_speed?: number | null; cost_per_right?: number | null;
 };

@@ -413,7 +413,7 @@ def _takeaway(view: RunView, row: ScreenRow, pair: Paired | None, split: str, de
     if fmt >= wrong:
         return (f"Knows the answers but breaks the output format "
                 f"({_plural(wrong, 'wrong answer')}). Fix the format before judging quality.")
-    crit = len(pair.critical_failures) if pair else 0
+    crit = len(pair.critical_failures + pair.shared_critical) if pair else 0
     return (f"Gives wrong answers on {_plural(wrong, 'case')}"
             + (f", {crit} of them critical" if crit else "")
             + ". Find out why before going further.")
@@ -558,6 +558,8 @@ def build_report(project: Project, run_id: str) -> str:
             + f" · net {net} · {p.comparable} comparable · {p.incomplete} incomplete")
         if p.critical_failures:
             add(f"    critical: {', '.join(p.critical_failures)}")
+        if p.shared_critical:
+            add(f"    critical, and both miss: {', '.join(p.shared_critical)}")
     add("")
 
     add("What went wrong")

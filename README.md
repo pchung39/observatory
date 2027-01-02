@@ -1,13 +1,7 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
-  <img src="docs/assets/logo-light.svg" alt="" width="96">
-</picture>
+<img src="docs/assets/observatory-banner.png" width="100%" alt="Observatory. Can an open-weight model do your frontier model's job?">
 
-# Observatory
-
-**Can an open-weight model do your frontier model's job?**<br>
 Observatory finds the AI calls in your code, tests open models on them, and shows you the evidence.
 
 [![ci](https://github.com/pchung39/observatory/actions/workflows/ci.yml/badge.svg)](https://github.com/pchung39/observatory/actions/workflows/ci.yml)
@@ -172,13 +166,16 @@ be tested. The others are listed with the reason. Very small ones, under about 8
 An open model is a **match** when all three are true:
 
 1. It gets at least as many tests right as your current model.
-2. It misses no test you marked as critical.
+2. It misses no critical test that your current model gets right.
 3. It answers every call.
 
 Anything else is **not ready**. A match can still get something wrong that your model gets right.
 Those are listed as new mistakes, so you can read them before you switch.
 
 ![The test breakdown: every model's result on every test, with the answers to one of them](docs/assets/breakdown.jpg)
+
+If both models miss a critical test, the assessment names it. Switching loses nothing there, but it
+won't fix the mistake either.
 
 If your current model fails most of the tests, there is no verdict: the tests need fixing first.
 
