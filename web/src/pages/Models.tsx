@@ -275,7 +275,7 @@ function ModelRow({ row, fast, now, times, on: state, onTurn, onRemove }: { row:
       <div className="model">
         <Switch on={on} onChange={(v) => onTurn(v ? [row.p.model] : row.sizes.map((x) => x.model), v)} label={`Include ${p.name}`} />
         <Logo name={maker(p.model)} size={32} />
-        <p><b>{p.name}</b><small>{maker(p.model)}, on {p.host}</small></p>
+        <p><b>{p.name}</b><small>{maker(p.model)}</small></p>
         <p className="why"><b>{p.why}</b><small>{also}</small></p>
         <p className="cost"><b>{price(p, times)}</b>
           {change != null && <small><em className={change <= 0 ? "good" : "bad"}>{share(change)} {change <= 0 ? "less" : "more"}</em></small>}</p>
