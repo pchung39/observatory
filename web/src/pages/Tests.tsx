@@ -16,9 +16,9 @@ const onPhone = (f: () => void) => { phone.addEventListener("change", f); return
 type At = "prompt" | "model" | number;
 /** Tests that were left before they were saved, as they stood. */
 export type Left = { draft: Draft; reopened: boolean; current: string; perDay: number; route: Way | null; native: string | null };
-type Props = { root: string; call: Call; demo: boolean; left?: Left; onLeft: (x: Left | null) => void; onSaved: (project: Scan["project"]) => void; onKeep: () => void };
+type Props = { root: string; call: Call; demo: boolean; /** Open on the current model. */ aim: boolean; left?: Left; onLeft: (x: Left | null) => void; onSaved: (project: Scan["project"]) => void; onKeep: () => void };
 
-export default function Tests({ root, call, demo, left, onLeft, onSaved, onKeep }: Props) {
+export default function Tests({ root, call, demo, aim, left, onLeft, onSaved, onKeep }: Props) {
   const id = call.id;
   const [preview, setPreview] = useState<Preview | null>(null);
   const [draft, setDraft] = useState<Draft | null>(left?.draft ?? null);
@@ -42,8 +42,8 @@ export default function Tests({ root, call, demo, left, onLeft, onSaved, onKeep 
   const writer = writers.length && !writers.some((m) => m.model === chosen) ? NANO : chosen;
   const [blank, setBlank] = useState<Draft | null>(null);  // the untouched blank start, to know if anything was typed
   const [leaving, setLeaving] = useState(false);
-  const [at, setAt] = useState<At>(0);
-  const [open, setOpen] = useState(false); // on a phone the list and the chosen thing take turns
+  const [at, setAt] = useState<At>(aim ? "model" : 0);
+  const [open, setOpen] = useState(aim); // on a phone the list and the chosen thing take turns
   const small = useSyncExternalStore(onPhone, () => phone.matches);
   const show = (x: At) => { setAt(x); setOpen(true); window.scrollTo(0, 0); };
   // A prompt that couldn't be read is the first thing to put right. Otherwise the tests are.
@@ -64,9 +64,10 @@ export default function Tests({ root, call, demo, left, onLeft, onSaved, onKeep 
     if (!s.draft) return;
     begin({ ...s.draft, cases: s.draft.cases.map((c) => ({ ...c, ok: true })) });
     setAt(s.prompt_changed ? "prompt" : 0);
+    if (aim) { setAt("model"); setOpen(true); }
     setPerDay(s.calls_per_day ?? 1000); setRoute(!s.current || demo ? null : s.current.direct ? "direct" : "openrouter");
     setNativeEdit(s.current?.direct?.model ?? null); setCurrent(""); setReopened(true); setTouched(s.prompt_changed);
-  }, [demo]);
+  }, [demo, aim]);
   const first = useRef(left);
   useEffect(() => {
     let on = true;

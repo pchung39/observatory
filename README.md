@@ -96,7 +96,7 @@ the run doesn't start.
     <td width="50%" valign="top">
       <img src="docs/assets/run.jpg" alt="The Run page after the tryout: which models made the cut and which did not"><br>
       <b>4. Run</b><br>
-      They all take your three most telling tests, next to the model you use now. Then the run waits for you to choose who takes the rest.
+      They all take your three most telling tests, next to the model you use now. Then the run waits for you to choose who takes the rest. If a model isn't answering, you see the reason its provider gave.
     </td>
   </tr>
 </table>

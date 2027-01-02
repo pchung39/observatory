@@ -599,3 +599,43 @@ def test_a_tryout_that_ends_while_the_page_asks_is_never_called_done(
     monkeypatch.setattr(Store, "trials", ends_now)
     s = ws.run_status(obs.parent, "r1")
     assert not s["done"] and not s["waiting"]  # ask again and it will know
+
+
+# --- why a model gave no answer -----------------------------------------------------------------
+
+RETIRED = "model: claude-sonnet-4-5 was not found. It was retired on 2026-11-30."
+
+
+@pytest.mark.parametrize(("error", "said"), [
+    ('HTTP 404: {"type":"error","error":{"type":"not_found_error","message":"' + RETIRED + '"}}',
+     RETIRED),
+    ('HTTP 400: {"error":{"message":"Provider returned error","code":400,"metadata":{"raw":'
+     '"{\\"error\\":{\\"message\\":\\"temperature is not supported\\"}}"}}}',
+     "temperature is not supported"),
+    ('HTTP 400: {"error":{"message":"Provider returned error","metadata":{"raw":"too busy"}}}',
+     "too busy"),
+    ('HTTP 400: {"error": {"message": "say \\"no\\" twice", "more": "cut off he',
+     'say "no" twice'),  # only the start of a long error is kept
+    ('HTTP 400: {"error":"plain words"}', "plain words"),
+    ("HTTP 502: <html>Bad gateway</html>", "HTTP 502: <html>Bad gateway</html>"),
+    ("ConnectError: no route", "ConnectError: no route"),
+    ("HTTP 500: [1, 2]", "HTTP 500: [1, 2]"),
+])
+def test_an_error_is_told_in_the_providers_own_words(error: str, said: str) -> None:
+    assert ws._said(error) == said
+
+
+def test_the_run_says_who_gave_no_answer_and_why(tmp_path: Path) -> None:
+    obs = _waiting(tmp_path, FIELD | {"current": "------", "low": "+-++++"})
+    s = ws.run_status(obs.parent, "r1")
+    failed = s["failed"]
+    assert set(failed) == {"current", "low"} and failed["current"]["count"] == 3
+    assert all(f["count"] == s["stats"][d]["errors"] for d, f in failed.items())
+    assert failed["current"]["said"] and failed["current"]["by"] is None  # offline: no provider
+
+
+@pytest.mark.parametrize(("base", "by"), [
+    ("https://api.anthropic.com", "Anthropic"), ("https://openrouter.ai/api/v1", "OpenRouter"),
+    ("http://localhost:11434/v1", "localhost")])
+def test_the_provider_is_named(base: str, by: str) -> None:
+    assert ws._provider(base) == by

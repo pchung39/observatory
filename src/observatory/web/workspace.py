@@ -1123,6 +1123,15 @@ def run_status(root: Path, run_id: str) -> dict:
     if done:
         p, graded = _graded(p, run_id)
     names = {d.id: d.display_name for d in p.deployments}
+    at = {d.id: d.base_url for d in p.deployments}
+    failed: dict[str, dict] = {}
+    for t in done:
+        if t.status == "error":
+            reached = (t.error or "").startswith("HTTP ")  # else it is our side that says so
+            failed[t.deployment_id] = {
+                "count": failed.get(t.deployment_id, {}).get("count", 0) + 1,
+                "by": _provider(at.get(t.deployment_id)) if reached else None,
+                "said": _said(t.error or "no reason was recorded")}
     cells: dict[str, dict[str, str]] = {}
     stats: dict[str, dict] = {}
     for t in done:
@@ -1152,8 +1161,37 @@ def run_status(root: Path, run_id: str) -> dict:
             "seconds": sum(t.total_ms or 0 for t in trials) / 1000
             * (demo.PACE if demo.on() else 1),
             "cells": cells, "stats": stats, "latest": latest, "names": names,
+            "failed": failed,
             "models": run.deployment_ids if run else [], "tests": run.case_ids if run else [],
             "done": state["done"] and not waiting, "error": state["error"]}
+
+
+def _provider(base_url: str | None) -> str | None:
+    """Who answers at an address, by the name people know."""
+    if base_url is None:
+        return None
+    known = {OPENROUTER_BASE: "OpenRouter"} | {base: name for name, _, base, _ in LABS.values()}
+    return known.get(base_url) or httpx.URL(base_url).host
+
+
+def _said(error: str) -> str:
+    """The provider's own words in a recorded error, or the whole of it when there are none."""
+    status, _, body = error.partition(": ")
+    if not status.startswith("HTTP "):
+        return error
+    try:
+        told = json.loads(body)
+    except ValueError:  # only the start of a long one is kept
+        cut = re.search(r'"message"\s*:\s*("(?:[^"\\]|\\.)*")', body)
+        return json.loads(cut[1], strict=False) if cut else error
+    why = told.get("error") if isinstance(told, dict) else None
+    if isinstance(why, dict):
+        raw = (why.get("metadata") or {}).get("raw")  # OpenRouter passes on what the host said
+        if isinstance(raw, str) and raw.strip():
+            inner = _said(f"{status}: {raw}")
+            return raw if inner == f"{status}: {raw}" else inner
+        why = why.get("message")
+    return why if isinstance(why, str) and why.strip() else error
 
 
 def _lineup(p: Any, run: Run) -> dict:

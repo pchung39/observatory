@@ -102,6 +102,8 @@ export type RunStatus = { run_id: string; tryout: string[]; finalists: string[] 
   waiting: boolean; lineup: Lineup | null; seconds: number; models: string[]; tests: string[];
   cells: Record<string, Record<string, string>>; names: Record<string, string>;
   stats: Record<string, { answered: number; passed: number; errors: number; cutoff: number; cost: number; median_ms: number | null }>;
+  /** Models with calls that gave no answer: how many, and the last reason in the words of `by`. */
+  failed: Record<string, { count: number; by: string | null; said: string }>;
   latest: { model: string; name: string; test: string; kind: string; ms: number | null; excerpt: string }[] };
 /** What it takes to choose the finalists. `through` is who the rules suggest, best first; `each` is what the other tests would take. */
 export type Lineup = { through: string[]; critical: string[]; answers: Record<string, Record<string, Cell>>;
